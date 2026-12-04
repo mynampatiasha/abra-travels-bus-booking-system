@@ -15,7 +15,10 @@ import '../widgets/server_import_dialog.dart';
 
 /// Cities: the platform catalogue customers choose from.
 class CitiesPage extends ConsumerWidget {
-  const CitiesPage({super.key});
+  const CitiesPage({this.header, super.key});
+
+  /// The tab strip above the list; it scrolls with the page.
+  final Widget? header;
 
   static const _fields = <FieldSpec>[
     TextSpec('name', AdminStrings.fieldName, isRequired: true),
@@ -36,6 +39,8 @@ class CitiesPage extends ConsumerWidget {
     final repository = ref.read(catalogueRepositoryProvider);
 
     return ResourcePage(
+      scrollWholePage: true,
+      header: header,
       path: 'cities',
       exportPath: access.can(PermissionKeys.catalogueExport) ? 'cities' : null,
       serverImport: canManage

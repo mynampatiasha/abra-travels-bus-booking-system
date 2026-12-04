@@ -124,6 +124,7 @@ class _AdminSafetySettingsPageState extends ConsumerState<AdminSafetySettingsPag
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text('Add to safety team'),
         content: Column(
           mainAxisSize: MainAxisSize.min,

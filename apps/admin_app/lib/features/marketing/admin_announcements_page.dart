@@ -253,6 +253,7 @@ class _AdminAnnouncementsPageState
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: const Text('Delete draft announcement'),
         content: Text('Are you sure you want to delete "${item.title}"?'),
         actions: [
@@ -1471,6 +1472,7 @@ class _AnnouncementDetailsDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: Text(item.title),
       content: SizedBox(
         width: 480,

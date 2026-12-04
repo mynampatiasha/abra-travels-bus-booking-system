@@ -50,7 +50,10 @@ String _kindOf(Map<String, Object?> r) {
 /// Search and Status; Bus type, Operator, Requested, Status; Approve and Reject
 /// while pending.
 class BusTypeRequestsTab extends ConsumerWidget {
-  const BusTypeRequestsTab({super.key});
+  const BusTypeRequestsTab({this.header, super.key});
+
+  /// The tab strip above the list; it scrolls with the page.
+  final Widget? header;
 
   static const path = 'admin/bus-type-requests';
 
@@ -85,6 +88,8 @@ class BusTypeRequestsTab extends ConsumerWidget {
     }
 
     return ResourcePage(
+      scrollWholePage: true,
+      header: header,
       path: path,
       exportPath: null,
       emptyTitle: 'No requests',

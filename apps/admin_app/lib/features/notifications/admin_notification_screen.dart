@@ -65,7 +65,9 @@ class _AdminNotificationScreenState
                   ),
             )
             .toList();
-        return Column(
+        // The title, filters and notifications scroll together.
+        return ListView(
+          key: const Key('notificationsPageScroll'),
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(
@@ -141,7 +143,8 @@ class _AdminNotificationScreenState
                 child: Text('Could not load notifications. Please refresh.'),
               ),
             if (items.isEmpty && !center.isLoading)
-              const Expanded(
+              const SizedBox(
+                height: 360,
                 child: AbraStateView(
                   kind: AbraStateKind.empty,
                   title: 'No notifications to show.',
@@ -149,8 +152,9 @@ class _AdminNotificationScreenState
                 ),
               )
             else
-              Expanded(
-                child: ListView.separated(
+              ListView.separated(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
                   padding: const EdgeInsets.fromLTRB(
                     AbraSpacing.lg,
                     AbraSpacing.sm,
@@ -225,7 +229,6 @@ class _AdminNotificationScreenState
                       ),
                     );
                   },
-                ),
               ),
           ],
         );

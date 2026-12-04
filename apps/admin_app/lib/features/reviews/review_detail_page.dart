@@ -80,6 +80,7 @@ class _ReviewBodyState extends ConsumerState<_ReviewBody> {
     return showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: Text(title),
         content: SizedBox(
           width: 420,
@@ -279,9 +280,11 @@ class _ReviewBodyState extends ConsumerState<_ReviewBody> {
         documents.isNotEmpty &&
         documents.every((doc) => '${doc['status']}' == 'APPROVED');
 
-    final list = ListView(
+    final body = Padding(
       padding: const EdgeInsets.all(AbraSpacing.lg),
-      children: <Widget>[
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
@@ -499,14 +502,17 @@ class _ReviewBodyState extends ConsumerState<_ReviewBody> {
             ),
           ),
         ),
-      ],
+        ],
+      ),
     );
-    if (!canReview) return list;
-    // The decision stays in view while the documents are read
-    return Column(
+    if (!canReview) return SingleChildScrollView(child: body);
+    // The decision follows the documents and scrolls with the page
+    return SingleChildScrollView(
+      key: const Key('reviewPageScroll'),
+      child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Expanded(child: list),
+        body,
         DecoratedBox(
           decoration: const BoxDecoration(
             color: AbraColors.white,
@@ -553,6 +559,7 @@ class _ReviewBodyState extends ConsumerState<_ReviewBody> {
           ),
         ),
       ],
+      ),
     );
   }
 

@@ -1059,6 +1059,7 @@ class _TestEmailDialogState extends State<_TestEmailDialog> {
   Widget build(BuildContext context) {
     final l10n = AbraLocalizations.of(context);
     return AlertDialog(
+      scrollable: true,
       title: Text(l10n.text(AdminStrings.settingsSendTestEmail)),
       content: TextField(
         controller: _to,

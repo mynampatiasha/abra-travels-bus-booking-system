@@ -478,6 +478,7 @@ class _AddStaffDialogState extends ConsumerState<AddStaffDialog> {
         );
 
     return AlertDialog(
+      scrollable: true,
       title: const Row(
         children: [
           Icon(Icons.check_circle, color: Colors.green),

@@ -361,6 +361,7 @@ class _ReplayDialogState extends ConsumerState<_ReplayDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: Text('Route replay - ${widget.bus}'),
       content: SizedBox(
         width: 640,

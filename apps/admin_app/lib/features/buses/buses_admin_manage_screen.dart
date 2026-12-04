@@ -202,6 +202,7 @@ class _BusesAdminManageScreenState
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text('Move ${_selectedBusIds.length} buses to Maintenance'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -354,6 +355,7 @@ class _BusesAdminManageScreenState
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text('Retire Bus ${bus['registrationNumber']}?'),
         content: const Text(
           'This will mark the bus as Retired and soft-delete it from active scheduling. This bus cannot be assigned to future trips.',

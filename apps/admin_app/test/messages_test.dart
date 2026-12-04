@@ -1,4 +1,5 @@
 import 'package:admin_app/routing/admin_routes.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_ui/shared_ui.dart';
@@ -181,6 +182,25 @@ void main() {
       // Close dialog
       await tapOn(tester, find.widgetWithText(OutlinedButton, 'Close'));
       expect(find.byType(Dialog), findsNothing);
+    });
+
+    testWidgets('the whole page scrolls on a short screen', (tester) async {
+      final app = TestAdmin.signedIn(withMessages(Persona.superAdmin));
+      await app.pump(tester, size: const Size(1440, 420));
+      await open(tester, AdminRoutes.messages);
+      expect(tester.takeException(), isNull);
+
+      final stat = find.text('Sent today');
+      final before = tester.getTopLeft(stat).dy;
+      await tester.drag(
+        find.byKey(const Key('resourcePageScroll')),
+        const Offset(0, -250),
+        kind: PointerDeviceKind.touch,
+      );
+      await tester.pumpAndSettle();
+
+      // The summary cards move up with the rows.
+      expect(tester.getTopLeft(stat).dy, lessThan(before));
     });
 
     testWidgets('search filter queries messages', (tester) async {

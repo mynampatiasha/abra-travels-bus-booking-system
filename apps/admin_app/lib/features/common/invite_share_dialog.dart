@@ -24,6 +24,7 @@ Future<void> showInviteShareDialog(
       final l10n = AbraLocalizations.of(dialogContext);
       final textTheme = Theme.of(dialogContext).textTheme;
       return AlertDialog(
+        scrollable: true,
         title: Text(title),
         content: SizedBox(
           width: 520,

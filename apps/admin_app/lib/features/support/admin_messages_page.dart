@@ -132,6 +132,7 @@ class AdminMessagesPage extends ConsumerWidget {
 
     return ResourcePage(
       path: 'admin/messages',
+      scrollWholePage: true,
       exportName: 'messages',
       emptyTitle: l10n.text(AdminStrings.msgEmptyTitle),
       emptyMessage: l10n.text(AdminStrings.msgEmptyMessage),

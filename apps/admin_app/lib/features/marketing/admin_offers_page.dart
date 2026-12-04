@@ -108,17 +108,17 @@ class _AdminOffersPageState extends ConsumerState<AdminOffersPage>
             ),
             const SizedBox(height: 20),
 
-            // Tab View Content
-            SizedBox(
-              height: 600,
-              child: TabBarView(
-                controller: _tabController,
-                children: [
-                  _buildAllOffersTab(surfaceColor, borderColor, isDark),
-                  _buildTestCouponTab(surfaceColor, borderColor, isDark),
-                  _buildUsageReportTab(surfaceColor, borderColor, isDark),
-                  AdminOfferRequestsTab(surfaceColor: surfaceColor, borderColor: borderColor),
-                ],
+            // Tab View Content: as tall as it needs, so the page scrolls
+            AnimatedBuilder(
+              animation: _tabController,
+              builder: (context, _) => SizedBox(
+                width: double.infinity,
+                child: switch (_tabController.index) {
+                  0 => _buildAllOffersTab(surfaceColor, borderColor, isDark),
+                  1 => _buildTestCouponTab(surfaceColor, borderColor, isDark),
+                  2 => _buildUsageReportTab(surfaceColor, borderColor, isDark),
+                  _ => AdminOfferRequestsTab(surfaceColor: surfaceColor, borderColor: borderColor),
+                },
               ),
             ),
           ],
@@ -195,8 +195,9 @@ class _AdminOffersPageState extends ConsumerState<AdminOffersPage>
         const SizedBox(height: 16),
 
         // Offers Table Card
-        Expanded(
-          child: Container(
+        Container(
+            width: double.infinity,
+            constraints: const BoxConstraints(minHeight: 240),
             decoration: BoxDecoration(
               color: surfaceColor,
               borderRadius: BorderRadius.circular(10),
@@ -265,7 +266,6 @@ class _AdminOffersPageState extends ConsumerState<AdminOffersPage>
                 );
               },
             ),
-          ),
         ),
       ],
     );
@@ -342,6 +342,7 @@ class _AdminOffersPageState extends ConsumerState<AdminOffersPage>
     final sure = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
+        scrollable: true,
         title: Text('Delete ${c.code}?'),
         content: const Text('Nobody has used it. It will be gone for good. To stop it for a while, pause it instead.'),
         actions: <Widget>[

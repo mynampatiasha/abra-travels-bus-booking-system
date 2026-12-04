@@ -62,6 +62,7 @@ class DocumentTypesPage extends ConsumerWidget {
     final repository = ref.read(catalogueRepositoryProvider);
 
     return ResourcePage(
+      scrollWholePage: true,
       path: 'document-types',
       exportPath: access.can(PermissionKeys.documentsExport)
           ? 'document-types'

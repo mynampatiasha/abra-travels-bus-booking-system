@@ -69,6 +69,7 @@ class _AccessMatrixTabState extends ConsumerState<AccessMatrixTab> {
       context: context,
       builder: (dialog) => StatefulBuilder(
         builder: (context, setInner) => AlertDialog(
+          scrollable: true,
           title: const Text('Add role'),
           content: Column(
             mainAxisSize: MainAxisSize.min,

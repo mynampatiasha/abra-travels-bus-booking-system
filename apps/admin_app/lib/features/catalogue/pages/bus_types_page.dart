@@ -39,35 +39,31 @@ class _BusTypesPageState extends ConsumerState<BusTypesPage> {
     final showRequests =
         canSeeRequests && (_requests ?? asked == 'requests');
     if (!canSeeRequests) return const _BusTypesList();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AbraSpacing.xl,
-            AbraSpacing.md,
-            AbraSpacing.xl,
-            0,
-          ),
-          child: BusTypesTabStrip(
-            showRequests: true,
-            requestsSelected: showRequests,
-            pending: ref.watch(busTypeRequestsPendingProvider).value,
-            onSelect: (requests) => setState(() => _requests = requests),
-          ),
-        ),
-        Expanded(
-          child: showRequests
-              ? const BusTypeRequestsTab()
-              : const _BusTypesList(),
-        ),
-      ],
+    final strip = Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AbraSpacing.xl,
+        AbraSpacing.md,
+        AbraSpacing.xl,
+        0,
+      ),
+      child: BusTypesTabStrip(
+        showRequests: true,
+        requestsSelected: showRequests,
+        pending: ref.watch(busTypeRequestsPendingProvider).value,
+        onSelect: (requests) => setState(() => _requests = requests),
+      ),
     );
+    return showRequests
+        ? BusTypeRequestsTab(header: strip)
+        : _BusTypesList(header: strip);
   }
 }
 
 class _BusTypesList extends ConsumerWidget {
-  const _BusTypesList();
+  const _BusTypesList({this.header});
+
+  /// The tab strip above the list; it scrolls with the page.
+  final Widget? header;
 
   static const _editFields = <FieldSpec>[
     TextSpec('name', AdminStrings.fieldName, isRequired: true),
@@ -89,6 +85,8 @@ class _BusTypesList extends ConsumerWidget {
     final repository = ref.read(catalogueRepositoryProvider);
 
     return ResourcePage(
+      scrollWholePage: true,
+      header: header,
       path: 'bus-types',
       footer: AmenitiesCard(canManage: canManage),
       exportPath: access.can(PermissionKeys.catalogueExport)

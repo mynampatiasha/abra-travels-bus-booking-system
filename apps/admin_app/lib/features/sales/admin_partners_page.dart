@@ -63,7 +63,9 @@ class _AdminPartnersPageState extends ConsumerState<AdminPartnersPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
+    // The button, partner list and chosen partner scroll together.
+    return SingleChildScrollView(
+      key: const Key('partnersPageScroll'),
       padding: const EdgeInsets.all(AbraSpacing.xl),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -80,8 +82,7 @@ class _AdminPartnersPageState extends ConsumerState<AdminPartnersPage> {
             ),
             const SizedBox(height: AbraSpacing.lg),
           ],
-          Expanded(
-            child: FutureBuilder<List<JsonMap>>(
+          FutureBuilder<List<JsonMap>>(
               future: _future,
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
@@ -113,7 +114,7 @@ class _AdminPartnersPageState extends ConsumerState<AdminPartnersPage> {
                   children: <Widget>[
                     SizedBox(
                       width: 380,
-                      child: ListView(
+                      child: Column(
                         children: <Widget>[
                           for (final row in rows)
                             Material(
@@ -135,7 +136,7 @@ class _AdminPartnersPageState extends ConsumerState<AdminPartnersPage> {
                         ],
                       ),
                     ),
-                    const VerticalDivider(),
+                    const SizedBox(width: AbraSpacing.lg),
                     Expanded(
                       child: selected == null
                           ? const Center(
@@ -155,7 +156,6 @@ class _AdminPartnersPageState extends ConsumerState<AdminPartnersPage> {
                   ],
                 );
               },
-            ),
           ),
         ],
       ),
@@ -207,6 +207,7 @@ class _PartnerDetailState extends ConsumerState<_PartnerDetail> {
   ) => showDialog<void>(
     context: context,
     builder: (dialogContext) => AlertDialog(
+      scrollable: true,
       title: Text(title),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -376,6 +377,8 @@ class _PartnerDetailState extends ConsumerState<_PartnerDetail> {
             ? monitoring['byStatus']! as List
             : const <Object?>[];
         return ListView(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
           padding: const EdgeInsets.symmetric(horizontal: AbraSpacing.lg),
           children: <Widget>[
             Text(
@@ -555,6 +558,7 @@ class _TextDialogState extends State<_TextDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: Text(widget.title),
     content: TextField(
       key: const Key('dialog-text'),
@@ -594,6 +598,7 @@ class _PickDialogState extends State<_PickDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: Text(widget.title),
     content: Column(
       mainAxisSize: MainAxisSize.min,
@@ -654,6 +659,7 @@ class _PartnerDialogState extends State<_PartnerDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: const Text('Add partner'),
     content: SizedBox(
       width: 420,

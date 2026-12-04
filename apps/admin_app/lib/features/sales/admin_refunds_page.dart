@@ -755,6 +755,7 @@ class _RejectDialogState extends State<_RejectDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: const Text('Reject refund'),
     content: SizedBox(
       width: 420,
@@ -822,6 +823,7 @@ class _MarkPaidDialogState extends State<_MarkPaidDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: const Text('Mark paid'),
     content: SizedBox(
       width: 380,

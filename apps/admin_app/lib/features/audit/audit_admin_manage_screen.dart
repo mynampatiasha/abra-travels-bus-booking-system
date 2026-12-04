@@ -401,7 +401,10 @@ class _AuditAdminManageScreenState
       );
     }
 
-    return Padding(
+    // The filters, entries and page buttons scroll together.
+    final hasRows = !showFailure && page != null && page.items.isNotEmpty;
+    return SingleChildScrollView(
+      key: const Key('auditPageScroll'),
       padding: EdgeInsets.all(isCompact ? AbraSpacing.md : AbraSpacing.xl),
       child: DecoratedBox(
         decoration: const BoxDecoration(
@@ -498,7 +501,8 @@ class _AuditAdminManageScreenState
                       )
                     : const ColoredBox(color: AbraColors.divider),
               ),
-              Expanded(child: content),
+              // A message or the loading shape needs a height of its own.
+              if (hasRows) content else SizedBox(height: 360, child: content),
               if (page != null && page.total > 0) ...<Widget>[
                 const Divider(),
                 Padding(
@@ -789,8 +793,9 @@ class _AuditTable extends StatelessWidget {
           ),
         ),
         const Divider(height: 1),
-        Expanded(
-          child: ListView.separated(
+        ListView.separated(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
             itemCount: entries.length,
             separatorBuilder: (context, index) => const Divider(height: 1),
             itemBuilder: (context, index) {
@@ -839,7 +844,6 @@ class _AuditTable extends StatelessWidget {
                 ),
               );
             },
-          ),
         ),
       ],
     );
@@ -858,6 +862,8 @@ class _AuditCards extends StatelessWidget {
     final l10n = AbraLocalizations.of(context);
     final theme = Theme.of(context);
     return ListView.separated(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
       padding: const EdgeInsets.all(AbraSpacing.lg),
       itemCount: entries.length,
       separatorBuilder: (context, index) =>

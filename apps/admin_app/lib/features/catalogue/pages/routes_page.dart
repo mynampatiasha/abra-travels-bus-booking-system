@@ -50,6 +50,7 @@ class RoutesPage extends ConsumerWidget {
     final repository = ref.read(catalogueRepositoryProvider);
 
     return ResourcePage(
+      scrollWholePage: true,
       path: 'routes',
       exportName: 'routes',
       filters: <FilterSpec>[

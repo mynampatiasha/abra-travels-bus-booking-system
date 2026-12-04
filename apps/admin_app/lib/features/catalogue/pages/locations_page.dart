@@ -57,6 +57,7 @@ class LocationsPage extends ConsumerWidget {
         canUpdate && (isPlatform || record['operatorId'] != null);
 
     return ResourcePage(
+      scrollWholePage: true,
       path: 'locations',
       exportPath: access.can(PermissionKeys.catalogueExport)
           ? 'locations'

@@ -40,6 +40,7 @@ class OperatorsPage extends ConsumerWidget {
     final repository = ref.read(catalogueRepositoryProvider);
 
     return ResourcePage(
+      scrollWholePage: true,
       path: 'admin/operators',
       initialSearch: initialSearch,
       createLabelKey: AdminStrings.opInvite,

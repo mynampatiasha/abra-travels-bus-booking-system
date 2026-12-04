@@ -99,6 +99,7 @@ class _AdminPopularRoutesPageState
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
+        scrollable: true,
         title: Text('Delete ${row.route}?'),
         content: const Text(
           'It is taken off the website and the customer app. You can undo this.',
@@ -143,6 +144,7 @@ class _AdminPopularRoutesPageState
   void _view(PopularRouteItem row) => showDialog<void>(
     context: context,
     builder: (dialog) => AlertDialog(
+      scrollable: true,
       title: Text(row.route),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -336,6 +338,7 @@ class _AddDialogState extends State<_AddDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: const Text('Add popular route'),
     content: DropdownButtonFormField<String>(
       key: const Key('popular-choice'),

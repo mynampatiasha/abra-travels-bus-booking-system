@@ -300,6 +300,7 @@ class _MessageDialogState extends ConsumerState<_MessageDialog> {
   Widget build(BuildContext context) {
     final l10n = AbraLocalizations.of(context);
     return AlertDialog(
+      scrollable: true,
       title: Text(l10n.text(AdminStrings.opdMessageTitle)),
       content: SizedBox(
         width: 480,
@@ -876,6 +877,7 @@ class _PayoutModeDialogState extends ConsumerState<_PayoutModeDialog> {
   Widget build(BuildContext context) {
     final l10n = AbraLocalizations.of(context);
     return AlertDialog(
+      scrollable: true,
       title: Text(
         l10n.text(AdminStrings.opdModeTitle, <String, Object?>{
           'name': _nameOf(widget.operator),

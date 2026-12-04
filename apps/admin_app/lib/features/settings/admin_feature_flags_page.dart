@@ -600,6 +600,7 @@ class _AdminFeatureFlagsPageState extends ConsumerState<AdminFeatureFlagsPage> {
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(newVal ? 'Turn on ${f.name}' : 'Turn off ${f.name}'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -649,6 +650,7 @@ class _AdminFeatureFlagsPageState extends ConsumerState<AdminFeatureFlagsPage> {
       showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
+          scrollable: true,
           title: const Text('Global maintenance'),
           content: Column(
             mainAxisSize: MainAxisSize.min,

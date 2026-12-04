@@ -130,6 +130,7 @@ class InvitationsPage extends ConsumerWidget {
       return showDialog<void>(
         context: context,
         builder: (dialogContext) => AlertDialog(
+          scrollable: true,
           title: Text(outcome),
           actions: <Widget>[
             FilledButton(
@@ -203,6 +204,7 @@ class InvitationsPage extends ConsumerWidget {
     );
 
     return ResourcePage(
+      scrollWholePage: true,
       path: 'onboarding/invitations',
       exportPath: access.can(PermissionKeys.operatorsExport)
           ? 'onboarding/invitations'

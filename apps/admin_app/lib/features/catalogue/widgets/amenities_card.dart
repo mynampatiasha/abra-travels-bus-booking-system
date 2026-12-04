@@ -230,6 +230,7 @@ class _AddAmenityDialogState extends ConsumerState<_AddAmenityDialog> {
   Widget build(BuildContext context) {
     final l10n = AbraLocalizations.of(context);
     return AlertDialog(
+      scrollable: true,
       title: Text(l10n.text(AdminStrings.amenityAddTitle)),
       content: SizedBox(
         width: 420,

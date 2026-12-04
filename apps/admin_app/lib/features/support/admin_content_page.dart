@@ -38,7 +38,9 @@ class _AdminContentPageState extends ConsumerState<AdminContentPage>
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.grey.shade50,
-      body: Padding(
+      // The tabs and what is under them scroll together.
+      body: SingleChildScrollView(
+        key: const Key('contentPageScroll'),
         padding: const EdgeInsets.all(24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -63,15 +65,16 @@ class _AdminContentPageState extends ConsumerState<AdminContentPage>
               ),
             ),
             const SizedBox(height: 20),
-            Expanded(
-              child: TabBarView(
-                controller: _tabs,
-                children: <Widget>[
-                  _ContactTab(api: _api, canEdit: _canEdit),
-                  _FaqTab(api: _api, canEdit: _canEdit),
-                  _PagesTab(api: _api, canEdit: _canEdit),
-                  _EnquiriesTab(api: _api, canEdit: _canEdit),
-                ],
+            AnimatedBuilder(
+              animation: _tabs,
+              builder: (context, _) => SizedBox(
+                width: double.infinity,
+                child: switch (_tabs.index) {
+                  0 => _ContactTab(api: _api, canEdit: _canEdit),
+                  1 => _FaqTab(api: _api, canEdit: _canEdit),
+                  2 => _PagesTab(api: _api, canEdit: _canEdit),
+                  _ => _EnquiriesTab(api: _api, canEdit: _canEdit),
+                },
               ),
             ),
           ],
@@ -322,6 +325,7 @@ class _FaqTabState extends State<_FaqTab> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: const Text('Delete this question?'),
         content: Text(faq.question),
         actions: <Widget>[
@@ -393,8 +397,7 @@ class _FaqTabState extends State<_FaqTab> {
           ],
         ),
         const SizedBox(height: 16),
-        Expanded(
-          child: FutureBuilder<List<ContentFaqRow>>(
+        FutureBuilder<List<ContentFaqRow>>(
             future: _future,
             builder: (context, snapshot) {
               if (snapshot.hasError) {
@@ -423,6 +426,8 @@ class _FaqTabState extends State<_FaqTab> {
                 return const Center(child: Text('No questions yet.'));
               }
               return ListView.separated(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
                 itemCount: faqs.length,
                 separatorBuilder: (_, _) => const SizedBox(height: 10),
                 itemBuilder: (context, index) {
@@ -470,7 +475,6 @@ class _FaqTabState extends State<_FaqTab> {
                 },
               );
             },
-          ),
         ),
       ],
     );
@@ -599,6 +603,8 @@ class _PagesTab extends StatelessWidget {
   Widget build(BuildContext context) => _Loader<List<ContentPageDraft>>(
     load: api.pages,
     builder: (context, pages, reload) => ListView.separated(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
       itemCount: pages.length,
       separatorBuilder: (_, _) => const SizedBox(height: 10),
       itemBuilder: (context, index) {
@@ -866,13 +872,14 @@ class _EnquiriesTabState extends State<_EnquiriesTab> {
           ],
         ),
         const SizedBox(height: 12),
-        Expanded(
-          child: _Loader<List<WebsiteEnquiry>>(
+        _Loader<List<WebsiteEnquiry>>(
             key: ValueKey<int>(_version),
             load: () => widget.api.enquiries(type: _type, status: _status),
             builder: (context, rows, reload) => rows.isEmpty
                 ? const Center(child: Text('No enquiries here.'))
                 : ListView.separated(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
                     itemCount: rows.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 10),
                     itemBuilder: (context, index) {
@@ -951,7 +958,6 @@ class _EnquiriesTabState extends State<_EnquiriesTab> {
                       );
                     },
                   ),
-          ),
         ),
       ],
     );
@@ -983,6 +989,7 @@ class _EnquiryNoteDialogState extends State<_EnquiryNoteDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: Text(widget.title),
     content: TextField(
       key: const Key('enquiry-note'),

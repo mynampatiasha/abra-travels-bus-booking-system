@@ -905,6 +905,7 @@ class _StaffAdminManageScreenState extends ConsumerState<StaffAdminManageScreen>
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setMdlState) => AlertDialog(
+          scrollable: true,
           title: const Text('Edit staff'),
           content: SizedBox(
             width: 440,
@@ -1017,6 +1018,7 @@ class _StaffAdminManageScreenState extends ConsumerState<StaffAdminManageScreen>
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text('Deactivate ${member.name}'),
         content: const Text(
           'They are signed out at once and cannot sign in.',

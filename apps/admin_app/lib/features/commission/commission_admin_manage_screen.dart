@@ -1696,6 +1696,7 @@ class _DefaultDialogState extends State<_DefaultDialog> {
   Widget build(BuildContext context) {
     final l10n = AbraLocalizations.of(context);
     return AlertDialog(
+      scrollable: true,
       title: Text(l10n.text(AdminStrings.commDefaultDialogTitle)),
       content: SizedBox(
         width: 420,

@@ -403,6 +403,7 @@ class _PayoutCfgAdminManageScreenState
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setD) => AlertDialog(
+          scrollable: true,
           title: const Text('Add refund slab'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -518,6 +519,7 @@ class _PayoutCfgAdminManageScreenState
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setD) => AlertDialog(
+          scrollable: true,
           title: Text('Payout mode - ${o.name}'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1071,6 +1073,7 @@ class _PayoutCfgAdminManageScreenState
       onPressed: () => showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
+          scrollable: true,
           title: Text('${s.hoursBefore} h'),
           content: Text(
             'Cancel at least ${s.hoursBefore} hours before departure: '

@@ -49,6 +49,7 @@ class ReviewsPage extends ConsumerWidget {
         .watch(accessProvider)
         .can(PermissionKeys.documentsExport);
     return ResourcePage(
+      scrollWholePage: true,
       path: 'onboarding/submissions',
       exportPath: canExport ? 'onboarding/submissions' : null,
       emptyTitle: 'No submissions waiting',

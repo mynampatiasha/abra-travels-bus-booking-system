@@ -568,6 +568,7 @@ class _EditTranslationDialogState extends State<_EditTranslationDialog> {
   Widget build(BuildContext context) {
     final entry = widget.entry;
     return AlertDialog(
+      scrollable: true,
       title: Text('${entry.key} · ${widget.languageName}'),
       content: SizedBox(
         width: 520,

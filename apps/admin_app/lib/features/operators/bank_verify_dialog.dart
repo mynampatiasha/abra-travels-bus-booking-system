@@ -167,6 +167,7 @@ class _BankVerifyDialogState extends State<BankVerifyDialog> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(
           l10n.text(
             verified ? AdminStrings.bvdConfirmVerifyTitle : AdminStrings.bvdConfirmFailTitle,

@@ -354,7 +354,23 @@ class _AdminBannersPageState extends ConsumerState<AdminBannersPage> {
       };
     }
 
+    final isCompact = AbraBreakpoint.of(context) == AbraBreakpoint.phone;
+    final tabStrip = Padding(
+      padding: EdgeInsets.fromLTRB(
+        isCompact ? AbraSpacing.md : AbraSpacing.xl,
+        AbraSpacing.md,
+        isCompact ? AbraSpacing.md : AbraSpacing.xl,
+        0,
+      ),
+      child: _BannersTabBar(
+        current: _tab,
+        onSelect: (tab) => setState(() => _tab = tab),
+      ),
+    );
+
     final bannersList = ResourcePage(
+      scrollWholePage: true,
+      header: tabStrip,
       path: bannersPath,
       exportPath: canExport ? bannersPath : null,
       emptyTitle: 'No banners yet',
@@ -487,28 +503,12 @@ class _AdminBannersPageState extends ConsumerState<AdminBannersPage> {
           : null,
     );
 
-    final isCompact = AbraBreakpoint.of(context) == AbraBreakpoint.phone;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            isCompact ? AbraSpacing.md : AbraSpacing.xl,
-            AbraSpacing.md,
-            isCompact ? AbraSpacing.md : AbraSpacing.xl,
-            0,
-          ),
-          child: _BannersTabBar(
-            current: _tab,
-            onSelect: (tab) => setState(() => _tab = tab),
-          ),
-        ),
-        Expanded(
-          child: _tab == BannersTab.all
-              ? bannersList
-              : const _AnalyticsTab(),
-        ),
-      ],
+    if (_tab == BannersTab.all) return bannersList;
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[tabStrip, const _AnalyticsTab()],
+      ),
     );
   }
 }

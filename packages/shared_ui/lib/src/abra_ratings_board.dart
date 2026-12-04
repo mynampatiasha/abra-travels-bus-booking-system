@@ -189,7 +189,11 @@ class AbraRatingsBoard extends StatelessWidget {
     required this.onSelectStar,
     required this.onMarkComplete,
     this.showOperatorName = false,
+    this.header,
   });
+
+  /// A page title above the board; it scrolls away with it.
+  final Widget? header;
 
   final AbraRatingsPageData data;
   final AbraRatingsLabels labels;
@@ -345,6 +349,7 @@ class AbraRatingsBoard extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(AbraSpacing.md),
       children: [
+        ?header,
         Card(
           child: Padding(
             padding: const EdgeInsets.all(AbraSpacing.md),
@@ -695,6 +700,7 @@ class _CompleteFollowUpDialogState extends State<_CompleteFollowUpDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: Text(widget.labels.followUpDialogTitle),
       content: TextField(
         controller: _controller,

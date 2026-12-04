@@ -1110,6 +1110,7 @@ class _CustomerDetailState extends ConsumerState<_CustomerDetail> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(title),
         content: Text(message),
         actions: [
@@ -1371,6 +1372,7 @@ class _BlockDialogState extends ConsumerState<_BlockDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: const Text('Block account'),
       content: SizedBox(
         width: 420,

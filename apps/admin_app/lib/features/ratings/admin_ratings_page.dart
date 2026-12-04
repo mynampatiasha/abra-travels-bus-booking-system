@@ -154,17 +154,7 @@ class _AdminRatingsPageState extends ConsumerState<AdminRatingsPage> {
     final access = ref.watch(accessProvider);
     final state = ref.watch(adminRatingsProvider(_filter));
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AbraSpacing.md,
-            AbraSpacing.md,
-            AbraSpacing.md,
-            0,
-          ),
-          child: Row(
+    final title = Row(
             children: [
               Expanded(
                 child: Column(
@@ -191,12 +181,11 @@ class _AdminRatingsPageState extends ConsumerState<AdminRatingsPage> {
                 icon: const Icon(Icons.refresh),
               ),
             ],
-          ),
-        ),
-        Expanded(
-          child: state.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
-            error: (err, _) => Center(
+          );
+    // The title scrolls with the board
+    return state.when(
+            loading: () => _below(title, const Center(child: CircularProgressIndicator())),
+            error: (err, _) => _below(title, Center(
               child: Padding(
                 padding: const EdgeInsets.all(AbraSpacing.lg),
                 child: Column(
@@ -212,8 +201,9 @@ class _AdminRatingsPageState extends ConsumerState<AdminRatingsPage> {
                   ],
                 ),
               ),
-            ),
+            )),
             data: (data) => AbraRatingsBoard(
+              header: title,
               data: data,
               labels: _labels(context),
               canManage: access.can(PermissionKeys.ratingsManage),
@@ -230,9 +220,12 @@ class _AdminRatingsPageState extends ConsumerState<AdminRatingsPage> {
               ),
               onMarkComplete: _markComplete,
             ),
-          ),
-        ),
-      ],
-    );
+          );
   }
+
+  /// The title with a loading or failure message under it, scrolling together.
+  Widget _below(Widget title, Widget message) => ListView(
+    padding: const EdgeInsets.all(AbraSpacing.md),
+    children: [title, const SizedBox(height: AbraSpacing.xl), message],
+  );
 }

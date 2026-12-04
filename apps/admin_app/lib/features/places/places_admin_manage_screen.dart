@@ -235,7 +235,10 @@ Widget twoLineCell(Object? title, Object? subtitle) => Column(
 /// The Places tab: Search, City, Used for and Status; Place, City, Used for,
 /// Added by, Trips using it, Status.
 class PlacesListTab extends ConsumerWidget {
-  const PlacesListTab({super.key});
+  const PlacesListTab({this.header, super.key});
+
+  /// The tab strip above the list; it scrolls with the page.
+  final Widget? header;
 
   static const _fields = <FieldSpec>[
     TextSpec('name', AdminStrings.placesFieldName, isRequired: true),
@@ -276,6 +279,8 @@ class PlacesListTab extends ConsumerWidget {
         optionLabel(l10n, labels, value);
 
     return ResourcePage(
+      scrollWholePage: true,
+      header: header,
       path: 'locations',
       createLabelKey: AdminStrings.placesAdd,
       exportPath: access.can(PermissionKeys.catalogueExport)
@@ -413,7 +418,10 @@ class PlacesListTab extends ConsumerWidget {
 /// The Operator requests tab: Search and Status; Requested place, City,
 /// Operator, Requested, Status; Approve and Reject while pending.
 class PlaceRequestsTab extends ConsumerWidget {
-  const PlaceRequestsTab({super.key});
+  const PlaceRequestsTab({this.header, super.key});
+
+  /// The tab strip above the list; it scrolls with the page.
+  final Widget? header;
 
   static const path = 'admin/place-requests';
 
@@ -448,6 +456,8 @@ class PlaceRequestsTab extends ConsumerWidget {
     }
 
     return ResourcePage(
+      scrollWholePage: true,
+      header: header,
       path: path,
       exportPath: access.can(PermissionKeys.catalogueExport) ? path : null,
       emptyTitle: 'No requests',
@@ -601,31 +611,25 @@ class _PlacesAdminManageScreenState
     final counts = ref.watch(placesTabCountsProvider).value;
     final isCompact = AbraBreakpoint.of(context) == AbraBreakpoint.phone;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            isCompact ? AbraSpacing.md : AbraSpacing.xl,
-            AbraSpacing.md,
-            isCompact ? AbraSpacing.md : AbraSpacing.xl,
-            0,
-          ),
-          child: PlacesTabStrip(
-            tabs: tabs,
-            current: current,
-            counts: counts,
-            onSelect: (tab) => setState(() => _tab = tab),
-          ),
-        ),
-        Expanded(
-          child: switch (current) {
-            PlacesTab.places => const PlacesListTab(),
-            PlacesTab.cities => const CitiesPage(),
-            PlacesTab.requests => const PlaceRequestsTab(),
-          },
-        ),
-      ],
+    final strip = Padding(
+      padding: EdgeInsets.fromLTRB(
+        isCompact ? AbraSpacing.md : AbraSpacing.xl,
+        AbraSpacing.md,
+        isCompact ? AbraSpacing.md : AbraSpacing.xl,
+        0,
+      ),
+      child: PlacesTabStrip(
+        tabs: tabs,
+        current: current,
+        counts: counts,
+        onSelect: (tab) => setState(() => _tab = tab),
+      ),
     );
+
+    return switch (current) {
+      PlacesTab.places => PlacesListTab(header: strip),
+      PlacesTab.cities => CitiesPage(header: strip),
+      PlacesTab.requests => PlaceRequestsTab(header: strip),
+    };
   }
 }

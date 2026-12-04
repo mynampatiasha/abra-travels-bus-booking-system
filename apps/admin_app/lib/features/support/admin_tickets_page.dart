@@ -571,6 +571,7 @@ class _TicketDetailState extends ConsumerState<_TicketDetail> {
       builder: (context) {
         final controller = TextEditingController();
         return AlertDialog(
+          scrollable: true,
           title: const Text('Save as ready-made reply'),
           content: TextField(
             controller: controller,

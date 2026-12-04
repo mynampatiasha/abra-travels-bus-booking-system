@@ -88,6 +88,7 @@ class AdminOfferRequestsTab extends ConsumerWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(approve ? 'Approve ${request.code}?' : 'Reject ${request.code}?'),
         content: SizedBox(
           width: 420,
@@ -141,6 +142,8 @@ class AdminOfferRequestsTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return Container(
+      width: double.infinity,
+      constraints: const BoxConstraints(minHeight: 240),
       decoration: BoxDecoration(color: surfaceColor, borderRadius: BorderRadius.circular(10), border: Border.all(color: borderColor)),
       child: ref
           .watch(adminOfferRequestsProvider)

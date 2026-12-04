@@ -949,6 +949,7 @@ class _AdminInventoryPageState extends ConsumerState<AdminInventoryPage> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (dialogCtx, setDialogState) => AlertDialog(
+          scrollable: true,
           title: Text('Seat inventory for ${trip['code'] ?? ''}'),
           content: SizedBox(
             width: 400,

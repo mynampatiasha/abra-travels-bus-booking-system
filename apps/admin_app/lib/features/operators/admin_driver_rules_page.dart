@@ -134,6 +134,7 @@ class _State extends ConsumerState<AdminDriverRulesPage> with SingleTickerProvid
     final ok = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
+        scrollable: true,
         title: const Text('Push the minimum to every operator?'),
         content: const Text('Every item marked with a lock is added to each operator list if it is missing, and put back to Must pass. Nothing else in their lists changes.'),
         actions: [
@@ -238,6 +239,7 @@ class _State extends ConsumerState<AdminDriverRulesPage> with SingleTickerProvid
       context: context,
       builder: (d) => StatefulBuilder(
         builder: (context, setLocal) => AlertDialog(
+          scrollable: true,
           title: const Text('Add this question'),
           content: Column(mainAxisSize: MainAxisSize.min, children: [
             TextField(key: const Key('new-question-label'), controller: label, decoration: const InputDecoration(labelText: 'Question', border: OutlineInputBorder())),
@@ -274,6 +276,7 @@ class _State extends ConsumerState<AdminDriverRulesPage> with SingleTickerProvid
       context: context,
       builder: (d) => StatefulBuilder(
         builder: (context, setLocal) => AlertDialog(
+          scrollable: true,
           title: const Text('Add a report'),
           content: Column(mainAxisSize: MainAxisSize.min, children: [
             TextField(key: const Key('new-report-name'), controller: name, decoration: const InputDecoration(labelText: 'Name', border: OutlineInputBorder())),

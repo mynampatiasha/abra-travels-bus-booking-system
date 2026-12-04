@@ -688,6 +688,7 @@ class _GenerateDialogState extends State<_GenerateDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: const Text('Generate settlements'),
     content: SizedBox(
       width: 420,
@@ -785,6 +786,7 @@ class _HoldDialogState extends State<_HoldDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: const Text('Put on hold'),
     content: SizedBox(
       width: 420,
@@ -843,6 +845,7 @@ class _ReferenceDialogState extends State<_ReferenceDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: const Text('Mark paid'),
     content: SizedBox(
       width: 380,
@@ -1036,6 +1039,7 @@ class _AdjustDialogState extends State<_AdjustDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: const Text('Add adjustment'),
     content: SizedBox(
       width: 380,
@@ -1080,6 +1084,7 @@ class _ReplyDialogState extends State<_ReplyDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: const Text('Reply to the operator'),
     content: SizedBox(width: 380, child: TextField(controller: _text, minLines: 3, maxLines: 5, decoration: const InputDecoration(labelText: 'Reply *'))),
     actions: <Widget>[

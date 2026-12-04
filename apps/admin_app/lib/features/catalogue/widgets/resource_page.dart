@@ -119,10 +119,20 @@ class ResourcePage extends ConsumerStatefulWidget {
     this.emptyTitle,
     this.emptyMessage,
     this.initialSearch,
+    this.scrollWholePage = false,
+    this.header,
     super.key,
   });
 
   final String? initialSearch;
+
+  /// The summary cards, filters, rows and pagination scroll together, instead
+  /// of only the rows scrolling in the room left under the filters.
+  final bool scrollWholePage;
+
+  /// What sits above the list (a tab strip) and scrolls away with it. Shown
+  /// only when [scrollWholePage] is on.
+  final Widget? header;
 
   /// Specific empty title and message matching the demo
   final String? emptyTitle;
@@ -494,14 +504,43 @@ class _ResourcePageState extends ConsumerState<ResourcePage> {
         isListView: shownView == AbraView.list,
         onAction: (action, record) => _run(() => action.run(context, record)),
         onRowTap: widget.onRowTap,
+        scrollsWithPage: widget.scrollWholePage,
       );
     }
 
-    return AdminPageRefreshHook(
-      onRefresh: _reload,
-      child: Padding(
-        padding: EdgeInsets.all(isCompact ? AbraSpacing.md : AbraSpacing.xl),
-      child: DecoratedBox(
+    final hasRows = !showFailure && page != null && page.items.isNotEmpty;
+    final switcher = AnimatedSwitcher(
+      duration: AbraMotion.isReduced(context)
+          ? Duration.zero
+          : AbraDurations.normal,
+      // Every state fills the area: rows start at the top, a
+      // message centres itself.
+      layoutBuilder: (current, previous) => Stack(
+        // A page that scrolls has no fixed height to fill: only the width.
+        fit: widget.scrollWholePage ? StackFit.passthrough : StackFit.expand,
+        children: <Widget>[...previous, ?current],
+      ),
+      child: KeyedSubtree(
+        key: ValueKey<String>(
+          showFailure
+              ? 'failure'
+              : page == null
+              ? 'loading'
+              : page.items.isEmpty
+              ? 'empty'
+              : 'rows',
+        ),
+        // In a scrolling page, a message or the loading shape needs a height.
+        child: widget.scrollWholePage && !hasRows
+            ? SizedBox(height: _stateHeight, child: content)
+            : content,
+      ),
+    );
+
+    final padding = EdgeInsets.all(
+      isCompact ? AbraSpacing.md : AbraSpacing.xl,
+    );
+    final card = DecoratedBox(
         decoration: const BoxDecoration(
           color: AbraColors.white,
           borderRadius: AbraRadius.large,
@@ -672,31 +711,7 @@ class _ResourcePageState extends ConsumerState<ResourcePage> {
                       )
                     : const ColoredBox(color: AbraColors.divider),
               ),
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: AbraMotion.isReduced(context)
-                      ? Duration.zero
-                      : AbraDurations.normal,
-                  // Every state fills the area: rows start at the top, a
-                  // message centres itself.
-                  layoutBuilder: (current, previous) => Stack(
-                    fit: StackFit.expand,
-                    children: <Widget>[...previous, ?current],
-                  ),
-                  child: KeyedSubtree(
-                    key: ValueKey<String>(
-                      showFailure
-                          ? 'failure'
-                          : page == null
-                          ? 'loading'
-                          : page.items.isEmpty
-                          ? 'empty'
-                          : 'rows',
-                    ),
-                    child: content,
-                  ),
-                ),
-              ),
+              if (widget.scrollWholePage) switcher else Expanded(child: switcher),
               if (page != null && page.total > 0) ...<Widget>[
                 const Divider(),
                 Padding(
@@ -784,13 +799,31 @@ class _ResourcePageState extends ConsumerState<ResourcePage> {
             ],
           ),
         ),
-      ),
-    ));
+    );
+
+    return AdminPageRefreshHook(
+      onRefresh: _reload,
+      child: widget.scrollWholePage
+          ? SingleChildScrollView(
+              key: const Key('resourcePageScroll'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  ?widget.header,
+                  Padding(padding: padding, child: card),
+                ],
+              ),
+            )
+          : Padding(padding: padding, child: card),
+    );
   }
 }
 
 const double _headingHeight = 44;
 const double _rowHeight = 56;
+
+/// The room for a message or the loading shape when the whole page scrolls.
+const double _stateHeight = 360;
 
 /// The records of one page.
 ///
@@ -805,6 +838,7 @@ class _ResourceTable extends StatefulWidget {
     required this.onAction,
     this.onRowTap,
     this.isListView = false,
+    this.scrollsWithPage = false,
   });
 
   final List<ColumnSpec> columns;
@@ -813,6 +847,9 @@ class _ResourceTable extends StatefulWidget {
   final void Function(RowAction action, JsonMap record) onAction;
   final void Function(BuildContext context, JsonMap record)? onRowTap;
   final bool isListView;
+
+  /// The page around the records scrolls, so the blocks take their full height.
+  final bool scrollsWithPage;
 
   @override
   State<_ResourceTable> createState() => _ResourceTableState();
@@ -1016,6 +1053,10 @@ class _ResourceTableState extends State<_ResourceTable> {
     final l10n = AbraLocalizations.of(context);
     final textTheme = Theme.of(context).textTheme;
     return ListView.separated(
+      shrinkWrap: widget.scrollsWithPage,
+      physics: widget.scrollsWithPage
+          ? const NeverScrollableScrollPhysics()
+          : null,
       itemCount: widget.records.length,
       separatorBuilder: (context, _) => const Divider(),
       itemBuilder: (context, index) {

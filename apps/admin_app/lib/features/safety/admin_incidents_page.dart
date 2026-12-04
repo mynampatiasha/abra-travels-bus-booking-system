@@ -206,6 +206,7 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (dialogCtx, setDialogState) => AlertDialog(
+          scrollable: true,
           title: Text('$id - ${item['title'] ?? 'Incident'}'),
           content: SizedBox(
             width: 480,
@@ -370,17 +371,14 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
             ),
             const SizedBox(height: 16),
 
-            // Tab Content
-            SizedBox(
-              height: 540,
-              child: TabBarView(
-                controller: _tabController,
-                children: [
-                  // Tab 1: Incidents
-                  _buildIncidentsTab(incidents, isDark, surfaceColor, borderColor, canManage),
-                  // Tab 2: Sharing Audit
-                  _buildSharingTab(shares, isDark, surfaceColor, borderColor, canManage),
-                ],
+            // Tab Content: as tall as it needs, so the page scrolls
+            AnimatedBuilder(
+              animation: _tabController,
+              builder: (context, _) => SizedBox(
+                width: double.infinity,
+                child: _tabController.index == 0
+                    ? _buildIncidentsTab(incidents, isDark, surfaceColor, borderColor, canManage)
+                    : _buildSharingTab(shares, isDark, surfaceColor, borderColor, canManage),
               ),
             ),
           ],
@@ -469,8 +467,9 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
         const SizedBox(height: 12),
 
         // Table
-        Expanded(
-          child: Container(
+        Container(
+            width: double.infinity,
+            constraints: const BoxConstraints(minHeight: 240),
             decoration: BoxDecoration(
               color: surfaceColor,
               borderRadius: BorderRadius.circular(10),
@@ -517,7 +516,6 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
                     ),
                   ),
                 ),
-          ),
         ),
       ],
     );
@@ -586,8 +584,9 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
         const SizedBox(height: 12),
 
         // Table
-        Expanded(
-          child: Container(
+        Container(
+            width: double.infinity,
+            constraints: const BoxConstraints(minHeight: 240),
             decoration: BoxDecoration(
               color: surfaceColor,
               borderRadius: BorderRadius.circular(10),
@@ -644,7 +643,6 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
                     ),
                   ),
                 ),
-          ),
         ),
       ],
     );
