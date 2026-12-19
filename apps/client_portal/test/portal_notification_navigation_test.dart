@@ -1,9 +1,16 @@
+import 'dart:async';
+
+import 'package:client_portal/app/providers.dart';
 import 'package:client_portal/features/bookings/client_bookings_screen.dart';
+import 'package:client_portal/features/company/client_company_profile_screen.dart';
 import 'package:client_portal/features/crew/client_driver_reports_screen.dart';
 import 'package:client_portal/features/kyc/kyc_client_manage_screen.dart';
 import 'package:client_portal/features/notifications/client_notification_opener.dart';
 import 'package:client_portal/features/notifications/client_notification_screen.dart';
 import 'package:client_portal/features/trips/trips_client_manage_screen.dart';
+import 'package:client_portal/routing/portal_route_guard.dart';
+import 'package:client_portal/routing/portal_routes.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_notifications/shared_notifications.dart';
@@ -175,6 +182,98 @@ void main() {
       expect(find.text('No longer available'), findsOneWidget);
     });
 
+    NotificationItem notice(String type, String route) => NotificationItem(
+      id: 'n-$type',
+      type: type,
+      title: 'Notice title',
+      body: 'The whole notice text',
+      data: <String, String>{'route': route},
+      read: true,
+      createdAt: DateTime.now(),
+    );
+
+    Future<void> tapNotice(WidgetTester tester, NotificationItem item) async {
+      // Not awaited: with a dialog it only completes when that is closed.
+      unawaited(
+        ClientNotificationOpener.open(
+          tester.element(find.byType(NotificationBell)),
+          item,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    testWidgets('Bank check result opens the company profile', (tester) async {
+      final app = TestPortal.signedIn(FakeBackend(Persona.owner));
+      await app.pump(tester);
+
+      await tapNotice(tester, notice('operator.bank-failed', '/dashboard'));
+
+      expect(find.byType(ClientCompanyProfileScreen), findsOneWidget);
+    });
+
+    testWidgets('Notice for the page already open shows its text', (
+      tester,
+    ) async {
+      // A real owner may see the dashboard (documents.view).
+      final owner = Persona(
+        name: Persona.owner.name,
+        userType: Persona.owner.userType,
+        roleKey: Persona.owner.roleKey,
+        operatorId: operatorAId,
+        permissions: {...Persona.owner.permissions, 'documents.view'},
+      );
+      final app = TestPortal.signedIn(FakeBackend(owner));
+      await app.pump(tester);
+
+      await tapNotice(tester, notice('operator.messaged', '/dashboard'));
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.text('The whole notice text'), findsOneWidget);
+    });
+
+    testWidgets('Announcement opens the notifications page', (tester) async {
+      final app = TestPortal.signedIn(FakeBackend(Persona.owner));
+      await app.pump(tester);
+
+      await tapNotice(tester, notice('announcement', '/announcements'));
+
+      expect(find.byType(ClientNotificationScreen), findsOneWidget);
+    });
+
+    testWidgets('Address from a push notification opens the portal page', (
+      tester,
+    ) async {
+      final app = TestPortal.signedIn(FakeBackend(Persona.owner));
+      await app.pump(tester);
+
+      await open(tester, '/trips/trip-1');
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byType(ClientTripsScreen), findsOneWidget);
+    });
+
+    test('A page opened by a push notification survives the start-up check', () {
+      const owner = AccessState(AccessLevel.granted, kycApproved: true);
+
+      expect(
+        PortalRouteGuard.redirect(
+          access: const AccessState(AccessLevel.pending),
+          path: '/bookings',
+        ),
+        '/splash?from=%2Fbookings',
+      );
+      expect(
+        PortalRouteGuard.redirect(
+          access: owner,
+          path: PortalRoutes.splash,
+          from: '/bookings',
+        ),
+        '/bookings',
+      );
+    });
+
     testWidgets('Legacy notice without destination opens closest list page', (tester) async {
       final backend = FakeBackend(Persona.owner);
       final item = NotificationItem(
@@ -197,6 +296,7 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+      await settle(tester);
 
       expect(find.byType(ClientTripsScreen), findsOneWidget);
     });

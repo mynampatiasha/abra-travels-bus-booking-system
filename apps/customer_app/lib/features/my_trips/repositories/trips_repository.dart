@@ -161,9 +161,12 @@ RefundInfo _refundFromJson(JsonMap json) {
     'PROCESSING' || 'FAILED' => RefundStage.processing,
     _ => RefundStage.requested,
   };
+  final paidManually = json['paidManually'] == true;
   return RefundInfo(
     amountPaise: (json['amountPaise'] as num?)?.toInt() ?? 0,
-    methodLabel: 'your original payment method',
+    // A refund Abra recorded by hand did not go back through the payment gateway
+    methodLabel: paidManually ? 'you, paid directly by Abra' : 'your original payment method',
+    paidManually: paidManually,
     requestedAt: requested,
     stage: stage,
     cancelledSeatIds: <String>[

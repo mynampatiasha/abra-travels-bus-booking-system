@@ -19,7 +19,7 @@ export async function generateMetadata(props: PageProps): Promise<Metadata> {
   return buildPageMetadata({
     title: 'Bus Ticket Offers & Coupons',
     description:
-      'Save on intercity bus travel with exclusive Abra Travels promo codes, return journey discounts, and weekend offers.',
+      'Current Abra Travels coupon codes for intercity bus tickets, with their terms and last dates.',
     path: '/offers',
     locale: params.locale,
   });

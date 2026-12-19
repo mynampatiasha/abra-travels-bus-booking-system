@@ -1,6 +1,7 @@
 // On a short screen the whole page scrolls: filters, rows and page buttons move
 // together, and no list keeps a small scrolling area of its own.
 import 'package:admin_app/routing/admin_routes.dart';
+import 'package:admin_app/shell/admin_shell.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_network/shared_network.dart';
@@ -22,7 +23,7 @@ List<(Rect, ScrollableState)> scrolling(WidgetTester tester) => [
         when state.position.axis == Axis.vertical &&
             state.position.maxScrollExtent > 0)
       if (element.renderObject! case final RenderBox box
-          when box.localToGlobal(Offset.zero).dx >= 290)
+          when box.localToGlobal(Offset.zero).dx >= AdminShell.sidebarWidth)
         (box.localToGlobal(Offset.zero) & box.size, state),
 ];
 

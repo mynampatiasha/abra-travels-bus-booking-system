@@ -15,6 +15,8 @@ export type IncidentCategory =
 export type IncidentSeverity = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 export type IncidentStatus = 'OPEN' | 'INVESTIGATING' | 'RESOLVED' | 'CLOSED';
 export type IncidentReporterType = 'CUSTOMER' | 'DRIVER' | 'STAFF';
+export const INCIDENT_ABOUT = ['DRIVER', 'CONDUCTOR', 'CO_PASSENGER', 'OPERATOR'] as const;
+export type IncidentAbout = (typeof INCIDENT_ABOUT)[number];
 
 export interface Incident {
   incidentNumber: string;
@@ -25,7 +27,9 @@ export interface Incident {
   reporterType: IncidentReporterType;
   reporterId?: Types.ObjectId;
   reporterName: string;
-  reporterPhone: string;
+  reporterPhone?: string;
+  /** Who the report is about. Missing on records made before it was saved. */
+  about?: IncidentAbout;
   category: IncidentCategory;
   severity: IncidentSeverity;
   status: IncidentStatus;
@@ -51,7 +55,8 @@ export const incidentSchema = new Schema<Incident>(
     reporterType: { type: String, enum: ['CUSTOMER', 'DRIVER', 'STAFF'], required: true },
     reporterId: { type: Schema.Types.ObjectId, index: true },
     reporterName: { type: String, required: true },
-    reporterPhone: { type: String, required: true },
+    reporterPhone: { type: String },
+    about: { type: String, enum: INCIDENT_ABOUT },
     category: {
       type: String,
       enum: ['HARASSMENT', 'THEFT', 'RUDE_STAFF', 'RECKLESS_DRIVING', 'BREAKDOWN', 'ACCIDENT', 'OTHER'],

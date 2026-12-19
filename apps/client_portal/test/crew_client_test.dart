@@ -26,8 +26,8 @@ void main() {
       await app.pump(tester);
       await open(tester, PortalRoutes.crew);
 
-      expect(find.text('Drivers and crew'), findsWidgets);
-      expect(find.text('Drivers'), findsWidgets);
+      expect(find.text('Captains and crew'), findsWidgets);
+      expect(find.text('Captains'), findsWidgets);
       expect(find.text('Active'), findsWidgets);
       expect(find.text('On leave'), findsWidgets);
       expect(find.text('Licences expiring in 30 days'), findsWidgets);
@@ -97,7 +97,7 @@ void main() {
       expect(find.text('2 documents'), findsOneWidget);
       expect(find.text('1 expiring'), findsOneWidget);
       expect(find.text('Import'), findsOneWidget);
-      expect(find.text('Export CSV'), findsOneWidget);
+      expect(find.text('Export Excel'), findsOneWidget);
       expect(find.text('1 person'), findsOneWidget);
     });
 
@@ -162,14 +162,14 @@ void main() {
       await app.pump(tester);
       await open(tester, PortalRoutes.crew);
 
-      await tester.ensureVisible(find.byTooltip('Driver app login').first);
+      await tester.ensureVisible(find.byTooltip('Captain app login').first);
       await tester.pumpAndSettle();
-      expect(find.text('Driver app'), findsOneWidget);
+      expect(find.text('Captain app'), findsOneWidget);
       expect(find.text('Create'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Driver app login').first);
+      await tester.tap(find.byTooltip('Captain app login').first);
       await tester.pumpAndSettle();
-      expect(find.text('Driver app login - Sagar'), findsOneWidget);
+      expect(find.text('Captain app login - Sagar'), findsOneWidget);
       expect(find.text('No login yet'), findsOneWidget);
       expect(find.text('Create login'), findsOneWidget);
       expect(find.text('Reset password'), findsNothing);
@@ -193,7 +193,7 @@ void main() {
 
       await tester.tap(find.text('Add person').first);
       await tester.pumpAndSettle();
-      expect(find.text('Create the driver app login'), findsOneWidget);
+      expect(find.text('Create the captain app login'), findsOneWidget);
     });
   });
 }

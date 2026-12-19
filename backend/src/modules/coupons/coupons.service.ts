@@ -148,6 +148,44 @@ export interface CouponInput {
   endsAt: Date;
 }
 
+/** How many active codes [CouponsService.eligible] looks at for one booking. */
+export const ELIGIBLE_CANDIDATES = 50;
+
+/** A code the customer can use on a booking, as the Review booking screen lists it. */
+export interface EligibleCouponView {
+  code: string;
+  title: string;
+  description: string;
+  discountType: string;
+  value: number;
+  maxDiscountPaise: number | null;
+  minBookingPaise: number;
+  /** What this code takes off this booking, in paise (the same figure "Apply" gives). */
+  discountPaise: number;
+  /** "10% off up to Rs 100", "Rs 50 off". */
+  offer: string;
+  /** The conditions in words. */
+  terms: string[];
+  validTill: string;
+}
+
+/** What an offer gives and its conditions, in words: shared by the public offers and the eligible list. */
+export function offerWords(
+  c: Pick<CouponView, 'discountType' | 'value' | 'maxDiscountPaise' | 'minBookingPaise' | 'newUsersOnly' | 'perCustomerLimit' | 'usageLimit'>,
+): { gives: string; terms: string[] } {
+  const rupees = (paise: number) => `Rs ${paise % 100 === 0 ? paise / 100 : (paise / 100).toFixed(2)}`;
+  const gives =
+    c.discountType === 'PERCENT'
+      ? `${c.value}% off${c.maxDiscountPaise ? ` up to ${rupees(c.maxDiscountPaise)}` : ''}`
+      : `${rupees(c.value)} off`;
+  const terms: string[] = [];
+  if (c.minBookingPaise > 0) terms.push(`Valid on bookings of ${rupees(c.minBookingPaise)} or more.`);
+  if (c.newUsersOnly) terms.push('For your first booking only.');
+  terms.push(c.perCustomerLimit === 1 ? 'One use for each customer.' : `Up to ${c.perCustomerLimit} uses for each customer.`);
+  if (c.usageLimit > 0) terms.push('Limited number of uses in total.');
+  return { gives, terms };
+}
+
 /** The discount for a base fare: percent (capped) or flat, never more than the fare. */
 export function discountFor(coupon: Pick<CouponRow, 'discountType' | 'value' | 'maxDiscountPaise'>, basePaise: number): number {
   const raw = coupon.discountType === 'PERCENT' ? Math.floor((basePaise * coupon.value) / 100) : coupon.value;
@@ -478,16 +516,7 @@ export class CouponsService {
   async publicOffers(): Promise<PublicOfferView[]> {
     const rows = await this.suggestions();
     return rows.map((c) => {
-      const rupees = (paise: number) => `Rs ${paise % 100 === 0 ? paise / 100 : (paise / 100).toFixed(2)}`;
-      const gives =
-        c.discountType === 'PERCENT'
-          ? `${c.value}% off${c.maxDiscountPaise ? ` up to ${rupees(c.maxDiscountPaise)}` : ''}`
-          : `${rupees(c.value)} off`;
-      const terms: string[] = [];
-      if (c.minBookingPaise > 0) terms.push(`Valid on bookings of ${rupees(c.minBookingPaise)} or more.`);
-      if (c.newUsersOnly) terms.push('For your first booking only.');
-      terms.push(c.perCustomerLimit === 1 ? 'One use for each customer.' : `Up to ${c.perCustomerLimit} uses for each customer.`);
-      if (c.usageLimit > 0) terms.push('Limited number of uses in total.');
+      const { gives, terms } = offerWords(c);
       return {
         id: c.id,
         code: c.code,
@@ -497,6 +526,42 @@ export class CouponsService {
         terms,
       };
     });
+  }
+
+  /**
+   * The codes this customer can use on this booking right now, best discount first. Read-only:
+   * each active, in-date code is put through [check] (the same rules as "Apply" and the booking),
+   * and only the codes it accepts are listed, with the discount it gives on [basePaise].
+   */
+  async eligible(customerId: Types.ObjectId, tripId: string, basePaise: number): Promise<EligibleCouponView[]> {
+    const now = new Date();
+    const rows = await this.coupons
+      .find({ status: 'ACTIVE', startsAt: { $lte: now }, endsAt: { $gt: now } })
+      .sort({ createdAt: -1 })
+      .limit(ELIGIBLE_CANDIDATES)
+      .lean<Array<CouponRow & { _id: Types.ObjectId }>>()
+      .exec();
+    const listed: EligibleCouponView[] = [];
+    for (const row of rows) {
+      const result = await this.check(customerId, tripId, row.code, basePaise);
+      if (!result.valid) continue;
+      const view = this.view(row);
+      const { gives, terms } = offerWords(view);
+      listed.push({
+        code: view.code,
+        title: view.title,
+        description: view.description,
+        discountType: view.discountType,
+        value: view.value,
+        maxDiscountPaise: view.maxDiscountPaise,
+        minBookingPaise: view.minBookingPaise,
+        discountPaise: result.discountPaise,
+        offer: gives,
+        terms,
+        validTill: view.endsAt,
+      });
+    }
+    return listed.sort((a, b) => b.discountPaise - a.discountPaise);
   }
 
   /** Codes worth showing for a trip: active, in date and not used up. */

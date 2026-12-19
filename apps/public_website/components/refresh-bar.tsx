@@ -1,5 +1,6 @@
 'use client';
 
+import { textFor } from '../lib/text';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './icon';
 
@@ -7,7 +8,8 @@ import { Icon } from './icon';
  * A refresh button with the time of the last update. It also refreshes by itself every
  * `everySeconds` while the page is visible.
  */
-export function RefreshBar({ refresh, everySeconds = 30 }: { refresh: () => Promise<boolean>; everySeconds?: number }) {
+export function RefreshBar({ refresh, everySeconds = 30, locale = 'en' }: { refresh: () => Promise<boolean>; everySeconds?: number; locale?: string }) {
+  const tx = textFor(locale);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [updated, setUpdated] = useState<string>('');
@@ -44,11 +46,11 @@ export function RefreshBar({ refresh, everySeconds = 30 }: { refresh: () => Prom
   return (
     <div className="row rw bt" style={{ marginTop: '12px' }}>
       <span className="sm m" role="status">
-        {failed ? 'Could not refresh. Showing the last information.' : updated ? `Updated ${updated}` : `Updates every ${everySeconds} seconds`}
+        {failed ? tx('Could not refresh. Showing the last information.') : updated ? tx('Updated {time}', { time: updated }) : tx('Updates every {seconds} seconds', { seconds: String(everySeconds) })}
       </span>
       <button type="button" className="cta gh sm" onClick={() => void run()} disabled={busy}>
         <Icon name="refresh" size={16} />
-        {busy ? 'Refreshing...' : 'Refresh'}
+        {busy ? tx('Refreshing...') : tx('Refresh')}
       </button>
     </div>
   );

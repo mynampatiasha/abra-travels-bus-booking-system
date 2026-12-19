@@ -1,3 +1,4 @@
+import { textFor } from '../lib/text';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getPublicApiClient } from '../lib/abra-public-api-client';
@@ -11,12 +12,15 @@ interface LegalViewProps {
 }
 
 export async function LegalView({ pageKey, locale = 'en' }: LegalViewProps) {
+  const tx = textFor(locale);
   const api = getPublicApiClient();
   const page = await api.contentPage(pageKey);
 
   if (!page) {
     notFound();
   }
+
+  const slabs = pageKey === 'refund' ? await api.refundSlabs() : [];
 
   const getLocalizedHref = (path: string) => {
     if (!locale || locale === 'en') return path;
@@ -28,8 +32,7 @@ export async function LegalView({ pageKey, locale = 'en' }: LegalViewProps) {
     { name: page.title, item: getLocalizedHref(`/${pageKey}`) },
   ]);
 
-  const formatDate = (iso: string | null) => {
-    if (!iso) return 'October 2026';
+  const formatDate = (iso: string) => {
     try {
       return new Date(iso).toLocaleDateString('en-IN', {
         timeZone: 'Asia/Kolkata',
@@ -38,7 +41,7 @@ export async function LegalView({ pageKey, locale = 'en' }: LegalViewProps) {
         year: 'numeric',
       });
     } catch {
-      return 'October 2026';
+      return '';
     }
   };
 
@@ -49,43 +52,35 @@ export async function LegalView({ pageKey, locale = 'en' }: LegalViewProps) {
       <section>
         <div className="w legal" style={{ maxWidth: '820px' }}>
           <div className="crumb">
-            <Link href={getLocalizedHref('/')}>Home</Link> / {page.title}
+            <Link href={getLocalizedHref('/')}>{tx('Home')}</Link> / {page.title}
           </div>
 
           <h2>{page.title}</h2>
-          <p className="sm m" style={{ marginBottom: '20px' }}>
-            Last updated {formatDate(page.updatedAt)}.
-          </p>
+          {page.updatedAt && (
+            <p className="sm m" style={{ marginBottom: '20px' }}>
+              {tx('Last updated {date}.', { date: formatDate(page.updatedAt) })}
+            </p>
+          )}
 
           <PlainTextBody content={page.body} />
 
-          {pageKey === 'refund' && (
+          {slabs.length > 0 && (
             <div style={{ marginTop: '30px' }}>
-              <h3>Standard Cancellation Slabs</h3>
+              <h3>{tx('Cancellation refunds')}</h3>
               <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '12px' }}>
                 <thead>
-                  <tr style={{ background: '#f5f5f5', textAlign: 'left' }}>
-                    <th style={{ padding: '10px', border: '1px solid #ddd' }}>Time Before Departure</th>
-                    <th style={{ padding: '10px', border: '1px solid #ddd' }}>Refund Percentage</th>
+                  <tr style={{ textAlign: 'left' }}>
+                    <th style={{ padding: '10px', border: '1px solid var(--ln)' }}>{tx('Cancelled before departure')}</th>
+                    <th style={{ padding: '10px', border: '1px solid var(--ln)' }}>{tx('Refund')}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr>
-                    <td style={{ padding: '10px', border: '1px solid #ddd' }}>More than 24 hours</td>
-                    <td style={{ padding: '10px', border: '1px solid #ddd', color: '#16a34a', fontWeight: 'bold' }}>100% Refund</td>
-                  </tr>
-                  <tr>
-                    <td style={{ padding: '10px', border: '1px solid #ddd' }}>Between 12 and 24 hours</td>
-                    <td style={{ padding: '10px', border: '1px solid #ddd' }}>80% Refund</td>
-                  </tr>
-                  <tr>
-                    <td style={{ padding: '10px', border: '1px solid #ddd' }}>Between 4 and 12 hours</td>
-                    <td style={{ padding: '10px', border: '1px solid #ddd' }}>50% Refund</td>
-                  </tr>
-                  <tr>
-                    <td style={{ padding: '10px', border: '1px solid #ddd' }}>Less than 4 hours</td>
-                    <td style={{ padding: '10px', border: '1px solid #ddd', color: '#dc2626' }}>0% (Non-refundable)</td>
-                  </tr>
+                  {slabs.map((slab) => (
+                    <tr key={slab.hoursBefore}>
+                      <td style={{ padding: '10px', border: '1px solid var(--ln)' }}>{tx('{hours} hours or more', { hours: String(slab.hoursBefore) })}</td>
+                      <td style={{ padding: '10px', border: '1px solid var(--ln)' }}>{slab.refundPct}%</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>

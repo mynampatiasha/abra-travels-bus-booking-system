@@ -215,7 +215,7 @@ abstract interface class SharingRepository {
 /// The link without "https://", as the screen shows it and puts it back.
 String _shareAddress(String? url, String token) {
   final full = url == null || url.isEmpty || url.startsWith('/')
-      ? 'abratravels.in/track/share/$token'
+      ? 'booking.abra-travels.com/track/share/$token'
       : url;
   return full.replaceFirst(RegExp(r'^https?://'), '');
 }
@@ -287,7 +287,7 @@ class ApiSharingRepository implements SharingRepository {
     }
 
     if (resolvedTripId == null || resolvedTripId.isEmpty) {
-      throw Exception('Trip not found for booking $bookingId.');
+      throw Exception('We could not find the bus trip for this booking. Please try again in a moment.');
     }
 
     // 2. Determine recipient contact

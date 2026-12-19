@@ -6,8 +6,12 @@ import {
   metaTemplateBody,
 } from '../customer_message_templates';
 
-/** The 14 templates approved in Meta WhatsApp Manager (reference file of 2 Nov 2026). */
+/** The templates created in Meta WhatsApp Manager: 14 approved, then 9 more. */
 const META_NAMES = [
+  // Still to be created in Meta
+  'trip_started',
+  'sos_safety_team',
+  'support_received',
   'booking_confirmed',
   'booking_cancelled',
   'refund_processed',
@@ -22,9 +26,18 @@ const META_NAMES = [
   'trip_cancelled',
   'trip_share',
   'sos_acknowledged',
+  'trip_published_operator',
+  'trip_cancelled_operator',
+  'trip_cancelled_driver',
+  'driver_assigned_driver',
+  'driver_assigned_operator',
+  'trip_delayed_operator',
+  'trip_delayed_driver',
+  'sos_emergency_contact',
+  'welcome_offer',
 ];
 
-describe('the WhatsApp templates approved in Meta', () => {
+describe('the WhatsApp templates created in Meta', () => {
   it('has every Meta template, under its exact name', () => {
     const keys = CUSTOMER_MESSAGE_TEMPLATES.map((t) => t.key);
     for (const name of META_NAMES) expect(keys).toContain(name);
@@ -33,6 +46,9 @@ describe('the WhatsApp templates approved in Meta', () => {
 
   it("sends the body variables in Meta's order and number", () => {
     const counts: Record<string, number> = {
+      trip_started: 4,
+      sos_safety_team: 5,
+      support_received: 3,
       booking_confirmed: 7,
       booking_cancelled: 5,
       refund_processed: 4,
@@ -47,6 +63,15 @@ describe('the WhatsApp templates approved in Meta', () => {
       trip_cancelled: 5,
       trip_share: 4,
       sos_acknowledged: 0,
+      trip_published_operator: 4,
+      trip_cancelled_operator: 3,
+      trip_cancelled_driver: 4,
+      driver_assigned_driver: 4,
+      driver_assigned_operator: 4,
+      trip_delayed_operator: 4,
+      trip_delayed_driver: 4,
+      sos_emergency_contact: 4,
+      welcome_offer: 3,
     };
     for (const template of CUSTOMER_MESSAGE_TEMPLATES) {
       const expected = META_TEMPLATE_PARAMETERS[template.key];

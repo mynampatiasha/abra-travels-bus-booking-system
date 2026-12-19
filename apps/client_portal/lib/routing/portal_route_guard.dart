@@ -56,7 +56,7 @@ abstract final class PortalRouteGuard {
             path == PortalRoutes.welcome ||
             isInvitation) {
           final remembered = _rememberable(from);
-          if (remembered != null && canOpen(access, remembered)) {
+          if (remembered != null && _mayReturnTo(access, remembered)) {
             return remembered;
           }
           return PortalRoutes.dashboard;
@@ -70,8 +70,9 @@ abstract final class PortalRouteGuard {
   /// address, a made-up path) is never remembered.
   static String? _rememberable(String? path) =>
       path != null &&
-          (PortalRoutes.sections.contains(path) ||
-              path.startsWith(PortalRoutes.onboardingPrefix))
+          (PortalRoutes.pages.contains(path) ||
+              path.startsWith(PortalRoutes.onboardingPrefix) ||
+              path.startsWith(PortalRoutes.busKycPrefix))
       ? path
       : null;
 
@@ -82,6 +83,12 @@ abstract final class PortalRouteGuard {
           path: location,
           queryParameters: <String, String>{PortalRoutes.fromParameter: path},
         ).toString();
+
+  static bool _mayReturnTo(AccessState access, String path) {
+    final permission =
+        PortalRoutes.requiredPermission[PortalRoutes.sectionOf(path)];
+    return permission == null || access.can(permission);
+  }
 
   /// Whether the person may open [path]. Unknown paths are not allowed.
   static bool canOpen(AccessState access, String path) {

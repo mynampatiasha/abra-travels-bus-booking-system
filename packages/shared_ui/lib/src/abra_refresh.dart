@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
 
+import 'abra_toast.dart';
+
 /// The one refresh rule for every screen that shows server data.
 ///
 /// Both ways to refresh a screen — the refresh icon in the top bar
@@ -57,6 +59,13 @@ abstract final class AbraRefresh {
       debugPrint('Refresh failed: ${error.runtimeType}');
       // The person may have left the screen while it loaded.
       if (!context.mounted) return;
+      if (AbraToast.replacesSnackBars) {
+        AbraToast.error(
+          context,
+          AbraLocalizations.of(context).text(AbraStrings.commonRefreshFailed),
+        );
+        return;
+      }
       final messenger = ScaffoldMessenger.maybeOf(context);
       if (messenger == null) return;
       messenger

@@ -106,12 +106,16 @@ class _RouteMotifPainter extends CustomPainter {
 }
 
 /// The Abra Travels logo on a white disc, so it reads the same on navy,
-/// on the brand gradient and on light surfaces. Decorative: the product
-/// name is always written next to it or announced by the screen.
+/// on the brand gradient and on light surfaces. Its eight arrows drift, as on
+/// the welcome screens. Decorative: the product name is always written next
+/// to it or announced by the screen.
 class AbraLogo extends StatelessWidget {
   const AbraLogo({this.size = 40, super.key});
 
   static const assetName = 'assets/abra_logo.png';
+
+  /// Tests turn this off: a logo that never stops moving never "settles".
+  static bool moving = true;
 
   final double size;
 
@@ -126,24 +130,100 @@ class AbraLogo extends StatelessWidget {
       child: SizedBox.square(
         dimension: size,
         child: Padding(
-          padding: EdgeInsets.all(size * 0.12),
-          child: Image.asset(
-            assetName,
-            package: 'shared_ui',
-            fit: BoxFit.contain,
-            filterQuality: FilterQuality.medium,
-            // Never an empty disc: the bus stands in if the file is
-            // missing.
-            errorBuilder: (context, _, _) => Icon(
-              Icons.directions_bus_filled_rounded,
-              color: AbraColors.blue,
-              size: size * 0.5,
-            ),
-          ),
+          padding: EdgeInsets.all(size * (moving ? 0.09 : 0.12)),
+          child: moving
+              ? const _DriftingArrows()
+              : Image.asset(
+                  assetName,
+                  package: 'shared_ui',
+                  fit: BoxFit.contain,
+                  filterQuality: FilterQuality.medium,
+                  // Never an empty disc: the bus stands in if the file is
+                  // missing.
+                  errorBuilder: (context, _, _) => Icon(
+                    Icons.directions_bus_filled_rounded,
+                    color: AbraColors.blue,
+                    size: size * 0.5,
+                  ),
+                ),
         ),
       ),
     ),
   );
+}
+
+/// How far each arrow of the emblem drifts, as a share of the emblem's size.
+const List<Offset> _arrowDrift = <Offset>[
+  Offset(0.07, 0.021),
+  Offset(0.049, -0.049),
+  Offset(0.011, 0.07),
+  Offset(0.049, -0.049),
+  Offset(-0.049, 0.049),
+  Offset(-0.049, 0.049),
+  Offset(-0.011, -0.07),
+  Offset(-0.07, -0.021),
+];
+
+class _DriftingArrows extends StatefulWidget {
+  const _DriftingArrows();
+
+  @override
+  State<_DriftingArrows> createState() => _DriftingArrowsState();
+}
+
+class _DriftingArrowsState extends State<_DriftingArrows>
+    with SingleTickerProviderStateMixin {
+  // Out and back, 1.6 seconds each way. It keeps moving on a device with
+  // animations turned off, like the welcome screens.
+  late final AnimationController _loop = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 3200),
+    animationBehavior: AnimationBehavior.preserve,
+  )..repeat();
+
+  @override
+  void dispose() {
+    _loop.dispose();
+    super.dispose();
+  }
+
+  /// Where arrow [index] is on its way, from -0.6 to 1 of its drift. Each
+  /// starts a little after the one before.
+  double _reach(int index) {
+    final way = (_loop.value * 2 - index * 0.1125) % 2;
+    final out = way <= 1 ? way : 2 - way;
+    return Curves.easeInOut.transform(out) * 1.6 - 0.6;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final arrows = <Widget>[
+      for (var i = 0; i < _arrowDrift.length; i++)
+        Image.asset(
+          'assets/logo/arrow$i.png',
+          package: 'shared_ui',
+          fit: BoxFit.contain,
+          filterQuality: FilterQuality.medium,
+          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+        ),
+    ];
+    // Its own layer: only the logo is repainted, not the screen around it.
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _loop,
+        builder: (context, _) => Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            for (var i = 0; i < arrows.length; i++)
+              FractionalTranslation(
+                translation: _arrowDrift[i] * _reach(i),
+                child: arrows[i],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// The product mark: the logo, with the product name and an optional

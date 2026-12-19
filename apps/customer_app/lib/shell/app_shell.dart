@@ -249,24 +249,7 @@ class AppShell extends ConsumerWidget {
       if (current == 0) {
         return AbraHomeTopBar(
           appName: l10n.text(CustomerStrings.appName),
-          logo: const DecoratedBox(
-            decoration: BoxDecoration(
-              color: AbraColors.white,
-              borderRadius: AbraRadius.medium,
-              boxShadow: AbraShadows.soft,
-            ),
-            child: SizedBox.square(
-              dimension: 30,
-              child: Padding(
-                padding: EdgeInsets.all(AbraSpacing.xs),
-                child: Image(
-                  image: AssetImage(AbraLogo.assetName, package: 'shared_ui'),
-                  fit: BoxFit.contain,
-                  filterQuality: FilterQuality.medium,
-                ),
-              ),
-            ),
-          ),
+          logo: const AbraLogo(size: 30),
           actions: <Widget>[
             ...sharedActions,
             AbraRefreshButton(onRefresh: () => refreshHome(context, ref)),
@@ -318,18 +301,7 @@ class AppShell extends ConsumerWidget {
                             ? Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Container(
-                                    padding: const EdgeInsets.all(8),
-                                    decoration: BoxDecoration(
-                                      gradient: AbraGradients.brandDeep,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: const Icon(
-                                      Icons.directions_bus,
-                                      color: AbraColors.white,
-                                      size: 20,
-                                    ),
-                                  ),
+                                  const AbraLogo(size: 36),
                                   const SizedBox(width: 10),
                                   Text(
                                     l10n.text(CustomerStrings.appName),
@@ -341,18 +313,7 @@ class AppShell extends ConsumerWidget {
                                   ),
                                 ],
                               )
-                            : Container(
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  gradient: AbraGradients.brandDeep,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: const Icon(
-                                  Icons.directions_bus,
-                                  color: AbraColors.white,
-                                  size: 20,
-                                ),
-                              ),
+                            : const AbraLogo(size: 36),
                       ),
                       labelType: extended
                           ? NavigationRailLabelType.none

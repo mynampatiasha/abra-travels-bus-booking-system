@@ -79,6 +79,25 @@ describe('TripSharingCoreService', () => {
     });
   });
 
+  describe('createShare on a finished trip', () => {
+    it.each(['ARRIVED', 'CANCELLED'])('refuses a %s trip and sends nothing', async (status) => {
+      mockTripsModel.findById.mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({ _id: tripId, status, route: 'Hyderabad to Bengaluru' }),
+        }),
+      });
+      await expect(
+        service.createShare(actor, {
+          tripId: tripId.toHexString(),
+          sharedWithName: 'Mom',
+          sharedWithPhone: '9876543210',
+        }),
+      ).rejects.toMatchObject({ message: expect.stringContaining('trip has ended') });
+      expect(mockSharesModel.create).not.toHaveBeenCalled();
+      expect(mockEventRouter.handle).not.toHaveBeenCalled();
+    });
+  });
+
   describe('getShareByToken', () => {
     it('returns inactive when share is revoked or trip has arrived', async () => {
       const mockShare: any = {

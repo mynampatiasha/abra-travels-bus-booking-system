@@ -88,6 +88,6 @@ test.describe('Abra Travels Public Website - Key Flows', () => {
     await page.click('button[type="submit"]:has-text("Send")');
 
     // Expect success message
-    await expect(page.locator('.hb.g')).toContainText('Thank you. Our team will contact you within 2 working days.');
+    await expect(page.locator('.hb.g')).toContainText('Thank you. If your email is new to us, an invitation link will reach it shortly. Our team will also contact you within 2 working days.');
   });
 });

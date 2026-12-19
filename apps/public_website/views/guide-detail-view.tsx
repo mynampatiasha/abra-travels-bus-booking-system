@@ -1,3 +1,4 @@
+import { textFor } from '../lib/text';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getPublicApiClient } from '../lib/abra-public-api-client';
@@ -12,6 +13,7 @@ interface GuideDetailViewProps {
 }
 
 export async function GuideDetailView({ slug, locale = 'en' }: GuideDetailViewProps) {
+  const tx = textFor(locale);
   const api = getPublicApiClient();
   const guide = await api.guide(slug);
 
@@ -43,7 +45,7 @@ export async function GuideDetailView({ slug, locale = 'en' }: GuideDetailViewPr
     publisher: {
       '@type': 'Organization',
       name: 'Abra Travels',
-      url: process.env.NEXT_PUBLIC_SITE_URL || 'https://abratravels.in',
+      url: process.env.NEXT_PUBLIC_SITE_URL || 'https://booking.abra-travels.com',
     },
   };
 
@@ -56,7 +58,7 @@ export async function GuideDetailView({ slug, locale = 'en' }: GuideDetailViewPr
         year: 'numeric',
       });
     } catch {
-      return 'October 2026';
+      return '';
     }
   };
 
@@ -68,8 +70,8 @@ export async function GuideDetailView({ slug, locale = 'en' }: GuideDetailViewPr
       <section>
         <div className="w legal" style={{ maxWidth: '820px' }}>
           <div className="crumb">
-            <Link href={getLocalizedHref('/')}>Home</Link> /{' '}
-            <Link href={getLocalizedHref('/guides')}>Travel Guides</Link> / {guide.title}
+            <Link href={getLocalizedHref('/')}>{tx('Home')}</Link> /{' '}
+            <Link href={getLocalizedHref('/guides')}>{tx('Travel Guides')}</Link> / {guide.title}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
@@ -86,7 +88,7 @@ export async function GuideDetailView({ slug, locale = 'en' }: GuideDetailViewPr
             >
               {guide.category.replace('-', ' ')}
             </span>
-            <span className="sm m">{guide.readingTimeMinutes} min read</span>
+            <span className="sm m">{tx('{count} min read', { count: String(guide.readingTimeMinutes) })}</span>
           </div>
 
           <h1 style={{ fontSize: '28px', fontWeight: 800, lineHeight: 1.25, marginBottom: '8px' }}>
@@ -109,9 +111,9 @@ export async function GuideDetailView({ slug, locale = 'en' }: GuideDetailViewPr
               color: 'var(--text-secondary, #4A5B70)',
             }}
           >
-            <span>By <strong>{guide.author}</strong></span>
+            <span>{tx('By')} <strong>{guide.author}</strong></span>
             <span>·</span>
-            <span>Published on {formatDate(guide.publishedAt)}</span>
+            {guide.publishedAt && <span>{tx('Published on {date}', { date: formatDate(guide.publishedAt) })}</span>}
           </div>
 
           <PlainTextBody
@@ -131,10 +133,10 @@ export async function GuideDetailView({ slug, locale = 'en' }: GuideDetailViewPr
               }}
             >
               <h3 style={{ fontSize: '18px', fontWeight: 700, marginBottom: '8px', color: 'var(--navy, #12304A)' }}>
-                Related Bus Routes
+                {tx('Related Bus Routes')}
               </h3>
               <p className="sm m" style={{ marginBottom: '16px' }}>
-                Book tickets with verified operators and live seat selection for this journey.
+                {tx('Book tickets with verified operators and live seat selection for this journey.')}
               </p>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
                 {guide.relatedRouteSlugs.map((routeSlug) => {
@@ -161,7 +163,7 @@ export async function GuideDetailView({ slug, locale = 'en' }: GuideDetailViewPr
                       }}
                     >
                       <Icon name="pin" size={14} />
-                      {formattedName} buses
+                      {tx('{route} buses', { route: formattedName })}
                       <Icon name="chevR" size={12} />
                     </Link>
                   );

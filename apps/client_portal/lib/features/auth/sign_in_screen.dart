@@ -75,19 +75,24 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     });
     if (_emailError != null || _passwordError != null) return;
     await _controller.signIn(email, _password.text);
+    if (!mounted) return;
+    // Lets the browser offer to save the password, so this must happen while
+    // the field still holds it. A refused sign-in is not offered.
+    final result = ref.read(signInControllerProvider);
+    if (result.failure == null && result.messageKey == null) {
+      TextInput.finishAutofillContext();
+    }
     // The password leaves the field once it has been sent.
-    if (mounted) _password.clear();
+    _password.clear();
   }
 
   Future<void> _forgotPassword(BuildContext context) async {
     final changed = await showClientForgotPassword(context);
     if (changed != true || !context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Password changed. Sign in with your email and the new password.',
-        ),
-      ),
+    AbraToast.success(
+      context,
+      'Password changed.',
+      message: 'Sign in with your email and the new password.',
     );
   }
 
@@ -287,7 +292,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
             ),
             const SizedBox(height: AbraSpacing.md),
             const Text(
-              'New clients complete KYC before account access. Already registered? Choose your account to continue.',
+              'New partners complete KYC before account access. Already registered? Choose your account to continue.',
               textAlign: TextAlign.center,
               style: TextStyle(color: AbraColors.textSecondary, fontSize: 12),
             ),
@@ -675,10 +680,9 @@ class _ClientLoginMethodsState extends ConsumerState<_ClientLoginMethods> {
           setState(() => _sent = false);
           await _load();
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Phone linked to your existing client account.'),
-              ),
+            AbraToast.success(
+              context,
+              'Phone linked to your existing partner account.',
             );
           }
         }
@@ -714,12 +718,10 @@ class _ClientLoginMethodsState extends ConsumerState<_ClientLoginMethods> {
       _currentPassword.clear();
       await _load();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Password saved. Use your linked email or phone to sign in.',
-            ),
-          ),
+        AbraToast.success(
+          context,
+          'Password saved.',
+          message: 'Use your linked email or phone to sign in.',
         );
       }
     } catch (e) {
@@ -735,12 +737,10 @@ class _ClientLoginMethodsState extends ConsumerState<_ClientLoginMethods> {
   Future<void> _forgotCurrentPassword() async {
     final changed = await showClientForgotPassword(context);
     if (changed != true || !mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Password changed. You are signed out; sign in with the new password.',
-        ),
-      ),
+    AbraToast.success(
+      context,
+      'Password changed.',
+      message: 'You are signed out; sign in with the new password.',
     );
   }
 
@@ -846,12 +846,9 @@ class _ClientLoginMethodsState extends ConsumerState<_ClientLoginMethods> {
                           );
                       await _load();
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Social login linked to this account.',
-                            ),
-                          ),
+                        AbraToast.success(
+                          context,
+                          'Social login linked to this account.',
                         );
                       }
                     },

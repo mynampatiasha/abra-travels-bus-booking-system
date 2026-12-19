@@ -42,3 +42,9 @@ export function getDictionary(locale?: string): typeof en {
 export function isValidLocale(locale: string): locale is Locale {
   return LOCALES.includes(locale as Locale);
 }
+
+/** The language a page address is in: its first part when that is a language, else the fallback. */
+export function localeOfPath(pathname: string | null | undefined, fallback = 'en'): string {
+  const first = (pathname ?? '').split('/')[1] ?? '';
+  return (LOCALES as readonly string[]).includes(first) ? first : fallback;
+}

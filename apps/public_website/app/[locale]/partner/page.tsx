@@ -23,8 +23,9 @@ export async function generateMetadata(props: PageProps): Promise<Metadata> {
   });
 }
 
-export default async function LocalizedPartnerPage() {
+export default async function LocalizedPartnerPage(props: { params: Promise<{ locale: string }> }) {
+  const { locale } = await props.params;
   const api = getPublicApiClient();
   const cities = await api.cities();
-  return <PartnerView cities={cities} />;
+  return <PartnerView cities={cities} locale={locale} />;
 }

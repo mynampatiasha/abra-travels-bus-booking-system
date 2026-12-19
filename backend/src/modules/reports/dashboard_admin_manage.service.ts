@@ -14,6 +14,9 @@ import {
   type RangeKey,
   rupees,
 } from './report_ranges';
+import { formatIndiaYmdHm } from '../../common/format/india-time';
+import { isTripOver } from '../trips/trip_over';
+import { bucketLabel, bucketOf, bucketTotals, refundedStages, statusRows } from './booking_buckets';
 
 /**
  * Admin dashboard and reports (master plan Appendix D.1 and D.32). Read-only: every number is
@@ -26,6 +29,11 @@ import {
  * the booking (commissionPaise) less the part given back when the operator refunded fare (the same
  * rule as the settlements: commission x refunded fare / paid fare, half up, never more than the
  * commission). So "commission earned" is what Abra really keeps.
+ *
+ * Refunds: "refunded" is the refund money of the booking (every refund not rejected by an admin,
+ * booking_buckets.ts). "Sales after refunds" (net) = gross less refunded. The Bookings number
+ * leaves out bookings cancelled in full; a booking with some seats cancelled still counts.
+ * Status counts use the booking buckets (Upcoming, Completed, Part cancelled, Cancelled).
  */
 export const SOLD_STATUSES = [
   'CONFIRMED',
@@ -85,15 +93,20 @@ export interface DashboardView {
     day: string;
     bookings: number;
     grossPaise: number;
+    /** Refund money of the bookings made that day. */
+    refundedPaise: number;
+    /** grossPaise less refundedPaise. */
+    netPaise: number;
     commissionPaise: number;
   }>;
-  bookingStatus: Array<{ status: string; count: number }>;
-  topRoutes: Array<{ route: string; bookings: number; grossPaise: number }>;
+  bookingStatus: Array<{ status: string; label: string; count: number }>;
+  topRoutes: Array<{ route: string; bookings: number; grossPaise: number; netPaise: number }>;
   topOperators: Array<{
     operatorId: string;
     operator: string;
     bookings: number;
     grossPaise: number;
+    netPaise: number;
   }>;
   latestActivity: Array<{
     at: string;
@@ -110,7 +123,7 @@ export interface ReportView {
   columns: string[];
   rows: Array<Record<string, string | number | null>>;
   /** Only for the sales report: gross sales by India day. */
-  byDay?: Array<{ day: string; bookings: number; grossPaise: number; commissionPaise: number }>;
+  byDay?: DashboardView['bookingsByDay'];
   totals: Record<string, number>;
 }
 
@@ -241,52 +254,78 @@ export class DashboardAdminManageService {
     return new Map(rows.map((r) => [idOf(r._id), String(r.displayName || r.companyName || '')]));
   }
 
-  private async salesTotals(
-    match: Filter,
-  ): Promise<{ bookings: number; grossPaise: number; commissionPaise: number }> {
+  private async salesTotals(match: Filter): Promise<SalesTotals> {
     const [row] = await this.col('bookings')
-      .aggregate<{ bookings: number; grossPaise: number; commissionPaise: number }>([
+      .aggregate<{
+        bookings: number;
+        cancelled: number;
+        grossPaise: number;
+        refundedPaise: number;
+        commissionPaise: number;
+      }>([
         { $match: match },
         ...commissionKeptStages(),
+        ...refundedStages(),
         {
           $group: {
             _id: null,
             bookings: { $sum: 1 },
+            cancelled: { $sum: { $cond: [fullyCancelledExpr, 1, 0] } },
             grossPaise: { $sum: '$amountPaise' },
+            refundedPaise: { $sum: '$refundedPaise' },
             commissionPaise: { $sum: '$commissionKeptPaise' },
           },
         },
       ])
       .toArray();
+    const grossPaise = row?.grossPaise ?? 0;
+    const refundedPaise = row?.refundedPaise ?? 0;
     return {
-      bookings: row?.bookings ?? 0,
-      grossPaise: row?.grossPaise ?? 0,
+      bookings: (row?.bookings ?? 0) - (row?.cancelled ?? 0),
+      cancelled: row?.cancelled ?? 0,
+      grossPaise,
+      refundedPaise,
+      netPaise: Math.max(0, grossPaise - refundedPaise),
       commissionPaise: row?.commissionPaise ?? 0,
     };
   }
 
   private async salesByDay(range: DateRange): Promise<DashboardView['bookingsByDay']> {
     const rows = await this.col('bookings')
-      .aggregate<{ _id: string; bookings: number; grossPaise: number; commissionPaise: number }>([
+      .aggregate<{
+        _id: string;
+        bookings: number;
+        grossPaise: number;
+        refundedPaise: number;
+        commissionPaise: number;
+      }>([
         { $match: soldIn(range) },
         ...commissionKeptStages(),
+        ...refundedStages(),
         {
           $group: {
             _id: { $dateToString: { date: '$createdAt', format: '%Y-%m-%d', timezone: TZ } },
-            bookings: { $sum: 1 },
+            bookings: { $sum: { $cond: [fullyCancelledExpr, 0, 1] } },
             grossPaise: { $sum: '$amountPaise' },
+            refundedPaise: { $sum: '$refundedPaise' },
             commissionPaise: { $sum: '$commissionKeptPaise' },
           },
         },
       ])
       .toArray();
     const byDay = new Map(rows.map((r) => [r._id, r]));
-    return range.days.map((day) => ({
-      day,
-      bookings: byDay.get(day)?.bookings ?? 0,
-      grossPaise: byDay.get(day)?.grossPaise ?? 0,
-      commissionPaise: byDay.get(day)?.commissionPaise ?? 0,
-    }));
+    return range.days.map((day) => {
+      const grossPaise = byDay.get(day)?.grossPaise ?? 0;
+      const refundedPaise = byDay.get(day)?.refundedPaise ?? 0;
+      return {
+        day,
+        bookings: byDay.get(day)?.bookings ?? 0,
+        grossPaise,
+        refundedPaise,
+        netPaise: Math.max(0, grossPaise - refundedPaise),
+        commissionPaise: byDay.get(day)?.commissionPaise ?? 0,
+      };
+    });
   }
 
   /** Booked seats over total seats of the trips that left in the range, in whole percent. */
@@ -362,16 +401,19 @@ export class DashboardAdminManageService {
         value: current.bookings,
         unit: 'count',
         changePercent: changePercent(current.bookings, previous.bookings),
-        note: 'Paid bookings made in this period',
+        note:
+          current.cancelled > 0
+            ? `Paid bookings made in this period, not counting ${current.cancelled} cancelled in full`
+            : 'Paid bookings made in this period',
         goTo: '/bookings',
       },
       {
         key: 'gross',
-        label: 'Gross sales',
-        value: current.grossPaise,
+        label: 'Sales after refunds',
+        value: current.netPaise,
         unit: 'paise',
-        changePercent: changePercent(current.grossPaise, previous.grossPaise),
-        note: 'What customers paid',
+        changePercent: changePercent(current.netPaise, previous.netPaise),
+        note: `Customers paid Rs ${rupees(current.grossPaise)}, Rs ${rupees(current.refundedPaise)} refunded or being refunded`,
         goTo: '/reports?type=sales',
       },
       {
@@ -478,15 +520,9 @@ export class DashboardAdminManageService {
       { key: 'places', title: 'Place requests', count: placeRequests, goTo: '/places' },
     ];
 
-    const [bookingsByDay, statusRows, routeRows, operatorRows, activity] = await Promise.all([
+    const [bookingsByDay, statusTotals, routeRows, operatorRows, activity] = await Promise.all([
       this.salesByDay(range),
-      this.col('bookings')
-        .aggregate<{ _id: string; count: number }>([
-          { $match: { createdAt: { $gte: range.from, $lt: range.to } } },
-          { $group: { _id: '$status', count: { $sum: 1 } } },
-          { $sort: { count: -1 } },
-        ])
-        .toArray(),
+      bucketTotals(this.connection, { createdAt: { $gte: range.from, $lt: range.to } }, now),
       this.byRoute(range, 5),
       this.byOperator(range, 5),
       this.col('audit_logs')
@@ -512,17 +548,19 @@ export class DashboardAdminManageService {
       cards,
       attention,
       bookingsByDay,
-      bookingStatus: statusRows.map((r) => ({ status: r._id, count: r.count })),
+      bookingStatus: statusRows(statusTotals.counts),
       topRoutes: routeRows.map((r) => ({
         route: r._id || 'Unknown route',
         bookings: r.bookings,
         grossPaise: r.grossPaise,
+        netPaise: Math.max(0, r.grossPaise - r.refundedPaise),
       })),
       topOperators: operatorRows.map((r) => ({
         operatorId: idOf(r._id),
         operator: names.get(idOf(r._id)) ?? '',
         bookings: r.bookings,
         grossPaise: r.grossPaise,
+        netPaise: Math.max(0, r.grossPaise - r.refundedPaise),
       })),
       latestActivity: activity.map((a) => ({
         at: (a.at as Date | undefined)?.toISOString() ?? '',
@@ -540,11 +578,13 @@ export class DashboardAdminManageService {
         _id: string;
         bookings: number;
         grossPaise: number;
+        refundedPaise: number;
         commissionPaise: number;
         seatsBooked: number;
       }>([
         { $match: soldIn(range) },
         ...commissionKeptStages(),
+        ...refundedStages(),
         {
           $lookup: {
             from: 'trips',
@@ -559,6 +599,7 @@ export class DashboardAdminManageService {
             _id: { $ifNull: [{ $first: '$trip.route' }, ''] },
             bookings: { $sum: 1 },
             grossPaise: { $sum: '$amountPaise' },
+            refundedPaise: { $sum: '$refundedPaise' },
             commissionPaise: { $sum: '$commissionKeptPaise' },
             seatsBooked: { $sum: { $size: { $ifNull: ['$passengers', []] } } },
           },
@@ -575,18 +616,35 @@ export class DashboardAdminManageService {
         _id: unknown;
         bookings: number;
         grossPaise: number;
+        refundedPaise: number;
         commissionPaise: number;
         cancelled: number;
       }>([
         { $match: soldIn(range) },
         ...commissionKeptStages(),
+        ...refundedStages(),
         {
           $group: {
             _id: '$operatorId',
             bookings: { $sum: 1 },
             grossPaise: { $sum: '$amountPaise' },
+            refundedPaise: { $sum: '$refundedPaise' },
             commissionPaise: { $sum: '$commissionKeptPaise' },
-            cancelled: { $sum: { $cond: [{ $in: ['$status', [...CANCELLED_STATUSES]] }, 1, 0] } },
+            // bookings with a cancelled seat or cancelled in full
+            cancelled: {
+              $sum: {
+                $cond: [
+                  {
+                    $or: [
+                      { $in: ['$status', [...CANCELLED_STATUSES]] },
+                      { $in: ['CANCELLED', { $ifNull: ['$passengers.status', []] }] },
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
           },
         },
         { $sort: { grossPaise: -1 } },
@@ -603,21 +661,50 @@ export class DashboardAdminManageService {
         { $sort: { createdAt: -1, _id: -1 } },
         { $limit: MAX_ROWS },
         ...commissionKeptStages(),
+        ...refundedStages(),
         {
           $lookup: {
             from: 'trips',
             localField: 'tripId',
             foreignField: '_id',
             as: 'trip',
-            pipeline: [{ $project: { route: 1, tripCode: 1 } }],
+            pipeline: [
+              {
+                $project: {
+                  route: 1,
+                  tripCode: 1,
+                  status: 1,
+                  departureAt: 1,
+                  arrivalAt: 1,
+                  delayMinutes: 1,
+                },
+              },
+            ],
           },
         },
       ])
       .toArray();
+    const now = new Date();
     const names = await this.operatorNames(rows.map((r): unknown => r.operatorId));
     return rows.map((r) => {
-      const trip = (r.trip as Array<{ route?: string; tripCode?: string }>)[0];
-      const passengers = (r.passengers as Array<{ name?: string }> | undefined) ?? [];
+      const trip = (
+        r.trip as Array<{
+          route?: string;
+          tripCode?: string;
+          status?: string;
+          departureAt?: Date;
+          arrivalAt?: Date;
+          delayMinutes?: number;
+        }>
+      )[0];
+      const passengers = (r.passengers as Array<{ name?: string; status?: string }> | undefined) ?? [];
+      const amountPaise = Number(r.amountPaise ?? 0);
+      const refundedPaise = Number(r.refundedPaise ?? 0);
+      const bucket = bucketOf(
+        String(r.status ?? ''),
+        passengers.map((p) => p.status),
+        !trip || isTripOver({ status: trip.status ?? '', departureAt: trip.departureAt, arrivalAt: trip.arrivalAt, delayMinutes: trip.delayMinutes }, now),
+      );
       return {
         bookingId: idOf(r._id),
         pnr: String(r.pnr ?? ''),
@@ -625,9 +712,12 @@ export class DashboardAdminManageService {
         route: trip?.route ?? '',
         trip: trip?.tripCode ?? '',
         operator: names.get(idOf(r.operatorId)) ?? '',
-        amountPaise: Number(r.amountPaise ?? 0),
+        amountPaise,
+        refundedPaise,
+        netPaise: Math.max(0, amountPaise - refundedPaise),
         commissionPaise: Number(r.commissionKeptPaise ?? r.commissionPaise ?? 0),
-        status: String(r.status ?? ''),
+        /** The words of the booking bucket ("Part cancelled"), not the stored capital word. */
+        status: bucketLabel(bucket),
         bookedAt: (r.createdAt as Date | undefined)?.toISOString() ?? '',
       };
     });
@@ -659,10 +749,21 @@ export class DashboardAdminManageService {
         return {
           type,
           range: key,
-          columns: ['PNR', 'Passenger', 'Route', 'Operator', 'Amount', 'Commission', 'Status'],
+          columns: [
+            'PNR',
+            'Passenger',
+            'Route',
+            'Operator',
+            'Paid',
+            'Refunded',
+            'Net',
+            'Commission',
+            'Status',
+            'Booked at',
+          ],
           rows,
           byDay,
-          totals,
+          totals: { ...totals },
         };
       }
       case 'operators':
@@ -674,7 +775,8 @@ export class DashboardAdminManageService {
             key: idOf(r._id),
             operator: names.get(idOf(r._id)) ?? '',
             bookings: r.bookings,
-            salesPaise: r.grossPaise,
+            salesPaise: Math.max(0, r.grossPaise - r.refundedPaise),
+            refundedPaise: r.refundedPaise,
             cancelled: r.cancelled,
             commissionPaise: r.commissionPaise,
           })),
@@ -682,7 +784,7 @@ export class DashboardAdminManageService {
         );
         const columns =
           type === 'operators'
-            ? ['Operator', 'Bookings', 'Sales', 'Cancelled']
+            ? ['Operator', 'Bookings', 'Sales after refunds', 'Cancelled']
             : ['Operator', 'Bookings', 'Commission earned'];
         return {
           type,
@@ -724,7 +826,7 @@ export class DashboardAdminManageService {
             key: r._id,
             route: r._id || 'Unknown route',
             bookings: r.bookings,
-            salesPaise: r.grossPaise,
+            salesPaise: Math.max(0, r.grossPaise - r.refundedPaise),
             occupancyPercent: occ.get(r._id) ?? null,
           })),
           search,
@@ -732,7 +834,7 @@ export class DashboardAdminManageService {
         return {
           type,
           range: key,
-          columns: ['Route', 'Bookings', 'Sales', 'Occupancy'],
+          columns: ['Route', 'Bookings', 'Sales after refunds', 'Occupancy'],
           rows,
           totals: { bookings: sum(rows, 'bookings'), salesPaise: sum(rows, 'salesPaise') },
         };
@@ -751,9 +853,13 @@ export class DashboardAdminManageService {
         return {
           type,
           range: key,
-          columns: ['PNR', 'Route', 'Operator', 'Amount', 'Booked'],
+          columns: ['PNR', 'Route', 'Operator', 'Paid', 'Refunded', 'Status', 'Booked at'],
           rows,
-          totals: { bookings: rows.length, amountPaise: sum(rows, 'amountPaise') },
+          totals: {
+            bookings: rows.length,
+            amountPaise: sum(rows, 'amountPaise'),
+            refundedPaise: sum(rows, 'refundedPaise'),
+          },
         };
       }
       case 'refunds': {
@@ -776,7 +882,7 @@ export class DashboardAdminManageService {
                 : r.bearer === 'OPERATOR'
                   ? 'Operator'
                   : String(r.bearer ?? ''),
-            status: String(r.status ?? ''),
+            status: bucketLabel(String(r.status ?? '')),
             createdAt: (r.createdAt as Date | undefined)?.toISOString() ?? '',
           })),
           search,
@@ -891,11 +997,54 @@ export class DashboardAdminManageService {
         `Bookings on ${d.day}`,
         d.bookings,
         '',
-        `Gross Rs ${rupees(d.grossPaise)}, commission Rs ${rupees(d.commissionPaise)}`,
+        `Paid Rs ${rupees(d.grossPaise)}, refunded Rs ${rupees(d.refundedPaise)}, after refunds Rs ${rupees(d.netPaise)}, commission Rs ${rupees(d.commissionPaise)}`,
       ]),
     ];
     return csvOf(['Item', 'Value', 'Unit', 'Note'], rows);
   }
+}
+
+interface SalesTotals {
+  /** Paid bookings, not counting those cancelled in full. */
+  bookings: number;
+  /** Paid bookings cancelled in full. */
+  cancelled: number;
+  /** What customers paid (all paid bookings). */
+  grossPaise: number;
+  /** Refund money (refunds not rejected). */
+  refundedPaise: number;
+  /** grossPaise less refundedPaise. */
+  netPaise: number;
+  commissionPaise: number;
+}
+
+/** A booking cancelled in full, in an aggregation (stored status, or every seat cancelled). */
+const fullyCancelledExpr = {
+  $or: [
+    { $in: ['$status', ['CANCELLED', 'REFUND_PENDING', 'REFUNDED']] },
+    {
+      $and: [
+        { $gt: [{ $size: { $ifNull: ['$passengers', []] } }, 0] },
+        {
+          $allElementsTrue: [
+            {
+              $map: {
+                input: { $ifNull: ['$passengers', []] },
+                as: 'p',
+                in: { $eq: ['$$p.status', 'CANCELLED'] },
+              },
+            },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+/** "2026-12-09 10:07" in India time for an ISO text, empty when there is none. */
+export function indiaTimeText(value: string | number | null | undefined): string {
+  if (value === null || value === undefined || value === '') return '';
+  return formatIndiaYmdHm(String(value));
 }
 
 function sum(rows: ReadonlyArray<Record<string, string | number | null>>, field: string): number {
@@ -918,10 +1067,12 @@ export function csvShape(
           'Route',
           'Trip',
           'Operator',
-          'Amount (Rs)',
+          'Paid (Rs)',
+          'Refunded (Rs)',
+          'After refunds (Rs)',
           'Commission (Rs)',
           'Status',
-          'Booked at',
+          'Booked at (India time)',
         ],
         rows.map((r) => [
           r.pnr,
@@ -930,14 +1081,16 @@ export function csvShape(
           r.trip,
           r.operator,
           money(r.amountPaise),
+          money(r.refundedPaise),
+          money(r.netPaise ?? r.amountPaise),
           money(r.commissionPaise),
           r.status,
-          r.bookedAt,
+          indiaTimeText(r.bookedAt),
         ]),
       ];
     case 'operators':
       return [
-        ['Operator', 'Bookings', 'Sales (Rs)', 'Cancelled'],
+        ['Operator', 'Bookings', 'Sales after refunds (Rs)', 'Cancelled'],
         rows.map((r) => [r.operator, r.bookings, money(r.salesPaise), r.cancelled]),
       ];
     case 'commission':
@@ -947,12 +1100,12 @@ export function csvShape(
       ];
     case 'routes':
       return [
-        ['Route', 'Bookings', 'Sales (Rs)', 'Occupancy (%)'],
+        ['Route', 'Bookings', 'Sales after refunds (Rs)', 'Occupancy (%)'],
         rows.map((r) => [r.route, r.bookings, money(r.salesPaise), r.occupancyPercent ?? '']),
       ];
     case 'refunds':
       return [
-        ['Refund', 'PNR', 'Operator', 'Amount (Rs)', 'Paid by', 'Status', 'Created at'],
+        ['Refund', 'PNR', 'Operator', 'Amount (Rs)', 'Paid by', 'Status', 'Created at (India time)'],
         rows.map((r) => [
           r.refundNo,
           r.pnr,
@@ -960,7 +1113,7 @@ export function csvShape(
           money(r.amountPaise),
           r.paidBy,
           r.status,
-          r.createdAt,
+          indiaTimeText(r.createdAt),
         ]),
       ];
     case 'occupancy':

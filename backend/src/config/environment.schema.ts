@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { applyEnvironmentRules } from './environment-rules';
+import { LIVE_ADDRESSES } from './live-addresses';
 
 /**
  * Every backend environment variable (documentation/environment-variables.md).
@@ -53,10 +54,20 @@ export const environmentShape = z.object({
   PORT: z.coerce.number().int().min(1).max(65535),
   PUBLIC_API_BASE_URL: z.url(),
   CORS_ALLOWED_ORIGINS: commaSeparatedOrigins,
-  /** Where bus owners sign in; invitation emails link to `<this>/accept-invite?token=...`. */
-  CLIENT_PORTAL_URL: z.url().default('http://localhost:5000'),
-  /** The public website: trip sharing links point to it. */
-  PUBLIC_WEBSITE_URL: z.url().default('https://abratravels.in'),
+  /** Where bus owners sign in; invitation emails link to `<this>/#/accept-invite?token=...`. */
+  CLIENT_PORTAL_URL: z.url().default(LIVE_ADDRESSES.operatorApp),
+  /** Where Abra staff sign in; staff invitation emails link to it. */
+  ADMIN_PORTAL_URL: z.url().default(LIVE_ADDRESSES.adminApp),
+  /** The public website: trip sharing and welcome offer links point to it. */
+  PUBLIC_WEBSITE_URL: z.url().default(LIVE_ADDRESSES.website),
+  /**
+   * One admin sign-in for Abra Travels and Corporate travels (Fleet Management). All three must
+   * be set for it to work; with any of them missing it is off and nothing changes. The API and
+   * web addresses of the Fleet system, and a shared secret that must also be set on the Fleet side.
+   */
+  FLEET_API_URL: z.url().optional(),
+  FLEET_WEB_URL: z.url().optional(),
+  FLEET_PORTAL_SECRET: z.string().min(24).optional(),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
   API_DOCS_ENABLED: booleanFlag.optional(),
 

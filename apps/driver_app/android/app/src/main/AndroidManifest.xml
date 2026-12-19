@@ -3,7 +3,8 @@
          com.abratravels.customer. Every permission is listed with its purpose in
          documentation/driver-app-platforms.md; runtime permissions are asked in context. -->
     <uses-permission android:name="android.permission.INTERNET"/>
-    <!-- Ticket check-in: the camera reads the QR. Asked only when the driver taps "Scan ticket QR". -->
+    <!-- Ticket check-in: the camera reads the QR. Trip checklist: "Take photo" (e.g. the odometer).
+         Asked only when the driver taps "Scan ticket QR" or "Take photo". -->
     <uses-permission android:name="android.permission.CAMERA"/>
     <!-- Not required to install: a driver can type the PNR instead. -->
     <uses-feature android:name="android.hardware.camera" android:required="false"/>

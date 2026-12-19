@@ -6,6 +6,8 @@ import { WhatsAppModule } from '../../integrations/whatsapp/whatsapp.module';
 import { AuthenticationModule } from '../authentication/authentication.module';
 import { RbacModule } from '../rbac/rbac.module';
 import { UsersModule } from '../users/users.module';
+import { ApproversModule } from '../approvers/approvers.module';
+import { WhatsAppApprovalSenderModule } from '../whatsapp-approvals/approval_sender.module';
 import { NotificationsController } from './controllers/notifications.controller';
 import { RealtimeEmitter } from './realtime/realtime';
 import {
@@ -40,6 +42,8 @@ import { OnboardingNotificationHandler } from './services/onboarding-notificatio
     UsersModule,
     RbacModule,
     AuthenticationModule,
+    ApproversModule,
+    WhatsAppApprovalSenderModule,
   ],
   controllers: [NotificationsController],
   providers: [

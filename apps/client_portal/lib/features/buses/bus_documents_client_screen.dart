@@ -8,6 +8,7 @@ import 'package:shared_core/shared_core.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 import '../../app/providers.dart';
 import '../../core/async_value_view.dart';
 import '../../core/browser_files.dart';
@@ -244,8 +245,8 @@ class _BusDocumentsDialogState extends ConsumerState<BusDocumentsDialog> {
 
   void _reload() => ref.invalidate(busDocumentsProvider(widget.busId));
 
-  void _toast(String text) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _toast(String text, {required AbraToastKind kind}) {
+    if (mounted) AbraToast.show(context, kind, text);
   }
 
   bool _allowed(String name) {
@@ -288,7 +289,7 @@ class _BusDocumentsDialogState extends ConsumerState<BusDocumentsDialog> {
 
   Future<DateTime?> _pickDate(DateTime? initial) {
     final now = DateTime.now();
-    return showDatePicker(
+    return showAbraDatePicker(
       context: context,
       initialDate: initial ?? now,
       firstDate: DateTime(now.year - 5),
@@ -342,7 +343,7 @@ class _BusDocumentsDialogState extends ConsumerState<BusDocumentsDialog> {
         _remindCtrl.text = _defaultRemindDays;
       });
       _reload();
-      _toast('Document added');
+      _toast('Document added', kind: AbraToastKind.success);
     } catch (err) {
       if (mounted) setState(() => _error = _errorText(err));
     } finally {
@@ -355,16 +356,16 @@ class _BusDocumentsDialogState extends ConsumerState<BusDocumentsDialog> {
     if (files.isEmpty) return;
     final problem = _check(files, doc.files.length);
     if (problem != null) {
-      _toast(problem);
+      _toast(problem, kind: AbraToastKind.warning);
       return;
     }
     try {
       final client = ref.read(appDependenciesProvider).apiClient;
       await _uploadForm(client, '$_base/${doc.id}/files', () => FormData.fromMap(<String, Object?>{'files': _parts(files)}));
       _reload();
-      _toast('Files added');
+      _toast('Files added', kind: AbraToastKind.success);
     } catch (err) {
-      _toast(_errorText(err));
+      _toast(_errorText(err), kind: AbraToastKind.error);
     }
   }
 
@@ -372,9 +373,9 @@ class _BusDocumentsDialogState extends ConsumerState<BusDocumentsDialog> {
     try {
       await ref.read(appDependenciesProvider).apiClient.patch('$_base/${doc.id}', body: body);
       _reload();
-      _toast(done);
+      _toast(done, kind: AbraToastKind.success);
     } catch (err) {
-      _toast(_errorText(err));
+      _toast(_errorText(err), kind: AbraToastKind.error);
     }
   }
 
@@ -417,7 +418,7 @@ class _BusDocumentsDialogState extends ConsumerState<BusDocumentsDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('How many days before the expiry date should we remind you, the staff and the driver and crew?'),
+              const Text('How many days before the expiry date should we remind you, the staff and the captain and crew?'),
               const SizedBox(height: 10),
               TextField(
                 controller: ctrl,
@@ -466,9 +467,9 @@ class _BusDocumentsDialogState extends ConsumerState<BusDocumentsDialog> {
     try {
       await ref.read(appDependenciesProvider).apiClient.delete(path);
       _reload();
-      _toast('Deleted');
+      _toast('Deleted', kind: AbraToastKind.success);
     } catch (err) {
-      _toast(_errorText(err));
+      _toast(_errorText(err), kind: AbraToastKind.error);
     }
   }
 
@@ -481,7 +482,7 @@ class _BusDocumentsDialogState extends ConsumerState<BusDocumentsDialog> {
         openFileInBrowser(bytes, file.mimeType);
       }
     } catch (err) {
-      _toast(_errorText(err));
+      _toast(_errorText(err), kind: AbraToastKind.error);
     }
   }
 
@@ -494,9 +495,12 @@ class _BusDocumentsDialogState extends ConsumerState<BusDocumentsDialog> {
         },
       );
       widget.onChanged?.call();
-      _toast(driverChanged ? 'Usual driver saved' : 'Usual conductor saved');
+      _toast(
+        driverChanged ? 'Usual captain saved' : 'Usual conductor saved',
+        kind: AbraToastKind.success,
+      );
     } catch (err) {
-      _toast(_errorText(err));
+      _toast(_errorText(err), kind: AbraToastKind.error);
       if (mounted) {
         setState(() {
           _driverId = widget.defaultDriverId;
@@ -590,12 +594,12 @@ class _BusDocumentsDialogState extends ConsumerState<BusDocumentsDialog> {
           const Text('Who runs this bus', style: TextStyle(fontWeight: FontWeight.w800, color: AbraColors.deepBlue)),
           const SizedBox(height: 4),
           const Text(
-            'New trips start with this driver and conductor, and they are told when a document of this bus is about to expire.',
+            'New trips start with this captain and conductor, and they are told when a document of this bus is about to expire.',
             style: TextStyle(fontSize: 12, color: AbraColors.textSecondary),
           ),
           const SizedBox(height: 10),
           _crewDropdown(
-            label: 'Usual driver',
+            label: 'Usual captain',
             role: 'DRIVER',
             value: _driverId,
             onChanged: (v) {

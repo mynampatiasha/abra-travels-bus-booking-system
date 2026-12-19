@@ -68,21 +68,21 @@ abstract final class CustomerNotificationOpener {
 
     // Map destination path for customer app
     if (targetPath.startsWith('/bookings/') || targetPath.startsWith('/booking/')) {
-      final bookingId = item?.data['bookingId'] ?? dest.recordId;
+      final bookingId = item?.data['pnr'] ?? item?.data['bookingId'] ?? dest.recordId;
       if (bookingId != null && bookingId.isNotEmpty) {
         targetPath = AppRoutes.myTrip(bookingId);
       } else {
         targetPath = AppRoutes.myTrips;
       }
     } else if (targetPath == '/bookings') {
-      final bookingId = item?.data['bookingId'] ?? dest.queryParams['open'] ?? dest.recordId;
+      final bookingId = item?.data['pnr'] ?? item?.data['bookingId'] ?? dest.queryParams['open'] ?? dest.recordId;
       if (bookingId != null && bookingId.isNotEmpty) {
         targetPath = AppRoutes.myTrip(bookingId);
       } else {
         targetPath = AppRoutes.myTrips;
       }
     } else if (targetPath.startsWith('/refunds') || targetPath.startsWith('/refund/')) {
-      final bookingId = item?.data['bookingId'] ?? dest.queryParams['open'] ?? dest.recordId;
+      final bookingId = item?.data['pnr'] ?? item?.data['bookingId'] ?? dest.queryParams['open'] ?? dest.recordId;
       if (bookingId != null && bookingId.isNotEmpty) {
         targetPath = AppRoutes.myTripRefund(bookingId);
       } else {
@@ -132,6 +132,19 @@ abstract final class CustomerNotificationOpener {
       targetPath = AppRoutes.myTrips;
     }
 
-    context.push(targetPath);
+    // A tab (or a page inside one) is already on screen under this one:
+    // pushing it again breaks the navigator, so switch to it instead
+    if (_isTabLocation(Uri.parse(targetPath).path)) {
+      context.go(targetPath);
+    } else {
+      context.push(targetPath);
+    }
   }
+
+  static bool _isTabLocation(String path) =>
+      path == AppRoutes.home ||
+      path == AppRoutes.myTrips ||
+      path == AppRoutes.support ||
+      path == AppRoutes.profile ||
+      path.startsWith('${AppRoutes.profile}/');
 }

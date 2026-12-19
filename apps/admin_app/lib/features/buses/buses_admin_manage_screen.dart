@@ -11,7 +11,7 @@ import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/browser_files.dart';
-import '../../core/csv.dart';
+import '../../core/failure_text.dart';
 import '../../l10n/admin_strings.dart';
 import '../catalogue/catalogue_repository.dart';
 import '../catalogue/widgets/catalogue_common.dart';
@@ -169,35 +169,67 @@ class _BusesAdminManageScreenState
     super.dispose();
   }
 
-  void _exportCsv(List<JsonMap> items) {
-    if (items.isEmpty) return;
-    final header = <String>[
-      'Registration',
-      'Name',
-      'Operator',
-      'Type',
-      'Seats',
-      'Layout',
-      'Insurance Expiry',
-      'Status',
-    ];
-    final rows = items.map((r) => <Object?>[
-      r['registrationNumber'] ?? '',
-      r['name'] ?? '',
-      r['operatorName'] ?? r['operatorId'] ?? '',
-      r['busTypeName'] ?? r['busTypeId'] ?? '',
-      r['seatCapacity'] ?? 0,
-      r['seatLayoutType'] ?? '',
-      r['insuranceExpiryDate'] ?? '',
-      r['status'] ?? '',
-    ]);
-    final csvData = Csv.encode(header, rows);
-    downloadTextFile('buses_export.csv', csvData);
+  Future<void> _exportExcel() async {
+    final messenger = AbraToast.of(context);
+    try {
+      final repo = ref.read(catalogueRepositoryProvider);
+      final filter = ref.read(adminBusesFilterProvider);
+      final filters = <String, String>{
+        if (filter.search.isNotEmpty) 'search': filter.search,
+        if (filter.status.isNotEmpty && filter.status != 'ALL') 'status': filter.status,
+        if (filter.operatorId.isNotEmpty && filter.operatorId != 'ALL') 'operatorId': filter.operatorId,
+        if (filter.busTypeId.isNotEmpty && filter.busTypeId != 'ALL') 'busTypeId': filter.busTypeId,
+        if (filter.documents == 'EXPIRED') 'expiredDocuments': 'true',
+      };
+      final rows = <List<Object?>>[];
+      for (var page = 1; page <= 100; page++) {
+        final result = await repo.list(
+          ResourceQuery('buses', page: page, pageSize: 100, filters: filters),
+        );
+        for (final r in result.items) {
+          rows.add(<Object?>[
+            r['registrationNumber'] ?? '',
+            r['name'] ?? '',
+            r['operatorName'] ?? r['operatorId'] ?? '',
+            r['busTypeName'] ?? r['busTypeId'] ?? '',
+            r['seatCapacity'] ?? 0,
+            r['seatLayoutType'] ?? '',
+            r['insuranceExpiryDate'] ?? '',
+            r['status'] ?? '',
+          ]);
+        }
+        if (!result.hasNext) break;
+      }
+      if (!mounted) return;
+      if (rows.isEmpty) {
+        messenger.info('Nothing to export.');
+        return;
+      }
+      downloadBytesFile(
+        AbraExcel.fileName('buses'),
+        AbraExcel.build(
+          header: const <String>[
+            'Registration',
+            'Name',
+            'Operator',
+            'Type',
+            'Seats',
+            'Layout',
+            'Insurance Expiry',
+            'Status',
+          ],
+          rows: rows,
+        ),
+        mimeType: AbraExcel.mimeType,
+      );
+    } on Object catch (error) {
+      if (mounted) messenger.error(failureText(AbraLocalizations.of(context), error));
+    }
   }
 
   Future<void> _handleBulkMaintenance(BuildContext context) async {
     if (_selectedBusIds.isEmpty) return;
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     final reasonController = TextEditingController(text: 'Scheduled fleet maintenance');
     final confirmed = await showDialog<bool>(
       context: context,
@@ -248,12 +280,10 @@ class _BusesAdminManageScreenState
         );
         setState(() => _selectedBusIds.clear());
         ref.invalidate(adminBusesListProvider);
-        messenger.showSnackBar(
-          const SnackBar(content: Text('Buses moved to maintenance status.')),
-        );
+        messenger.success('Buses moved to maintenance status.');
       } catch (e) {
-        messenger.showSnackBar(
-          SnackBar(content: Text('Bulk maintenance failed: $e')),
+        messenger.error(
+          'Bulk maintenance failed: ${failureText(AbraLocalizations.of(context), e)}',
         );
       }
     }
@@ -351,7 +381,7 @@ class _BusesAdminManageScreenState
   }
 
   Future<void> _handleDeleteBus(BuildContext context, JsonMap bus) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -379,11 +409,11 @@ class _BusesAdminManageScreenState
         final repo = ref.read(catalogueRepositoryProvider);
         await repo.delete('buses/${bus['id']}');
         ref.invalidate(adminBusesListProvider);
-        messenger.showSnackBar(
-          const SnackBar(content: Text('Bus successfully retired.')),
-        );
+        messenger.success('Bus successfully retired.');
       } catch (e) {
-        messenger.showSnackBar(SnackBar(content: Text('Cannot retire bus: $e')));
+        messenger.error(
+          'Cannot retire bus: ${failureText(AbraLocalizations.of(context), e)}',
+        );
       }
     }
   }
@@ -412,122 +442,16 @@ class _BusesAdminManageScreenState
           vertical: AbraSpacing.lg,
         ),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Top Breadcrumb & Title Section matching demo_d_buses.png
-            if (MediaQuery.of(context).size.width < 600) ...[
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-
-                  const Text(
-                    'Every bus on the platform. Approval of new buses is done in KYC reviews.',
-                    style: TextStyle(
-                      color: AbraColors.textSecondary,
-                      fontSize: 14,
-                    ),
-                  ),
-                  const SizedBox(height: AbraSpacing.md),
-                  Wrap(
-                    spacing: AbraSpacing.sm,
-                    runSpacing: AbraSpacing.sm,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      if (canCreate)
-                        AbraButton(
-                          label: 'Add',
-                          icon: Icons.add,
-                          onPressed: () => _showAddBusModal(context, isPlatform),
-                        ),
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.file_upload_outlined, size: 18),
-                        label: const Text('Import buses'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AbraColors.navy,
-                          side: const BorderSide(color: AbraColors.border),
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(AbraRadius.md),
-                          ),
-                        ),
-                        onPressed: () async {
-                          final imported = await showServerImportDialog(
-                            context,
-                            const ServerImport('buses', 'buses'),
-                          );
-                          if (imported) {
-                            ref.invalidate(adminBusesListProvider);
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ] else ...[
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Every bus on the platform. Approval of new buses is done in KYC reviews.',
-                      style: TextStyle(
-                        color: AbraColors.textSecondary,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: AbraSpacing.md),
-                  // Top-right actions: Add bus & Import buses
-                  Wrap(
-                    spacing: AbraSpacing.sm,
-                    runSpacing: AbraSpacing.sm,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      if (canCreate)
-                        AbraButton(
-                          label: 'Add',
-                          icon: Icons.add,
-                          onPressed: () => _showAddBusModal(context, isPlatform),
-                        ),
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.file_upload_outlined, size: 18),
-                        label: const Text('Import buses'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AbraColors.navy,
-                          side: const BorderSide(color: AbraColors.border),
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(AbraRadius.md),
-                          ),
-                        ),
-                        onPressed: () async {
-                          final imported = await showServerImportDialog(
-                            context,
-                            const ServerImport('buses', 'buses'),
-                          );
-                          if (imported) {
-                            ref.invalidate(adminBusesListProvider);
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ],
-            const SizedBox(height: AbraSpacing.xl),
-
-            // Filter Bar matching demo_d_buses.png
             _buildFilterBar(
               context,
               filter,
               filterNotifier,
               operatorsAsync.asData?.value ?? <JsonMap>[],
               busTypesAsync.asData?.value ?? <JsonMap>[],
-              busesAsync.asData?.value.items ?? <JsonMap>[],
               isPlatform,
+              canCreate,
             ),
             const SizedBox(height: AbraSpacing.md),
 
@@ -587,7 +511,7 @@ class _BusesAdminManageScreenState
                 ),
                 child: Center(
                   child: Text(
-                    'Failed to load buses: $err',
+                    'Failed to load buses: ${failureText(AbraLocalizations.of(context), err)}',
                     style: const TextStyle(color: AbraColors.danger),
                   ),
                 ),
@@ -606,315 +530,133 @@ class _BusesAdminManageScreenState
     AdminBusesFilterNotifier notifier,
     List<JsonMap> operators,
     List<JsonMap> busTypes,
-    List<JsonMap> currentItems,
     bool isPlatform,
+    bool canCreate,
   ) {
-    final isCompact = MediaQuery.of(context).size.width < 600;
+    final hasFilters = filter.search.isNotEmpty ||
+        (filter.status.isNotEmpty && filter.status != 'ALL') ||
+        (filter.operatorId.isNotEmpty && filter.operatorId != 'ALL') ||
+        (filter.busTypeId.isNotEmpty && filter.busTypeId != 'ALL') ||
+        (filter.documents.isNotEmpty && filter.documents != 'ALL');
 
-    return Container(
-      padding: const EdgeInsets.all(AbraSpacing.md),
-      decoration: BoxDecoration(
-        color: AbraColors.white,
-        borderRadius: BorderRadius.circular(AbraRadius.lg),
-        border: Border.all(color: AbraColors.divider),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (isCompact) ...[
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(
-                  controller: _searchController,
-                  decoration: InputDecoration(
-                    hintText: 'Search',
-                    isDense: true,
-                    prefixIcon: const Icon(Icons.search, size: 18),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AbraRadius.md),
-                      borderSide: const BorderSide(color: AbraColors.border),
-                    ),
-                  ),
-                  onSubmitted: (v) => notifier.setSearch(v.trim()),
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: filter.status.isEmpty ? 'ALL' : filter.status,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                    labelText: 'Status',
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(AbraRadius.md)),
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'ALL', child: Text('All')),
-                    DropdownMenuItem(value: 'ACTIVE', child: Text('Active', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 'MAINTENANCE', child: Text('Maintenance', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 'PENDING_APPROVAL', child: Text('Pending Approval', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 'RETIRED', child: Text('Retired', overflow: TextOverflow.ellipsis)),
-                  ],
-                  onChanged: (v) => notifier.setStatus(v == 'ALL' ? '' : (v ?? '')),
-                ),
-                if (isPlatform) ...[
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    initialValue: filter.operatorId.isEmpty ? 'ALL' : filter.operatorId,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: 'Operator',
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(AbraRadius.md)),
-                    ),
-                    items: [
-                      const DropdownMenuItem(value: 'ALL', child: Text('All')),
-                      ...operators.map((op) => DropdownMenuItem(
-                        value: '${op['id']}',
-                        child: Text(
-                          '${op['displayName'] ?? op['companyName'] ?? op['name'] ?? op['id']}',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      )),
-                    ],
-                    onChanged: (v) => notifier.setOperator(v == 'ALL' ? '' : (v ?? '')),
-                  ),
-                ],
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: filter.busTypeId.isEmpty ? 'ALL' : filter.busTypeId,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                    labelText: 'Type',
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(AbraRadius.md)),
-                  ),
-                  items: [
-                    const DropdownMenuItem(value: 'ALL', child: Text('All')),
-                    ...busTypes.map((bt) => DropdownMenuItem(
-                      value: '${bt['id']}',
-                      child: Text('${bt['name'] ?? ''}', overflow: TextOverflow.ellipsis),
-                    )),
-                  ],
-                  onChanged: (v) => notifier.setBusType(v == 'ALL' ? '' : (v ?? '')),
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: filter.documents.isEmpty ? 'ALL' : filter.documents,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                    labelText: 'Documents',
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(AbraRadius.md)),
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'ALL', child: Text('All')),
-                    DropdownMenuItem(value: 'EXPIRED', child: Text('Expired', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 'VALID', child: Text('Valid', overflow: TextOverflow.ellipsis)),
-                  ],
-                  onChanged: (v) => notifier.setDocuments(v == 'ALL' ? '' : (v ?? '')),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.close, size: 16),
-                      label: const Text('Clear'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AbraColors.textSecondary,
-                        side: const BorderSide(color: AbraColors.border),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AbraRadius.md)),
-                      ),
-                      onPressed: () {
-                        _searchController.clear();
-                        notifier.reset();
-                      },
-                    ),
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.download_outlined, size: 16),
-                      label: const Text('Export CSV'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AbraColors.navy,
-                        side: const BorderSide(color: AbraColors.border),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AbraRadius.md)),
-                      ),
-                      onPressed: () => _exportCsv(currentItems),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ] else ...[
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                // 1. Search text field
-                SizedBox(
-                  width: 180,
-                  child: TextField(
-                    controller: _searchController,
-                    decoration: InputDecoration(
-                      hintText: 'Search',
-                      isDense: true,
-                      prefixIcon: const Icon(Icons.search, size: 18),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(AbraRadius.md),
-                        borderSide: const BorderSide(color: AbraColors.border),
-                      ),
-                    ),
-                    onSubmitted: (v) => notifier.setSearch(v.trim()),
-                  ),
-                ),
-
-                // 2. Status dropdown
-                SizedBox(
-                  width: 180,
-                  child: DropdownButtonFormField<String>(
-                    initialValue: filter.status.isEmpty ? 'ALL' : filter.status,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: 'Status',
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(AbraRadius.md)),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'ALL', child: Text('All')),
-                      DropdownMenuItem(value: 'ACTIVE', child: Text('Active', overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(value: 'MAINTENANCE', child: Text('Maintenance', overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(value: 'PENDING_APPROVAL', child: Text('Pending Approval', overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(value: 'RETIRED', child: Text('Retired', overflow: TextOverflow.ellipsis)),
-                    ],
-                    onChanged: (v) => notifier.setStatus(v == 'ALL' ? '' : (v ?? '')),
-                  ),
-                ),
-
-                // 3. Operator dropdown (platform staff only)
-                if (isPlatform)
-                  SizedBox(
-                    width: 180,
-                    child: DropdownButtonFormField<String>(
-                      initialValue: filter.operatorId.isEmpty ? 'ALL' : filter.operatorId,
-                      isExpanded: true,
-                      decoration: InputDecoration(
-                        labelText: 'Operator',
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(AbraRadius.md)),
-                      ),
-                      items: [
-                        const DropdownMenuItem(value: 'ALL', child: Text('All')),
-                        ...operators.map((op) => DropdownMenuItem(
-                          value: '${op['id']}',
-                          child: Text(
-                            '${op['displayName'] ?? op['companyName'] ?? op['name'] ?? op['id']}',
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        )),
-                      ],
-                      onChanged: (v) => notifier.setOperator(v == 'ALL' ? '' : (v ?? '')),
-                    ),
-                  ),
-
-                // 4. Type dropdown
-                SizedBox(
-                  width: 180,
-                  child: DropdownButtonFormField<String>(
-                    initialValue: filter.busTypeId.isEmpty ? 'ALL' : filter.busTypeId,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: 'Type',
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(AbraRadius.md)),
-                    ),
-                    items: [
-                      const DropdownMenuItem(value: 'ALL', child: Text('All')),
-                      ...busTypes.map((bt) => DropdownMenuItem(
-                        value: '${bt['id']}',
-                        child: Text('${bt['name'] ?? ''}', overflow: TextOverflow.ellipsis),
-                      )),
-                    ],
-                    onChanged: (v) => notifier.setBusType(v == 'ALL' ? '' : (v ?? '')),
-                  ),
-                ),
-
-                // 5. Documents dropdown
-                SizedBox(
-                  width: 180,
-                  child: DropdownButtonFormField<String>(
-                    initialValue: filter.documents.isEmpty ? 'ALL' : filter.documents,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: 'Documents',
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(AbraRadius.md)),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'ALL', child: Text('All')),
-                      DropdownMenuItem(value: 'EXPIRED', child: Text('Expired', overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(value: 'VALID', child: Text('Valid', overflow: TextOverflow.ellipsis)),
-                    ],
-                    onChanged: (v) => notifier.setDocuments(v == 'ALL' ? '' : (v ?? '')),
-                  ),
-                ),
-
-                // 6. Clear button
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.close, size: 16),
-                  label: const Text('Clear'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AbraColors.textSecondary,
-                    side: const BorderSide(color: AbraColors.border),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AbraRadius.md)),
-                  ),
-                  onPressed: () {
-                    _searchController.clear();
-                    notifier.reset();
-                  },
-                ),
-
-                // 7. Export CSV button
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.download_outlined, size: 16),
-                  label: const Text('Export CSV'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AbraColors.navy,
-                    side: const BorderSide(color: AbraColors.border),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AbraRadius.md)),
-                  ),
-                  onPressed: () => _exportCsv(currentItems),
-                ),
-              ],
-            ),
-          ],
-
-          const SizedBox(height: AbraSpacing.sm),
-          const Divider(color: AbraColors.divider),
-          const SizedBox(height: AbraSpacing.xs),
-
-          // Table / List switch
-          AbraViewSwitch(
-            key: const Key('busesViewSwitch'),
-            view: _shownView(context, filter),
-            onChanged: (v) => notifier.setViewMode(
-              v == AbraView.table ? BusesViewMode.table : BusesViewMode.list,
-            ),
+    return AbraFilterBar(
+      filters: [
+        AbraFilterSearch(
+          controller: _searchController,
+          hint: 'Search registration or bus name…',
+          onChanged: (_) {},
+          onSubmitted: (v) => notifier.setSearch(v.trim()),
+        ),
+        AbraFilterDropdown<String>(
+          label: 'Status',
+          value: filter.status == 'ALL' ? '' : filter.status,
+          width: 170,
+          items: const <String?, String>{
+            '': 'All',
+            'ACTIVE': 'Active',
+            'MAINTENANCE': 'Maintenance',
+            'PENDING_APPROVAL': 'Pending Approval',
+            'RETIRED': 'Retired',
+          },
+          onChanged: (v) => notifier.setStatus(v ?? ''),
+        ),
+        if (isPlatform)
+          AbraFilterDropdown<String>(
+            label: 'Operator',
+            value: filter.operatorId == 'ALL' ? '' : filter.operatorId,
+            width: 185,
+            items: <String?, String>{
+              '': 'All',
+              for (final op in operators)
+                '${op['id']}':
+                    '${op['displayName'] ?? op['companyName'] ?? op['name'] ?? op['id']}',
+            },
+            onChanged: (v) => notifier.setOperator(v ?? ''),
           ),
+        AbraFilterDropdown<String>(
+          label: 'Type',
+          value: filter.busTypeId == 'ALL' ? '' : filter.busTypeId,
+          width: 175,
+          items: <String?, String>{
+            '': 'All',
+            for (final bt in busTypes) '${bt['id']}': '${bt['name'] ?? ''}',
+          },
+          onChanged: (v) => notifier.setBusType(v ?? ''),
+        ),
+        AbraFilterDropdown<String>(
+          label: 'Documents',
+          value: filter.documents == 'ALL' ? '' : filter.documents,
+          width: 155,
+          items: const <String?, String>{
+            '': 'All',
+            'EXPIRED': 'Expired',
+            'VALID': 'Valid',
+          },
+          onChanged: (v) => notifier.setDocuments(v ?? ''),
+        ),
+      ],
+      onClear: hasFilters
+          ? () {
+              _searchController.clear();
+              notifier.reset();
+            }
+          : null,
+      actions: [
+        AbraBarButton(
+          label: 'Import buses',
+          icon: Icons.file_upload_outlined,
+          onPressed: () async {
+            final imported = await showServerImportDialog(
+              context,
+              const ServerImport('buses', 'buses'),
+            );
+            if (imported) {
+              ref.invalidate(adminBusesListProvider);
+            }
+          },
+        ),
+        AbraBarButton.export(
+          key: const Key('busesExportExcel'),
+          onPressed: _exportExcel,
+        ),
+        if (canCreate)
+          AbraBarButton.create(
+            label: 'Add',
+            onPressed: () => _showAddBusModal(context, isPlatform),
+          ),
+        AbraViewSwitch(
+          key: const Key('busesViewSwitch'),
+          view: _shownView(context, filter),
+          onChanged: (v) => notifier.setViewMode(
+            v == AbraView.table ? BusesViewMode.table : BusesViewMode.list,
+          ),
+        ),
+      ],
+      chips: AbraFilterChips(
+        chips: [
+          if (filter.search.isNotEmpty) AbraFilterChipData('Search', filter.search),
+          if (filter.status.isNotEmpty && filter.status != 'ALL')
+            AbraFilterChipData('Status', filter.status),
+          if (filter.operatorId.isNotEmpty && filter.operatorId != 'ALL')
+            AbraFilterChipData(
+              'Operator',
+              operators
+                      .where((op) => '${op['id']}' == filter.operatorId)
+                      .map((op) => '${op['displayName'] ?? op['companyName'] ?? op['name'] ?? filter.operatorId}')
+                      .firstOrNull ??
+                  filter.operatorId,
+            ),
+          if (filter.busTypeId.isNotEmpty && filter.busTypeId != 'ALL')
+            AbraFilterChipData(
+              'Type',
+              busTypes
+                      .where((bt) => '${bt['id']}' == filter.busTypeId)
+                      .map((bt) => '${bt['name'] ?? filter.busTypeId}')
+                      .firstOrNull ??
+                  filter.busTypeId,
+            ),
+          if (filter.documents.isNotEmpty && filter.documents != 'ALL')
+            AbraFilterChipData('Documents', filter.documents),
         ],
       ),
     );
@@ -966,13 +708,7 @@ class _BusesAdminManageScreenState
     }
 
     // The chosen view wins at every width (the table scrolls sideways when narrow)
-    return Container(
-      decoration: BoxDecoration(
-        color: AbraColors.white,
-        borderRadius: BorderRadius.circular(AbraRadius.lg),
-        border: Border.all(color: AbraColors.divider),
-        boxShadow: AbraShadows.soft,
-      ),
+    return AbraTableFrame(
       child: Column(
         children: [
           if (_shownView(context, filter) == AbraView.table)
@@ -984,7 +720,7 @@ class _BusesAdminManageScreenState
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
             decoration: const BoxDecoration(
-              border: Border(top: BorderSide(color: AbraColors.divider)),
+              border: Border(top: BorderSide(color: AbraTableStyle.rowLine)),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1020,33 +756,32 @@ class _BusesAdminManageScreenState
 
     final dataTable = SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      child: DataTable(
-        headingRowHeight: headingHeight,
-        dataRowMinHeight: rowHeight,
-        dataRowMaxHeight: rowHeight,
-        headingRowColor: WidgetStateProperty.all(AbraColors.lightGray.withValues(alpha: 0.5)),
-        horizontalMargin: 16,
-        columnSpacing: 20,
-        // One selection checkbox per row and one "select all": DataTable's own
-        showCheckboxColumn: true,
-        onSelectAll: (v) {
-          setState(() {
-            if (v == true) {
-              _selectedBusIds.addAll(items.map((i) => '${i['id']}'));
-            } else {
-              _selectedBusIds.clear();
-            }
-          });
-        },
-        columns: const [
-          DataColumn(label: Text('Registration', style: TextStyle(fontWeight: FontWeight.w700))),
-          DataColumn(label: Text('Operator', style: TextStyle(fontWeight: FontWeight.w700))),
-          DataColumn(label: Text('Type', style: TextStyle(fontWeight: FontWeight.w700))),
-          DataColumn(label: Text('Seats', style: TextStyle(fontWeight: FontWeight.w700))),
-          DataColumn(label: Text('Layout', style: TextStyle(fontWeight: FontWeight.w700))),
-          DataColumn(label: Text('Insurance', style: TextStyle(fontWeight: FontWeight.w700))),
-          DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.w700))),
-        ],
+      child: AbraGridTable(
+        table: DataTable(
+          headingRowHeight: headingHeight,
+          dataRowMinHeight: rowHeight,
+          dataRowMaxHeight: rowHeight,
+          horizontalMargin: 16,
+          columnSpacing: 20,
+          showCheckboxColumn: true,
+          onSelectAll: (v) {
+            setState(() {
+              if (v == true) {
+                _selectedBusIds.addAll(items.map((i) => '${i['id']}'));
+              } else {
+                _selectedBusIds.clear();
+              }
+            });
+          },
+          columns: const [
+            DataColumn(label: Text('Registration')),
+            DataColumn(label: Text('Operator')),
+            DataColumn(label: Text('Type')),
+            DataColumn(label: Text('Seats'), numeric: true),
+            DataColumn(label: Text('Layout')),
+            DataColumn(label: Text('Insurance')),
+            DataColumn(label: Text('Status')),
+          ],
         rows: items.map((bus) {
           final id = '${bus['id']}';
           final isSelected = _selectedBusIds.contains(id);
@@ -1099,12 +834,13 @@ class _BusesAdminManageScreenState
           );
         }).toList(),
       ),
+    ),
     );
 
     final pinnedActions = DecoratedBox(
       decoration: const BoxDecoration(
         color: AbraColors.white,
-        border: Border(left: BorderSide(color: AbraColors.divider)),
+        border: Border(left: BorderSide(color: AbraTableStyle.bodyColumnLine)),
       ),
       child: Column(
         children: [
@@ -1112,16 +848,17 @@ class _BusesAdminManageScreenState
             height: headingHeight,
             padding: const EdgeInsets.symmetric(horizontal: 16),
             alignment: Alignment.center,
-            color: AbraColors.lightGray.withValues(alpha: 0.5),
-            child: const Text('Actions', style: TextStyle(fontWeight: FontWeight.w700)),
+            color: AbraTableStyle.headerEnd,
+            child: const Text('Actions', style: AbraTableStyle.headerTextStyle),
           ),
-          for (final bus in items)
+          for (final (index, bus) in items.indexed)
             Container(
               height: rowHeight,
               padding: const EdgeInsets.symmetric(horizontal: 8),
               alignment: Alignment.center,
-              decoration: const BoxDecoration(
-                border: Border(bottom: BorderSide(color: AbraColors.divider, width: 0.5)),
+              decoration: BoxDecoration(
+                color: index.isOdd ? AbraTableStyle.stripe : null,
+                border: const Border(top: BorderSide(color: AbraTableStyle.rowLine)),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,

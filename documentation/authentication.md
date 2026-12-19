@@ -54,6 +54,12 @@ OtpService → OtpDeliveryService ─┬→ WhatsAppOtpDeliveryProvider → What
 | `phoneNumberId`, `accessToken`, `otpTemplateName`, `otpTemplateLanguage` | Replace the corresponding `WHATSAPP_*` environment value for the next message. `null` returns to the environment value. |
 | `businessAccountId` | Informational (WABA id). |
 
+**Email backup.** When no phone channel accepts a code, it is emailed to the account that owns the number (response `channel: EMAIL`). Rules:
+
+- only an active account with a **verified** email (`emailVerifiedAt`), never an address given in the request; a new number gets no backup;
+- it uses the mail server saved in Settings; if that is off or refuses, the request fails as before;
+- it runs only after the phone channels fail at once. A message WhatsApp accepts and later reports as failed is not re-sent, and the development SMS adapter always "accepts", so keep `otpFallbackToSms` off until a real SMS provider is connected.
+
 - Reading needs `settings.read` (SUPER_ADMIN, ADMIN); changing needs `settings.update` (SUPER_ADMIN only) and a `reason`.
 - The access token is write-only: stored with AES-256-GCM field encryption, never returned. The API shows `{ configured, source: ADMIN | ENVIRONMENT | NONE, lastFour }` (`lastFour` only for a token saved through the API).
 - Every change is written to the audit trail (`settings.whatsapp.changed`) with before/after values, `accessTokenSet` and `accessTokenChanged` flags, and never the token or its last characters.

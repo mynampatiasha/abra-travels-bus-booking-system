@@ -21,6 +21,7 @@ import 'controllers/cancellation_calculator.dart';
 import 'controllers/trips_controller.dart';
 import 'models/trip_models.dart';
 import 'repositories/trips_repository.dart';
+import '../../routing/booking_reference.dart';
 
 /// Cancelling seats: which seats, what comes back, why, and a confirmation
 /// before anything happens. "Cancel" stays off until a seat and a reason are
@@ -99,7 +100,7 @@ class _CancelBookingScreenState extends ConsumerState<CancelBookingScreen> {
         ref.read(tripListKindProvider.notifier).select(TripListKind.cancelled);
       }
       ScaffoldMessenger.of(context).clearSnackBars();
-      context.pushReplacement(AppRoutes.myTripRefund(booking.id));
+      context.pushReplacement(AppRoutes.myTripRefund(bookingAddressPart(pnr: booking.ticket.pnr, bookingId: booking.id)));
     } on Object catch (error) {
       if (!mounted) return;
       setState(() => _busy = false);

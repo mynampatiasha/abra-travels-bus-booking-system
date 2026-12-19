@@ -47,8 +47,42 @@ class SettingsRepository {
   Future<JsonMap> save(SettingsChannel channel, JsonMap body) async =>
       (await _client.put(
         _path(channel),
-        body: body,
+        body: _requestBody(channel, body),
       )).decodeObject((json) => json);
+
+  /// The fields the server never returns.
+  static const _secretFields = <String>{
+    'keySecret',
+    'webhookSecret',
+    'apiKey',
+    'serviceAccountJson',
+  };
+
+  /// WhatsApp and email have their own endpoints, which take the fields as
+  /// they are. The others take `{enabled, values, secrets, reason}`.
+  JsonMap _requestBody(SettingsChannel channel, JsonMap body) {
+    if (channel == SettingsChannel.whatsapp ||
+        channel == SettingsChannel.email) {
+      return body;
+    }
+    final fields = body.entries.where(
+      (entry) => entry.key != 'enabled' && entry.key != 'reason',
+    );
+    final values = <String, Object?>{
+      for (final entry in fields)
+        if (!_secretFields.contains(entry.key)) entry.key: entry.value,
+    };
+    final secrets = <String, Object?>{
+      for (final entry in fields)
+        if (_secretFields.contains(entry.key)) entry.key: entry.value,
+    };
+    return <String, Object?>{
+      'enabled': body['enabled'],
+      if (values.isNotEmpty) 'values': values,
+      if (secrets.isNotEmpty) 'secrets': secrets,
+      'reason': body['reason'],
+    };
+  }
 
   /// Tries the saved settings. A failed test is a normal answer
   /// (`ok: false`) with the reason in `message`.

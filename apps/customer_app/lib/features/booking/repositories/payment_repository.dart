@@ -21,13 +21,19 @@ abstract interface class PaymentRepository {
   /// A link that anyone can open to pay [bookingId], to share by WhatsApp or any app
   /// (`POST /payments/orders`, then `POST /payments/:id/share-link`). One link for each payment.
   Future<String> createShareLink({required String bookingId});
+
+  /// Whether someone has paid the link shared for [bookingId]
+  /// (`POST /payments/check-link`). Null while nobody has, or it cannot be asked.
+  Future<PaymentResult?> checkSharedPayment({required String bookingId});
 }
 
 /// Backend: `POST /payments/orders`, then the payment is taken and reported.
 /// With the development gateway (local work only) the backend finishes the test payment itself.
 /// With Razorpay the Razorpay pay screen opens for the order (UPI apps and QR, cards, net banking);
 /// when it ends paid, its signature goes to our backend, which checks it and confirms the
-/// booking. A closed or declined pay screen tells the backend, which gives the seats back.
+/// booking. A closed or declined pay screen changes nothing on the backend: the booking waits and
+/// the seats stay held until the timer ends, so the customer can try again and a shared link
+/// still works.
 class ApiPaymentRepository implements PaymentRepository {
   ApiPaymentRepository(this._client, {RazorpayCheckout? checkout})
     : _checkout = checkout ?? defaultRazorpayCheckout();
@@ -45,6 +51,11 @@ class ApiPaymentRepository implements PaymentRepository {
       'payments/orders',
       body: <String, Object?>{'bookingId': bookingId},
     )).decodeObject(paymentOrderFromJson);
+
+    // Nothing to pay (a coupon covered it): the backend has already booked it
+    if (order.keyId == 'free') {
+      return PaymentResult.success(bookingId: bookingId);
+    }
 
     if (order.keyId == 'development') {
       final done = (await _client.post(
@@ -82,9 +93,29 @@ class ApiPaymentRepository implements PaymentRepository {
           reference: paymentId,
         );
       case RazorpayClosed():
-        return _failed(order, 'CANCELLED');
+        return PaymentResult.failed(
+          failureCode: 'CANCELLED',
+          reference: order.gatewayOrderId,
+        );
       case RazorpayFailed(:final reason):
-        return _failed(order, reason);
+        return PaymentResult.failed(
+          failureCode: reason,
+          reference: order.gatewayOrderId,
+        );
+    }
+  }
+
+  @override
+  Future<PaymentResult?> checkSharedPayment({required String bookingId}) async {
+    try {
+      final report = (await _client.post(
+        'payments/check-link',
+        body: <String, Object?>{'bookingId': bookingId},
+      )).decodeObject(paymentResultFromJson);
+      if (report.status != 'SUCCESS') return null;
+      return paymentOutcomeOf(report, bookingId: bookingId, reference: '');
+    } on Object {
+      return null;
     }
   }
 
@@ -96,23 +127,6 @@ class ApiPaymentRepository implements PaymentRepository {
     )).decodeObject(paymentOrderFromJson);
     final link = await _client.post('payments/${order.paymentId}/share-link');
     return link.decodeObject(shareLinkFromJson);
-  }
-
-  /// Tells the backend the payment did not happen (it gives back the seats and the coupon), and
-  /// answers the screen with the reason. A failed call here changes nothing for the customer.
-  Future<PaymentResult> _failed(PaymentOrder order, String reason) async {
-    try {
-      await _client.post(
-        'payments/${order.paymentId}/failed',
-        body: <String, Object?>{'reason': reason},
-      );
-    } on Object {
-      // The hold runs out by itself
-    }
-    return PaymentResult.failed(
-      failureCode: reason,
-      reference: order.gatewayOrderId,
-    );
   }
 }
 

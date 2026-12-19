@@ -30,7 +30,7 @@ class PortalSectionTitle extends StatelessWidget {
       'fares',
       'schedules',
       'crew',
-      'drivers and crew',
+      'captains and crew',
       'routes',
       'routes and stops',
       'earnings',
@@ -46,6 +46,43 @@ class PortalSectionTitle extends StatelessWidget {
 
     if (isDuplicatePageTitle && subtitle == null && !hasActions) {
       return const SizedBox.shrink();
+    }
+
+    // On a phone the buttons squeezed the title to a few letters
+    // ("Commissi..."): there they go under the title instead.
+    if (hasActions && MediaQuery.sizeOf(context).width < 600) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: AbraSpacing.sm),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!isDuplicatePageTitle)
+              Text(
+                title,
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: AbraColors.textPrimary,
+                ),
+              ),
+            if (subtitle != null) ...[
+              if (!isDuplicatePageTitle) const SizedBox(height: 4),
+              Text(
+                subtitle!,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: AbraColors.textSecondary,
+                ),
+              ),
+            ],
+            const SizedBox(height: AbraSpacing.sm),
+            Wrap(
+              spacing: AbraSpacing.sm,
+              runSpacing: AbraSpacing.sm,
+              children: actions!,
+            ),
+          ],
+        ),
+      );
     }
 
     return Padding(

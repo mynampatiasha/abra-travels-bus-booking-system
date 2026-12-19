@@ -1,8 +1,11 @@
 import 'package:client_portal/routing/portal_routes.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_network/shared_network.dart';
+import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
 
+import 'support/dashboard_fixtures.dart';
 import 'support/test_portal.dart';
 
 Finder field(String label) => find.widgetWithText(TextField, label);
@@ -45,13 +48,16 @@ void main() {
     testWidgets('a bus owner signs in and lands on the dashboard', (
       tester,
     ) async {
-      final app = TestPortal(FakeBackend(Persona.owner));
+      final backend = FakeBackend(Persona.owner);
+      backend.overrides['GET client/dashboard/rows'] = (_) =>
+          FakeResponse.ok(briefRows());
+      final app = TestPortal(backend);
       await app.pump(tester);
       expect(locationOf(tester), PortalRoutes.signIn);
 
       await signIn(tester);
       expect(locationOf(tester), PortalRoutes.dashboard);
-      expect(find.text('Bookings today'), findsOneWidget);
+      expect(find.text('Bookings, last 30 days'), findsOneWidget);
     });
 
     testWidgets('platform staff cannot use the portal', (tester) async {
@@ -60,7 +66,7 @@ void main() {
       await app.pump(tester);
       await signIn(tester);
       expect(locationOf(tester), PortalRoutes.home);
-      expect(find.text('Bookings today'), findsNothing);
+      expect(find.text('Bookings, last 30 days'), findsNothing);
     });
 
     testWidgets('a wrong password stays on sign-in', (tester) async {
@@ -260,6 +266,88 @@ void main() {
       final app = TestPortal.signedIn(backend);
       await app.pump(tester);
       expect(find.textContaining('No buses yet'), findsOneWidget);
+    });
+  });
+
+  group('side menu', () {
+    double sidebarWidth(WidgetTester tester) =>
+        tester.getSize(find.byKey(const Key('portal-sidebar'))).width;
+
+    testWidgets('on desktop and laptop it is 250px wide, whatever the screen '
+        'width, and keeps Staff and roles', (tester) async {
+      final backend = FakeBackend(Persona.owner)..addCompanyFile(status: 'APPROVED');
+      final app = TestPortal.signedIn(backend);
+      for (final size in const [Size(1024, 768), Size(1366, 768), Size(1920, 1080)]) {
+        await app.pump(tester, size: size);
+        expect(sidebarWidth(tester), AbraSidebar.width, reason: '$size');
+        expect(tester.takeException(), isNull, reason: '$size');
+      }
+      expect(AbraSidebar.width, 250);
+      await tapOn(tester, find.byKey(const Key('portal-group-system')));
+      await tapOn(tester, find.text('Staff and roles'));
+      expect(locationOf(tester), PortalRoutes.staffRoles);
+    });
+
+    testWidgets('on a tablet it is an icons-only rail whose groups open in a '
+        'flyout', (tester) async {
+      final backend = FakeBackend(Persona.owner)..addCompanyFile(status: 'APPROVED');
+      final app = TestPortal.signedIn(backend);
+      await app.pump(tester, size: const Size(800, 1000));
+      expect(sidebarWidth(tester), AbraSidebar.railWidth);
+      expect(AbraSidebar.railWidth, 72);
+      // Icons only, each with its name as a tooltip.
+      expect(find.text('Staff and roles'), findsNothing);
+      expect(find.byTooltip('Fleet'), findsOneWidget);
+      await tapOn(tester, find.byTooltip('System'));
+      await tapOn(tester, find.text('Staff and roles'));
+      expect(locationOf(tester), PortalRoutes.staffRoles);
+      // The full, labelled menu is still in the drawer.
+      await tapOn(tester, find.byTooltip('Open navigation menu'));
+      expect(find.byKey(const Key('portal-group-system')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('an open group is a shaded block whose pages hang off a '
+        'guide line', (tester) async {
+      final backend = FakeBackend(Persona.owner)..addCompanyFile(status: 'APPROVED');
+      final app = TestPortal.signedIn(backend);
+      await app.pump(tester);
+      expect(find.byKey(const Key('sidebar-open-group')), findsNothing);
+      await tapOn(tester, find.byKey(const Key('portal-group-system')));
+      final block = find.byKey(const Key('sidebar-open-group'));
+      expect(block, findsOneWidget);
+      expect(
+        (tester.widget<Container>(
+                  find.descendant(of: block, matching: find.byType(Container)).first,
+                ).decoration!
+                as BoxDecoration)
+            .color,
+        AbraSidebar.openGroupColor,
+      );
+      final guide = find.byKey(const Key('sidebar-guide-line'));
+      expect(guide, findsOneWidget);
+      final staff = find.descendant(of: guide, matching: find.text('Staff and roles'));
+      expect(staff, findsOneWidget);
+      final text = tester.widget<Text>(staff);
+      expect(text.style!.fontSize, AbraSidebar.childFontSize);
+      expect(text.style!.color, AbraSidebar.childTextColor);
+      await tapOn(tester, find.byKey(const Key('portal-group-system')));
+      expect(find.byKey(const Key('sidebar-open-group')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('on a phone the drawer leaves part of the page visible', (
+      tester,
+    ) async {
+      final backend = FakeBackend(Persona.owner)..addCompanyFile(status: 'APPROVED');
+      final app = TestPortal.signedIn(backend);
+      await app.pump(tester, size: const Size(390, 844));
+      expect(find.byKey(const Key('portal-sidebar')), findsNothing);
+      await tapOn(tester, find.byTooltip('Open navigation menu'));
+      final drawer = tester.getSize(find.byType(Drawer)).width;
+      expect(drawer, lessThanOrEqualTo(390 * 0.85));
+      expect(drawer, lessThanOrEqualTo(AbraSidebar.drawerMaxWidth));
+      expect(tester.takeException(), isNull);
     });
   });
 }

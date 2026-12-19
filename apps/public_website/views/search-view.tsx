@@ -1,8 +1,9 @@
+import { textFor } from '../lib/text';
 import Link from 'next/link';
 import { getPublicApiClient } from '../lib/abra-public-api-client';
 import { HomeSearchForm } from '../components/home-search-form';
 import { RouteScheduleSummary } from '../components/route-schedule-summary';
-import { buildSearchHandoverUrl } from '../lib/booking-app-links';
+import { buildSearchHandoverUrl, hasBookingApp } from '../lib/booking-app-links';
 import { todayInIndia } from '../lib/format-india-time';
 
 interface SearchViewProps {
@@ -18,6 +19,7 @@ export async function SearchView({
   date,
   locale = 'en',
 }: SearchViewProps) {
+  const tx = textFor(locale);
   const api = getPublicApiClient();
   const cities = await api.cities();
   const todayStr = todayInIndia();
@@ -45,44 +47,52 @@ export async function SearchView({
 
         <div style={{ height: '24px' }}></div>
 
+        {!(from && to) ? (
+          <p className="m">{tx('Choose your cities and date to see buses.')}</p>
+        ) : (
+          <>
         <div className="crumb">
-          <Link href={getLocalizedHref('/')}>Home</Link> / {from} to {to}
+          <Link href={getLocalizedHref('/')}>{tx('Home')}</Link> / {from} → {to}
         </div>
 
         <div className="row bt rw" style={{ marginBottom: '14px' }}>
           <div>
             <h2>
-              {from} to {to} buses
+              {tx('{from} to {to} buses', { from, to })}
             </h2>
             <p className="lead" style={{ marginBottom: 0 }}>
-              {travelDate} · {trips.length} buses found
+              {travelDate} · {tx('{count} buses found', { count: String(trips.length) })}
             </p>
           </div>
 
-          <a
-            href={handoverUrl}
-            className="cta sm"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Continue in Customer App →
-          </a>
+          {hasBookingApp() && (
+            <a
+              href={handoverUrl}
+              className="cta sm"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {tx('Continue in Customer App →')}
+            </a>
+          )}
         </div>
 
         {trips.length > 0 ? (
           <>
-            <RouteScheduleSummary trips={trips} />
+            <RouteScheduleSummary trips={trips} locale={locale} />
             <p className="sm m mt" style={{ marginTop: '16px' }}>
-              Booking and seat selection continue securely in the Abra Travels customer app.
+              {tx('Booking and seat selection are done in the Abra Travels customer app.')}
             </p>
           </>
         ) : (
           <div className="c tc" style={{ padding: '36px 16px' }}>
-            <h3>No buses on this date</h3>
+            <h3>{tx('No buses on this date')}</h3>
             <p className="m" style={{ marginTop: '6px' }}>
-              Try another date or route to find available buses.
+              {tx('Try another date or route to find available buses.')}
             </p>
           </div>
+        )}
+          </>
         )}
       </div>
     </section>

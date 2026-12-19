@@ -53,12 +53,17 @@ final portalRouterProvider = Provider<GoRouter>((ref) {
   final router = GoRouter(
     initialLocation: PortalRoutes.splash,
     refreshListenable: accessChanges,
-    redirect: (context, state) => PortalRouteGuard.redirect(
-      access: ref.read(accessProvider),
-      path: state.uri.path,
-      from: state.uri.queryParameters[PortalRoutes.fromParameter],
-      welcomeFirst: !hadSession,
-    ),
+    redirect: (context, state) {
+      // A tapped push notification arrives as an address.
+      final alias = PortalRoutes.aliasOf(state.uri.path);
+      if (alias != null) return alias;
+      return PortalRouteGuard.redirect(
+        access: ref.read(accessProvider),
+        path: state.uri.path,
+        from: state.uri.queryParameters[PortalRoutes.fromParameter],
+        welcomeFirst: !hadSession,
+      );
+    },
     errorBuilder: (context, state) =>
         const Scaffold(body: AbraStateView(kind: AbraStateKind.notFound)),
     routes: <RouteBase>[
@@ -180,6 +185,8 @@ final portalRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: PortalRoutes.bookings,
             builder: (context, state) => ClientBookingsScreen(
+              // A new record to open needs a new screen, also from this page.
+              key: ValueKey<String?>(state.uri.queryParameters['open']),
               initialOpenId: state.uri.queryParameters['open'],
             ),
           ),
@@ -198,6 +205,7 @@ final portalRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: PortalRoutes.earnings,
             builder: (context, state) => ClientEarningsScreen(
+              key: ValueKey<String?>(state.uri.queryParameters['open']),
               initialOpenId: state.uri.queryParameters['open'],
             ),
           ),

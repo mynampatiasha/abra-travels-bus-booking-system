@@ -55,16 +55,14 @@ class _ReviewBodyState extends ConsumerState<_ReviewBody> {
 
   /// Runs a change, then loads the file again; shows the backend's reason when refused.
   Future<void> _run(Future<Object?> Function() action, {String? done}) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     setState(() => _busy = true);
     try {
       await action();
       ref.invalidate(reviewDetailProvider(widget.id));
-      if (done != null) messenger.showSnackBar(SnackBar(content: Text(done)));
+      if (done != null) messenger.success(done);
     } on Object catch (error) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(failureText(_l10n, error))),
-      );
+      messenger.error(failureText(_l10n, error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -211,16 +209,14 @@ class _ReviewBodyState extends ConsumerState<_ReviewBody> {
   }
 
   Future<void> _open(JsonMap file) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       final bytes = await ref
           .read(reviewRepositoryProvider)
           .fileBytes('${file['id']}');
       openFileInBrowser(bytes, '${file['mimeType']}');
     } on Object {
-      messenger.showSnackBar(
-        SnackBar(content: Text(_l10n.text(AdminStrings.revOpenFailed))),
-      );
+      messenger.error(_l10n.text(AdminStrings.revOpenFailed));
     }
   }
 

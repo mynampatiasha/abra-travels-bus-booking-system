@@ -1,6 +1,7 @@
 import { AssistantRegistryModule } from '../chatbot/assistant_registry';
 import { ContentAssistantTools } from './content_assistant_tools';
 import { Module } from '@nestjs/common';
+import { OnboardingModule } from '../onboarding/onboarding.module';
 import { MongooseModule } from '@nestjs/mongoose';
 import { RbacModule } from '../rbac/rbac.module';
 import { UsersModule } from '../users/users.module';
@@ -41,6 +42,7 @@ import {
     RbacModule,
     UsersModule,
     RateLimitModule,
+    OnboardingModule,
   ],
   controllers: [
     ContentPublicController,

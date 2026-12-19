@@ -130,7 +130,7 @@ export class DriverReportsClientManageService {
       if (!existing) {
         missingList.push({
           driverId: d._id.toHexString(),
-          driver: d.name || d.email || 'Driver',
+          driver: d.name || d.email || 'Captain',
           reportType: 'Daily report',
           typeId: 'daily',
           period: today,
@@ -184,7 +184,7 @@ export class DriverReportsClientManageService {
       );
     });
 
-    return { sent: true, message: `Driver reminded about ${dto.reportType}.` };
+    return { sent: true, message: `Captain reminded about ${dto.reportType}.` };
   }
 
   async approveReport(

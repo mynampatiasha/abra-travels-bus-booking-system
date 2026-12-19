@@ -74,9 +74,50 @@ void main() {
 
     expect(find.byType(RefundStatusScreen), findsOneWidget);
     expect(find.text('Refund status'), findsWidgets);
-    // Must render the no-refund / processing card, not be blank
+    // No refund record = no money due: said plainly, never "being processed" forever
     expect(find.byType(AbraCard), findsOneWidget);
-    expect(find.byIcon(Icons.hourglass_empty_rounded), findsOneWidget);
-    expect(find.byType(FilledButton), findsWidgets);
+    expect(find.byIcon(Icons.info_outline_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.hourglass_empty_rounded), findsNothing);
+    expect(find.textContaining('no refund is due'), findsOneWidget);
+    expect(find.textContaining('being processed'), findsNothing);
+    expect(find.textContaining('0%'), findsNothing);
+    expect(find.text('Contact support'), findsOneWidget);
+  });
+
+  Booking doneRefund({required bool paidManually}) => myTripFromJson(
+    trip(
+      status: 'PARTIALLY_CANCELLED',
+      cancelled: const <String>['2'],
+      refunds: <Map<String, Object?>>[
+        <String, Object?>{
+          'status': 'COMPLETED',
+          'amountPaise': 88000,
+          'seatIds': <Object?>['2'],
+          'requestedAt': '2026-11-04T11:00:00.000Z',
+          'completedAt': '2026-11-04T11:05:00.000Z',
+          'reference': 'UTR123456',
+          'paidManually': paidManually,
+        },
+      ],
+    ),
+    now,
+  );
+
+  testWidgets('a refund recorded by hand does not claim the bank or the original payment method', (tester) async {
+    await tester.pumpWidget(testScreen(doneRefund(paidManually: true)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('original payment method'), findsNothing);
+    expect(find.textContaining('Bank confirmed'), findsNothing);
+    expect(find.textContaining('paid directly by Abra'), findsOneWidget);
+    // Done: no "Refund taking longer?"
+    expect(find.textContaining('taking longer'), findsNothing);
+  });
+
+  testWidgets('a gateway refund keeps its wording; help only while it is on its way', (tester) async {
+    await tester.pumpWidget(testScreen(doneRefund(paidManually: false)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('original payment method'), findsOneWidget);
+    expect(find.textContaining('Bank confirmed'), findsOneWidget);
+    expect(find.textContaining('taking longer'), findsNothing);
   });
 }

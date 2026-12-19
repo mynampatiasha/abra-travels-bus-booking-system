@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/pinned_actions_table.dart';
 import '../../shell/portal_refresh_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:shared_network/shared_network.dart';
@@ -9,8 +11,11 @@ import 'package:shared_ui/shared_ui.dart';
 import '../../app/providers.dart';
 import '../../core/failure_text.dart';
 import '../../core/widgets/portal_kpi_card.dart';
+import '../../core/widgets/portal_filter_bar.dart';
 import '../../core/widgets/portal_section_title.dart';
+import '../../core/widgets/portal_table_style.dart';
 import '../../core/widgets/portal_status_chip.dart';
+import '../../routing/portal_routes.dart';
 import 'bus_documents_client_screen.dart';
 import 'bus_import_dialog.dart';
 
@@ -140,13 +145,19 @@ class ClientSeatLayoutData {
 
 // ===== 2. PROVIDERS =====
 
+/// The buses for a status ('ALL' for every one) and a search (registration
+/// or name); both are asked of the server, so they cover the whole fleet.
 final clientBusesProvider = FutureProvider.autoDispose
-    .family<(List<ClientBusItem>, ClientBusKpisData), String>((ref, filterStatus) async {
+    .family<(List<ClientBusItem>, ClientBusKpisData), (String, String)>((ref, args) async {
+  final (filterStatus, search) = args;
   try {
     final client = ref.watch(appDependenciesProvider).apiClient;
     final query = <String, dynamic>{'pageSize': 50};
     if (filterStatus != 'ALL') {
       query['status'] = filterStatus;
+    }
+    if (search.trim().isNotEmpty) {
+      query['query'] = search.trim();
     }
     final response = await client.get('client/buses', query: query);
     final items = response.decodeList((json) => ClientBusItem.fromJson(json));
@@ -276,31 +287,71 @@ class _ClientBusesView extends ConsumerStatefulWidget {
 
 class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
   String _filter = 'ALL';
+  final _searchCtrl = TextEditingController();
+
+  static const _statusLabels = <String, String>{
+    'ACTIVE': 'Active',
+    'PENDING_APPROVAL': 'Pending approval',
+    'MAINTENANCE': 'Maintenance',
+    'RETIRED': 'Retired',
+  };
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final busesAsync = ref.watch(clientBusesProvider(_filter));
+    final search = _searchCtrl.text.trim();
+    final busesAsync = ref.watch(clientBusesProvider((_filter, search)));
 
     return busesAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, st) => Center(child: Text('Error loading buses: $e')),
+      error: (e, st) => Center(
+        child: Text('Error loading buses: ${failureText(AbraLocalizations.of(context), e)}'),
+      ),
       data: (tuple) {
         final buses = tuple.$1;
         final kpis = tuple.$2;
 
         return LayoutBuilder(
           builder: (context, constraints) {
-            final isNarrow = constraints.maxWidth < 850;
-
             return SingleChildScrollView(
-              padding: const EdgeInsets.all(AbraSpacing.xxl),
+              padding: PortalListLayout.padding(context),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  PortalSectionTitle(
-                    title: 'Buses',
-                    subtitle: '${kpis.totalBuses} buses in your fleet',
-                    breadcrumbs: const ['Fleet', 'Buses'],
+                  // Search and status (asked of the server), ✕ Clear, then
+                  // Import and Add bus.
+                  PortalFilterBar(
+                    search: TextField(
+                      controller: _searchCtrl,
+                      decoration: portalSearchDecoration(hint: 'Search registration or name'),
+                      onSubmitted: (_) => setState(() {}),
+                    ),
+                    filters: [
+                      PortalFilter(
+                        width: 190,
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey('buses-status-$_filter'),
+                          isExpanded: true,
+                          initialValue: _filter,
+                          decoration: portalFilterDecoration(label: 'Status'),
+                          items: [
+                            const DropdownMenuItem(value: 'ALL', child: Text('All statuses')),
+                            for (final e in _statusLabels.entries)
+                              DropdownMenuItem(value: e.key, child: Text(e.value)),
+                          ],
+                          onChanged: (val) => setState(() => _filter = val ?? 'ALL'),
+                        ),
+                      ),
+                    ],
+                    onClear: () {
+                      _searchCtrl.clear();
+                      setState(() => _filter = 'ALL');
+                    },
                     actions: [
                       OutlinedButton.icon(
                         key: const Key('bus-import'),
@@ -318,71 +369,28 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
                         onPressed: () => _showAddBusDialog(context),
                       ),
                     ],
+                    chips: [
+                      if (search.isNotEmpty) PortalFilterChipData('Search', search),
+                      if (_filter != 'ALL') PortalFilterChipData('Status', _statusLabels[_filter] ?? _filter),
+                    ],
                   ),
-                  const SizedBox(height: AbraSpacing.xl),
-                  // KPIs
-                  if (isNarrow)
-                    Column(
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(child: PortalKpiCard(icon: Icons.directions_bus, value: '${kpis.totalBuses}', label: 'Total buses')),
-                            const SizedBox(width: AbraSpacing.md),
-                            Expanded(child: PortalKpiCard(icon: Icons.check_circle_outline, value: '${kpis.activeCount}', label: 'Active', iconColor: AbraColors.teal)),
-                          ],
-                        ),
-                        const SizedBox(height: AbraSpacing.md),
-                        Row(
-                          children: [
-                            Expanded(child: PortalKpiCard(icon: Icons.hourglass_top, value: '${kpis.pendingCount}', label: 'Pending approval', iconColor: AbraColors.orange)),
-                            const SizedBox(width: AbraSpacing.md),
-                            Expanded(child: PortalKpiCard(icon: Icons.build_outlined, value: '${kpis.maintenanceCount}', label: 'Maintenance', iconColor: AbraColors.danger)),
-                          ],
-                        ),
-                      ],
-                    )
-                  else
-                    Row(
-                      children: [
-                        Expanded(child: PortalKpiCard(icon: Icons.directions_bus, value: '${kpis.totalBuses}', label: 'Total buses')),
-                        const SizedBox(width: AbraSpacing.md),
-                        Expanded(child: PortalKpiCard(icon: Icons.check_circle_outline, value: '${kpis.activeCount}', label: 'Active', iconColor: AbraColors.teal)),
-                        const SizedBox(width: AbraSpacing.md),
-                        Expanded(child: PortalKpiCard(icon: Icons.hourglass_top, value: '${kpis.pendingCount}', label: 'Pending approval', iconColor: AbraColors.orange)),
-                        const SizedBox(width: AbraSpacing.md),
-                        Expanded(child: PortalKpiCard(icon: Icons.build_outlined, value: '${kpis.maintenanceCount}', label: 'Maintenance', iconColor: AbraColors.danger)),
-                      ],
-                    ),
-                  const SizedBox(height: AbraSpacing.xl),
+                  const SizedBox(height: PortalListLayout.gap),
+                  // The four numbers, counted by the server over the whole fleet.
+                  PortalKpiRow(
+                    cards: [
+                      PortalKpiCard(icon: Icons.directions_bus, value: '${kpis.totalBuses}', label: 'Total buses', tone: PortalKpiTone.blue),
+                      PortalKpiCard(icon: Icons.check_circle_outline, value: '${kpis.activeCount}', label: 'Active', tone: PortalKpiTone.green),
+                      PortalKpiCard(icon: Icons.hourglass_top, value: '${kpis.pendingCount}', label: 'Pending approval', tone: PortalKpiTone.amber),
+                      PortalKpiCard(icon: Icons.build_outlined, value: '${kpis.maintenanceCount}', label: 'Maintenance', tone: PortalKpiTone.violet),
+                    ],
+                  ),
+                  const SizedBox(height: PortalListLayout.gap),
                   // Table Container
                   Container(
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(AbraRadius.lg),
-                      border: Border.all(color: AbraColors.border),
-                      boxShadow: AbraShadows.soft,
-                    ),
+                    decoration: PortalTableStyle.frame(context),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Padding(
-                          padding: const EdgeInsets.all(AbraSpacing.md),
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: ['ALL', 'ACTIVE', 'PENDING_APPROVAL', 'MAINTENANCE'].map((status) {
-                              final isSel = _filter == status;
-                              return ChoiceChip(
-                                label: Text(status.replaceAll('_', ' ')),
-                                selected: isSel,
-                                onSelected: (_) => setState(() => _filter = status),
-                                selectedColor: AbraColors.skyContainer,
-                                side: BorderSide(color: isSel ? AbraColors.blue : AbraColors.border),
-                              );
-                            }).toList(),
-                          ),
-                        ),
-                        const Divider(height: 1, color: AbraColors.divider),
                         if (buses.isEmpty)
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
@@ -392,12 +400,12 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
                                   const Icon(Icons.directions_bus_outlined, size: 48, color: AbraColors.textDisabled),
                                   const SizedBox(height: 12),
                                   Text(
-                                    _filter != 'ALL' ? 'No buses matching this filter' : 'No buses yet',
+                                    _filter != 'ALL' || search.isNotEmpty ? 'No buses matching this filter' : 'No buses yet',
                                     style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AbraColors.textPrimary),
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    _filter != 'ALL' ? 'Try selecting another status filter' : 'Add your buses to get them approved.',
+                                    _filter != 'ALL' || search.isNotEmpty ? 'Try selecting another status filter' : 'Add your buses to get them approved.',
                                     style: const TextStyle(fontSize: 13, color: AbraColors.textSecondary),
                                   ),
                                   if (_filter == 'ALL') ...[
@@ -416,9 +424,8 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
                         else
                           SizedBox(
                             width: double.infinity,
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: DataTable(
+                            child: PinnedActionsTable(
+                              table: DataTable(
                                 headingTextStyle: const TextStyle(fontWeight: FontWeight.w700, color: AbraColors.textPrimary, fontSize: 13),
                                 dataTextStyle: const TextStyle(color: AbraColors.textPrimary, fontSize: 13),
                                 columns: const [
@@ -444,6 +451,13 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
                                       DataCell(
                                         Row(
                                           children: [
+                                            if (bus.status == 'PENDING_APPROVAL')
+                                              TextButton.icon(
+                                                key: Key('bus-approval-${bus.id}'),
+                                                icon: const Icon(Icons.send_outlined, size: 16),
+                                                label: const Text('Send for approval'),
+                                                onPressed: () => context.go(PortalRoutes.busKycOf(bus.id)),
+                                              ),
                                             IconButton(
                                               icon: const Icon(Icons.grid_on_outlined, size: 18),
                                               tooltip: 'Seat layout',
@@ -451,8 +465,15 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
                                             ),
                                             IconButton(
                                               icon: const Icon(Icons.build_circle_outlined, size: 18),
-                                              tooltip: bus.status == 'MAINTENANCE' ? 'Return to service' : 'Mark maintenance',
-                                              onPressed: () => _toggleMaintenance(bus),
+                                              tooltip: switch (bus.status) {
+                                                'PENDING_APPROVAL' => 'Waiting for Abra approval',
+                                                'MAINTENANCE' => 'Return to service',
+                                                _ => 'Mark maintenance',
+                                              },
+                                              // The server refuses a status change until Abra approves the bus.
+                                              onPressed: bus.status == 'PENDING_APPROVAL'
+                                                  ? null
+                                                  : () => _toggleMaintenance(bus),
                                             ),
                                             IconButton(
                                               icon: const Icon(Icons.folder_open_outlined, size: 18),
@@ -502,11 +523,14 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
       );
       ref.invalidate(clientBusesProvider);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Bus is now ${newStatus.toLowerCase()}')));
+        AbraToast.success(context, 'Bus is now ${newStatus.toLowerCase()}');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Cannot change status: $e')));
+        AbraToast.error(
+          context,
+          'Cannot change status: ${failureText(AbraLocalizations.of(context), e)}',
+        );
       }
     }
   }
@@ -544,7 +568,7 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
   /// "My bus type isn't listed": asks Abra to add a bus type. Abra approves it on the Bus types
   /// page and the operator is told.
   Future<void> _showBusTypeRequestDialog(BuildContext context) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     final l10n = AbraLocalizations.of(context);
     final nameCtrl = TextEditingController();
     var isAc = true;
@@ -575,10 +599,9 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
                 },
               );
               if (ctx.mounted) Navigator.of(ctx).pop();
-              messenger.showSnackBar(
-                const SnackBar(
-                  content: Text('Request sent to Abra. We will tell you when the bus type is added.'),
-                ),
+              messenger.success(
+                'Request sent to Abra.',
+                message: 'We will tell you when the bus type is added.',
               );
             } catch (e) {
               setDlg(() {
@@ -663,23 +686,22 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
   }
 
   Future<void> _showAddBusDialog(BuildContext context) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
+    final router = GoRouter.of(context);
     final l10n = AbraLocalizations.of(context);
     final List<Map<String, dynamic>> busTypes;
     final List<Map<String, dynamic>> amenityChoices;
     try {
       (busTypes, amenityChoices) = await _loadBusChoices();
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Could not load bus types: ${failureText(l10n, e)}')));
+      messenger.error('Could not load bus types: ${failureText(l10n, e)}');
       return;
     }
     if (!context.mounted) return;
     if (busTypes.isEmpty) {
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Abra has not added any bus types yet. Please contact Abra support.'),
-          backgroundColor: AbraColors.danger,
-        ),
+      messenger.error(
+        'Abra has not added any bus types yet.',
+        message: 'Please contact Abra support.',
       );
       return;
     }
@@ -724,7 +746,7 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
             });
             try {
               final client = ref.read(appDependenciesProvider).apiClient;
-              await client.post(
+              final added = await client.post(
                 'client/buses',
                 body: <String, dynamic>{
                   'registrationNumber': regCtrl.text.trim(),
@@ -741,8 +763,18 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
               );
               ref.invalidate(clientBusesProvider);
               if (ctx.mounted) Navigator.of(ctx).pop();
-              messenger.showSnackBar(
-                const SnackBar(content: Text('Bus submitted for approval. You can draw its layout.')),
+              final data = added.data;
+              final busId = data is Map ? data['id'] : null;
+              messenger.success(
+                'Bus added.',
+                message: 'Now send its documents to Abra for approval.',
+                action: busId is String
+                    ? AbraToastAction(
+                        label: 'Send for approval',
+                        onPressed: () => router.go(PortalRoutes.busKycOf(busId)),
+                      )
+                    : null,
+                duration: const Duration(seconds: 8),
               );
             } catch (e) {
               setDlg(() {
@@ -753,7 +785,7 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
           }
 
           return AlertDialog(
-            title: const Text('Add new bus (Send for approval)'),
+            title: const Text('Add new bus'),
             content: SizedBox(
               width: 440,
               child: SingleChildScrollView(
@@ -834,7 +866,7 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
                       ),
                       onPressed: () async {
                         final now = DateTime.now();
-                        final picked = await showDatePicker(
+                        final picked = await showAbraDatePicker(
                           context: ctx,
                           initialDate: insuranceExpiry ?? now,
                           firstDate: DateTime(now.year - 1),
@@ -879,7 +911,7 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
               FilledButton(
                 style: FilledButton.styleFrom(backgroundColor: AbraColors.blue),
                 onPressed: saving ? null : submit,
-                child: Text(saving ? 'Sending…' : 'Send for approval'),
+                child: Text(saving ? 'Saving…' : 'Save bus'),
               ),
             ],
           );
@@ -1006,6 +1038,15 @@ class _ClientBusDetailDialogState extends ConsumerState<_ClientBusDetailDialog> 
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+        if (bus.status == 'PENDING_APPROVAL')
+          FilledButton(
+            onPressed: () {
+              final router = GoRouter.of(context);
+              Navigator.pop(context);
+              router.go(PortalRoutes.busKycOf(bus.id));
+            },
+            child: const Text('Send for approval'),
+          ),
       ],
     );
   }
@@ -1050,6 +1091,10 @@ class _ClientSeatLayoutViewState extends ConsumerState<_ClientSeatLayoutView> {
   List<List<String>> _grid = [];
   bool _saving = false;
 
+  /// [_grid] as it was drawn from the server, to tell whether it was edited.
+  String _loadedGrid = '';
+  String get _gridText => _grid.map((row) => row.join()).join('/');
+
   void _initGrid(ClientSeatLayoutData? layout, ClientBusItem? bus) {
     if (layout != null && layout.map.isNotEmpty) {
       _grid = layout.map.map((row) => row.split('')).toList();
@@ -1067,11 +1112,11 @@ class _ClientSeatLayoutViewState extends ConsumerState<_ClientSeatLayoutView> {
 
   @override
   Widget build(BuildContext context) {
-    final busesAsync = ref.watch(clientBusesProvider('ALL'));
+    final busesAsync = ref.watch(clientBusesProvider(('ALL', '')));
 
     return busesAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, st) => Center(child: Text('Error: $e')),
+      error: (e, st) => Center(child: Text(failureText(AbraLocalizations.of(context), e))),
       data: (tuple) {
         final buses = tuple.$1.where((b) => b.status != 'RETIRED').toList();
         if (buses.isEmpty) {
@@ -1087,13 +1132,22 @@ class _ClientSeatLayoutViewState extends ConsumerState<_ClientSeatLayoutView> {
 
         final selectedBus = buses.firstWhere((b) => b.id == _selectedBusId);
         final layoutAsync = ref.watch(clientBusLayoutProvider(_selectedBusId));
+        // A reloaded layout is drawn again, unless seats were changed here.
+        ref.listen(clientBusLayoutProvider(_selectedBusId), (_, next) {
+          if (!next.isLoading && next.hasValue && _gridText == _loadedGrid) {
+            setState(() => _grid = []);
+          }
+        });
 
         return layoutAsync.when(
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (e, st) => Center(child: Text('Error loading layout: $e')),
+          error: (e, st) => Center(
+            child: Text('Error loading layout: ${failureText(AbraLocalizations.of(context), e)}'),
+          ),
           data: (layoutData) {
             if (_grid.isEmpty) {
               _initGrid(layoutData, selectedBus);
+              _loadedGrid = _gridText;
             }
 
             int seatCount = 0;
@@ -1257,7 +1311,7 @@ class _ClientSeatLayoutViewState extends ConsumerState<_ClientSeatLayoutView> {
                 children: [
                   Icon(Icons.directions_bus, size: 16, color: AbraColors.navy),
                   SizedBox(width: 8),
-                  Text('Front / Driver Cabin', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: AbraColors.navy)),
+                  Text('Front / Captain Cabin', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: AbraColors.navy)),
                 ],
               ),
             ),
@@ -1463,16 +1517,15 @@ class _ClientSeatLayoutViewState extends ConsumerState<_ClientSeatLayoutView> {
         },
       );
       ref.invalidate(clientBusLayoutProvider(bus.id));
-      ref.invalidate(clientBusesProvider('ALL'));
+      ref.invalidate(clientBusesProvider(('ALL', '')));
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Seat layout version saved successfully!')),
-        );
+        AbraToast.success(context, 'Seat layout version saved successfully!');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error saving layout: $e')),
+        AbraToast.error(
+          context,
+          'Error saving layout: ${failureText(AbraLocalizations.of(context), e)}',
         );
       }
     } finally {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,7 +11,6 @@ import 'package:shared_ui/shared_ui.dart';
 
 import '../../../core/async_value_view.dart';
 import '../../../core/browser_files.dart';
-import '../../../core/csv.dart';
 import '../../../core/failure_text.dart';
 import '../../../l10n/admin_strings.dart';
 import '../../../routing/admin_routes.dart';
@@ -229,30 +229,16 @@ class _ResourcePageState extends ConsumerState<ResourcePage> {
 
   Future<void> _run(Future<bool> Function() action) async {
     final l10n = AbraLocalizations.of(context);
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       if (await action()) {
         _reload();
-        messenger.showSnackBar(
-          SnackBar(
-            content: Row(
-              children: <Widget>[
-                const Icon(
-                  Icons.check_circle,
-                  color: AbraColors.skyBlue,
-                  size: 20,
-                ),
-                const SizedBox(width: AbraSpacing.sm),
-                Expanded(child: Text(l10n.text(AdminStrings.formSaved))),
-              ],
-            ),
-          ),
-        );
+        messenger.success(l10n.text(AdminStrings.formSaved));
       }
     } on Object catch (error) {
       // An action without a form of its own (enable, disable): the reason
       // from the backend is shown here.
-      messenger.showSnackBar(SnackBar(content: Text(failureText(l10n, error))));
+      messenger.error(failureText(l10n, error));
     }
   }
 
@@ -260,52 +246,34 @@ class _ResourcePageState extends ConsumerState<ResourcePage> {
     final l10n = AbraLocalizations.of(context);
     final label = l10n.text(filter.labelKey);
     final all = l10n.text(AdminStrings.listAll);
-    final isCompact = AbraBreakpoint.of(context) == AbraBreakpoint.phone;
-    Widget dropdown(Map<String, String> items) => SizedBox(
-      width: isCompact ? double.infinity : 220,
-      child: DropdownButtonFormField<String>(
-        initialValue: items.containsKey(_filters[filter.param])
-            ? _filters[filter.param]
-            : '',
-        isExpanded: true,
-        decoration: InputDecoration(labelText: label, isDense: true),
-        items: <DropdownMenuItem<String>>[
-          DropdownMenuItem<String>(value: '', child: Text(all)),
-          for (final entry in items.entries)
-            DropdownMenuItem<String>(
-              value: entry.key,
-              child: Text(entry.value, overflow: TextOverflow.ellipsis),
-            ),
-        ],
-        onChanged: (value) => _setFilter(filter.param, value),
-      ),
+    Widget dropdown(Map<String, String> items) => AbraFilterDropdown<String>(
+      label: label,
+      value: items.containsKey(_filters[filter.param])
+          ? _filters[filter.param]
+          : '',
+      width: 200,
+      items: <String?, String>{'': all, ...items},
+      onChanged: (value) => _setFilter(filter.param, value),
     );
     return switch (filter) {
-      DateRangeFilter(:final toParam) => Row(
-        mainAxisSize: MainAxisSize.min,
+      DateRangeFilter(:final toParam) => Wrap(
+        spacing: AbraListPageStyle.gap,
+        runSpacing: AbraListPageStyle.gap + 4,
         children: <Widget>[
           _dateField(l10n.text(AdminStrings.listDateFrom), filter.param),
-          const SizedBox(width: AbraSpacing.sm),
           _dateField(l10n.text(AdminStrings.listDateTo), toParam),
         ],
       ),
-      SearchFilter() => SizedBox(
-        width: isCompact ? double.infinity : 260,
-        child: TextField(
-          controller: _searchFieldController,
-          decoration: InputDecoration(
-            labelText: label,
-            prefixIcon: const Icon(Icons.search),
-            isDense: true,
-          ),
-          onChanged: (text) {
-            _searchPause?.cancel();
-            _searchPause = Timer(
-              const Duration(milliseconds: 350),
-              () => mounted ? _setFilter(filter.param, text.trim()) : null,
-            );
-          },
-        ),
+      SearchFilter() => AbraFilterSearch(
+        controller: _searchFieldController,
+        hint: label,
+        onChanged: (text) {
+          _searchPause?.cancel();
+          _searchPause = Timer(
+            const Duration(milliseconds: 350),
+            () => mounted ? _setFilter(filter.param, text.trim()) : null,
+          );
+        },
       ),
       ChoiceFilter(:final options) => dropdown(<String, String>{
         for (final entry in options.entries) entry.key: l10n.text(entry.value),
@@ -323,48 +291,88 @@ class _ResourcePageState extends ConsumerState<ResourcePage> {
     };
   }
 
-  Widget _dateField(String label, String param) {
-    final value = _filters[param];
-    return SizedBox(
-      width: 168,
-      child: InkWell(
-        borderRadius: AbraRadius.medium,
-        onTap: () async {
-          final now = DateTime.now();
-          final picked = await showDatePicker(
-            context: context,
-            initialDate: DateTime.tryParse(value ?? '') ?? now,
-            firstDate: DateTime(2020),
-            lastDate: DateTime(now.year + 5),
-          );
-          if (picked == null || !mounted) return;
-          _setFilter(param, picked.toIso8601String().substring(0, 10));
-        },
-        child: InputDecorator(
-          decoration: InputDecoration(
-            labelText: label,
-            isDense: true,
-            suffixIcon: value == null
-                ? const Icon(Icons.calendar_today_outlined, size: 18)
-                : IconButton(
-                    icon: const Icon(Icons.close, size: 18),
-                    onPressed: () => _setFilter(param, null),
-                  ),
+  /// A day of a date range, picked on a calendar; kept as `yyyy-mm-dd`, the
+  /// form the backend reads.
+  Widget _dateField(String label, String param) => AbraFilterDate(
+    label: label,
+    value: DateTime.tryParse(_filters[param] ?? ''),
+    onChanged: (picked) =>
+        _setFilter(param, picked?.toIso8601String().substring(0, 10)),
+  );
+
+  /// The active filters, named under the bar.
+  List<AbraFilterChipData> _chips() {
+    final l10n = AbraLocalizations.of(context);
+    final chips = <AbraFilterChipData>[];
+    final named = <String>{};
+    for (final filter in widget.filters) {
+      final params = filter is DateRangeFilter
+          ? <String>[filter.param, filter.toParam]
+          : <String>[filter.param];
+      for (final param in params) {
+        named.add(param);
+        final value = _filters[param];
+        if (value == null || value.isEmpty) continue;
+        final label = switch (filter) {
+          DateRangeFilter(:final toParam) => l10n.text(
+            param == toParam
+                ? AdminStrings.listDateTo
+                : AdminStrings.listDateFrom,
           ),
-          child: Text(value ?? ''),
-        ),
-      ),
-    );
+          _ => l10n.text(filter.labelKey),
+        };
+        final shown = switch (filter) {
+          DateRangeFilter() => switch (DateTime.tryParse(value)) {
+            final DateTime day => AbraListPageStyle.date(day),
+            null => value,
+          },
+          ChoiceFilter(:final options) =>
+            options[value] == null ? value : l10n.text(options[value]!),
+          RefFilter(:final optionsPath, :final labelOf) =>
+            ref
+                    .watch(optionsProvider(optionsPath))
+                    .value
+                    ?.where((record) => record['id'] == value)
+                    .map(labelOf)
+                    .firstOrNull ??
+                value,
+          SearchFilter() => value,
+        };
+        chips.add(
+          AbraFilterChipData(
+            label,
+            shown,
+            onRemove: () {
+              if (filter is SearchFilter) {
+                _searchFieldController.clear();
+                // A search opened from elsewhere is sent under both names.
+                _filters.remove(filter.param == 'query' ? 'search' : 'query');
+              }
+              _setFilter(param, null);
+              setState(() => _filterEpoch += 1);
+            },
+          ),
+        );
+      }
+    }
+    // A summary card's filter that has no field of its own.
+    for (final stat in widget.stats) {
+      final own = stat.filters.keys.where((key) => !named.contains(key));
+      if (own.isEmpty) continue;
+      if (stat.filters.entries.every((e) => _filters[e.key] == e.value)) {
+        chips.add(AbraFilterChipData('Showing', l10n.text(stat.labelKey)));
+      }
+    }
+    return chips;
   }
 
-  /// Everything the current filters show (not just this page), as a CSV download.
-  /// The server's own export of the list: the same filters, as CSV or Excel.
-  Future<void> _serverExport(String format) async {
+  /// The server's own export of the list (`GET <exportPath>/export`) with
+  /// the filters now chosen: the CSV it makes, saved as an Excel file with
+  /// the same rows and columns.
+  Future<void> _serverExport() async {
     final l10n = AbraLocalizations.of(context);
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.showSnackBar(
-      SnackBar(content: Text(l10n.text(AdminStrings.listExporting))),
-    );
+    final messenger = AbraToast.of(context);
+    messenger.info(l10n.text(AdminStrings.listExporting));
     try {
       final path = widget.exportPath!;
       final bytes = await ref
@@ -372,35 +380,26 @@ class _ResourcePageState extends ConsumerState<ResourcePage> {
           .download('$path/export', <String, String>{
             for (final entry in _filters.entries)
               if (entry.value.isNotEmpty) entry.key: entry.value,
-            'format': format,
+            'format': 'csv',
           });
-      final stamp = DateTime.now().toIso8601String().substring(0, 10);
       downloadBytesFile(
-        '${path.split('/').last}-$stamp.$format',
-        bytes,
-        mimeType: format == 'csv'
-            ? 'text/csv'
-            : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        AbraExcel.fileName(path.split('/').last),
+        AbraExcel.fromCsv(utf8.decode(bytes, allowMalformed: true)),
+        mimeType: AbraExcel.mimeType,
       );
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
-        SnackBar(content: Text(l10n.text(AdminStrings.listExportReady))),
-      );
+      messenger.success(l10n.text(AdminStrings.listExportReady));
     } on Object catch (error) {
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(SnackBar(content: Text(failureText(l10n, error))));
+      messenger.error(failureText(l10n, error));
     }
   }
 
   Future<void> _export() async {
     final l10n = AbraLocalizations.of(context);
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     final columns = widget.columns
         .where((column) => column.text != null)
         .toList();
-    messenger.showSnackBar(
-      SnackBar(content: Text(l10n.text(AdminStrings.listExporting))),
-    );
+    messenger.info(l10n.text(AdminStrings.listExporting));
     try {
       final repository = ref.read(catalogueRepositoryProvider);
       final rows = <List<Object?>>[];
@@ -420,32 +419,27 @@ class _ResourcePageState extends ConsumerState<ResourcePage> {
         }
         if (!result.hasNext) break;
       }
-      messenger.hideCurrentSnackBar();
       if (rows.isEmpty) {
-        messenger.showSnackBar(
-          SnackBar(content: Text(l10n.text(AdminStrings.listExportEmpty))),
-        );
+        messenger.info(l10n.text(AdminStrings.listExportEmpty));
         return;
       }
-      final stamp = DateTime.now().toIso8601String().substring(0, 10);
-      downloadTextFile(
-        '${widget.exportName}_$stamp.csv',
-        Csv.encode(<String>[
-          for (final column in columns) l10n.text(column.labelKey),
-        ], rows),
-      );
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            l10n.text(AdminStrings.listExportDone, <String, Object?>{
-              'count': rows.length,
-            }),
-          ),
+      downloadBytesFile(
+        AbraExcel.fileName(widget.exportName!),
+        AbraExcel.build(
+          header: <String>[
+            for (final column in columns) l10n.text(column.labelKey),
+          ],
+          rows: rows,
         ),
+        mimeType: AbraExcel.mimeType,
+      );
+      messenger.success(
+        l10n.text(AdminStrings.listExportDone, <String, Object?>{
+          'count': rows.length,
+        }),
       );
     } on Object catch (error) {
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(SnackBar(content: Text(failureText(l10n, error))));
+      messenger.error(failureText(l10n, error));
     }
   }
 
@@ -481,8 +475,10 @@ class _ResourcePageState extends ConsumerState<ResourcePage> {
       content = _TableSkeleton(columns: shown.length);
     } else if (page.items.isEmpty) {
       final isFiltered = _filters.isNotEmpty;
-      final defaultEmptyTitle = widget.emptyTitle ?? l10n.text(AdminStrings.listEmptyTitle);
-      final defaultEmptyMessage = widget.emptyMessage ?? l10n.text(AdminStrings.listEmptyMessage);
+      final defaultEmptyTitle =
+          widget.emptyTitle ?? l10n.text(AdminStrings.listEmptyTitle);
+      final defaultEmptyMessage =
+          widget.emptyMessage ?? l10n.text(AdminStrings.listEmptyMessage);
       content = AbraStateView(
         kind: AbraStateKind.empty,
         title: isFiltered
@@ -537,268 +533,213 @@ class _ResourcePageState extends ConsumerState<ResourcePage> {
       ),
     );
 
-    final padding = EdgeInsets.all(
-      isCompact ? AbraSpacing.md : AbraSpacing.xl,
-    );
-    final card = DecoratedBox(
-        decoration: const BoxDecoration(
-          color: AbraColors.white,
-          borderRadius: AbraRadius.large,
-          border: Border.fromBorderSide(BorderSide(color: AbraColors.divider)),
-          boxShadow: AbraShadows.soft,
-        ),
-        child: ClipRRect(
-          borderRadius: AbraRadius.large,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              if (widget.stats.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AbraSpacing.lg,
-                    AbraSpacing.lg,
-                    AbraSpacing.lg,
-                    0,
-                  ),
-                  child: Wrap(
-                    spacing: AbraSpacing.md,
-                    runSpacing: AbraSpacing.md,
-                    children: <Widget>[
-                      for (final stat in widget.stats)
-                        _StatCard(
-                          spec: stat,
-                          path: widget.path,
-                          selected: stat.filters.entries.every(
-                            (entry) => _filters[entry.key] == entry.value,
-                          ),
-                          onTap: () => setState(() {
-                            _page = 1;
-                            _filters
-                              ..clear()
-                              ..addAll(stat.filters);
-                            _filterEpoch += 1;
-                          }),
-                        ),
-                    ],
-                  ),
-                ),
-              Padding(
-                padding: const EdgeInsets.all(AbraSpacing.lg),
-                child: Wrap(
-                  spacing: AbraSpacing.md,
-                  runSpacing: AbraSpacing.md,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  alignment: WrapAlignment.spaceBetween,
-                  children: <Widget>[
-                    Wrap(
-                      spacing: AbraSpacing.md,
-                      runSpacing: AbraSpacing.md,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: <Widget>[
-                        for (final filter in widget.filters)
-                          KeyedSubtree(
-                            key: ValueKey<String>(
-                              '${filter.param}-$_filterEpoch',
-                            ),
-                            child: _filter(filter),
-                          ),
-                        if (_filters.isNotEmpty)
-                          TextButton.icon(
-                            icon: const Icon(Icons.close, size: 14),
-                            label: const Text('Clear'),
-                            style: TextButton.styleFrom(
-                              foregroundColor: AbraColors.navySecondary,
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                            ),
-                            onPressed: _clearFilters,
-                          ),
-                      ],
-                    ),
-                    Wrap(
-                      spacing: AbraSpacing.sm,
-                      runSpacing: AbraSpacing.sm,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: <Widget>[
+    final padding = EdgeInsets.all(isCompact ? AbraSpacing.md : AbraSpacing.xl);
 
-                        if (widget.serverImport != null) ...<Widget>[
-                          AbraButton(
-                            label: l10n.text(AdminStrings.listImport),
-                            icon: Icons.file_upload_outlined,
-                            variant: AbraButtonVariant.secondary,
-                            onPressed: () async {
-                              final saved = await showServerImportDialog(
-                                context,
-                                widget.serverImport!,
-                              );
-                              if (saved && mounted) _reload();
-                            },
-                          ),
-                        ] else if (widget.importSpec != null) ...<Widget>[
-                          AbraButton(
-                            label: l10n.text(AdminStrings.listImport),
-                            icon: Icons.file_upload_outlined,
-                            variant: AbraButtonVariant.secondary,
-                            onPressed: () async {
-                              await showImportDialog(
-                                context,
-                                widget.importSpec!,
-                              );
-                              if (mounted) _reload();
-                            },
-                          ),
-                        ],
-                        if (widget.exportPath != null) ...<Widget>[
-                          PopupMenuButton<String>(
-                            tooltip: 'Export CSV',
-                            onSelected: _serverExport,
-                            itemBuilder: (context) => <PopupMenuEntry<String>>[
-                              PopupMenuItem<String>(
-                                value: 'csv',
-                                child: Text(
-                                  l10n.text(AdminStrings.listExportCsv),
-                                ),
-                              ),
-                              PopupMenuItem<String>(
-                                value: 'xlsx',
-                                child: Text(
-                                  l10n.text(AdminStrings.listExportExcel),
-                                ),
-                              ),
-                            ],
-                            child: IgnorePointer(
-                              child: AbraButton(
-                                label: l10n.text(AdminStrings.listExport),
-                                icon: Icons.file_download_outlined,
-                                variant: AbraButtonVariant.secondary,
-                                onPressed: () {},
-                              ),
-                            ),
-                          ),
-                        ] else if (widget.exportName != null) ...<Widget>[
-                          AbraButton(
-                            label: l10n.text(AdminStrings.listExport),
-                            icon: Icons.file_download_outlined,
-                            variant: AbraButtonVariant.secondary,
-                            onPressed: _export,
-                          ),
-                        ],
-                        if (create != null) ...<Widget>[
-                          AbraButton(
-                            label: l10n.text(widget.createLabelKey),
-                            icon: Icons.add,
-                            variant: AbraButtonVariant.primary,
-                            onPressed: create,
-                          ),
-                        ],
-                        const SizedBox(width: AbraSpacing.xs),
-                        AbraViewSwitch(
-                          key: const Key('resourceViewSwitch'),
-                          view: shownView,
-                          onChanged: (v) => setState(() => _view = v),
-                        ),
-                      ],
+    // 1. The filter bar: filters, ✕ Clear, then Import, Export, ＋ New and
+    // Table/List at the end of the same bar.
+    final bar = AbraFilterBar(
+      filters: <Widget>[
+        for (final filter in widget.filters)
+          KeyedSubtree(
+            key: ValueKey<String>('${filter.param}-$_filterEpoch'),
+            child: _filter(filter),
+          ),
+      ],
+      onClear: _filters.isNotEmpty ? _clearFilters : null,
+      actions: <Widget>[
+        if (widget.serverImport != null)
+          AbraBarButton(
+            label: l10n.text(AdminStrings.listImport),
+            icon: Icons.file_upload_outlined,
+            onPressed: () async {
+              final saved = await showServerImportDialog(
+                context,
+                widget.serverImport!,
+              );
+              if (saved && mounted) _reload();
+            },
+          )
+        else if (widget.importSpec != null)
+          AbraBarButton(
+            label: l10n.text(AdminStrings.listImport),
+            icon: Icons.file_upload_outlined,
+            onPressed: () async {
+              await showImportDialog(context, widget.importSpec!);
+              if (mounted) _reload();
+            },
+          ),
+        if (widget.exportPath != null)
+          AbraBarButton.export(
+            key: const Key('resourceExportExcel'),
+            onPressed: _serverExport,
+          )
+        else if (widget.exportName != null)
+          AbraBarButton.export(
+            key: const Key('resourceExportExcel'),
+            onPressed: _export,
+          ),
+        if (create != null)
+          AbraBarButton.create(
+            label: l10n.text(widget.createLabelKey),
+            onPressed: create,
+          ),
+        AbraViewSwitch(
+          key: const Key('resourceViewSwitch'),
+          view: shownView,
+          onChanged: (v) => setState(() => _view = v),
+        ),
+      ],
+      chips: AbraFilterChips(chips: _chips()),
+    );
+
+    // 2. The summary cards.
+    final cards = widget.stats.isEmpty
+        ? null
+        : Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: AbraSummaryCards(
+              cards: <Widget>[
+                for (var i = 0; i < widget.stats.length; i++)
+                  _StatCard(
+                    spec: widget.stats[i],
+                    tone: AbraCardTone.at(i),
+                    path: widget.path,
+                    selected: widget.stats[i].filters.entries.every(
+                      (entry) => _filters[entry.key] == entry.value,
                     ),
-                  ],
-                ),
-              ),
-              // Shows that a list already on screen is being loaded again.
-              SizedBox(
-                height: 2,
-                child: list.isLoading && page != null
-                    ? Semantics(
-                        label: l10n.text(AdminStrings.listUpdating),
-                        child: const LinearProgressIndicator(minHeight: 2),
-                      )
-                    : const ColoredBox(color: AbraColors.divider),
-              ),
-              if (widget.scrollWholePage) switcher else Expanded(child: switcher),
-              if (page != null && page.total > 0) ...<Widget>[
-                const Divider(),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AbraSpacing.lg,
-                    vertical: AbraSpacing.xs,
+                    onTap: () => setState(() {
+                      _page = 1;
+                      _filters
+                        ..clear()
+                        ..addAll(widget.stats[i].filters);
+                      _filterEpoch += 1;
+                    }),
                   ),
-                  child: Wrap(
-                    alignment: WrapAlignment.spaceBetween,
+              ],
+            ),
+          );
+
+    // 3. The full-width table, square, with its pages under it.
+    final table = AbraTableFrame(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: widget.scrollWholePage
+            ? MainAxisSize.min
+            : MainAxisSize.max,
+        children: <Widget>[
+          // Shows that a list already on screen is being loaded again.
+          SizedBox(
+            height: 2,
+            child: list.isLoading && page != null
+                ? Semantics(
+                    label: l10n.text(AdminStrings.listUpdating),
+                    child: const LinearProgressIndicator(minHeight: 2),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          if (widget.scrollWholePage) switcher else Expanded(child: switcher),
+          if (page != null && page.total > 0) ...<Widget>[
+            const Divider(height: 1, color: AbraTableStyle.rowLine),
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AbraSpacing.lg,
+                vertical: AbraSpacing.xs,
+              ),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                runSpacing: AbraSpacing.xs,
+                children: <Widget>[
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      page.total == 1
+                          ? l10n.text(AdminStrings.commResultOne)
+                          : l10n.text(
+                              AdminStrings.commResults,
+                              <String, Object?>{
+                                'n': l10n.formatters.number(page.total),
+                              },
+                            ),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: AbraColors.textSecondary,
+                      ),
+                    ),
+                  ),
+                  Wrap(
                     crossAxisAlignment: WrapCrossAlignment.center,
-                    runSpacing: AbraSpacing.xs,
                     children: <Widget>[
-                      Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          page.total == 1
-                              ? l10n.text(AdminStrings.commResultOne)
-                              : l10n.text(AdminStrings.commResults, <String, Object?>{
-                                  'n': l10n.formatters.number(page.total),
-                                }),
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: AbraColors.textSecondary,
-                              ),
+                      TextButton(
+                        onPressed: page.hasPrevious
+                            ? () => setState(() => _page -= 1)
+                            : null,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            const Icon(Icons.chevron_left, size: 16),
+                            const SizedBox(width: 4),
+                            Text(l10n.text(AdminStrings.commPrevious)),
+                          ],
                         ),
                       ),
-                      Wrap(
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: <Widget>[
-                          TextButton(
-                            onPressed: page.hasPrevious
-                                ? () => setState(() => _page -= 1)
-                                : null,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                const Icon(Icons.chevron_left, size: 16),
-                                const SizedBox(width: 4),
-                                Text(l10n.text(AdminStrings.commPrevious)),
-                              ],
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AbraSpacing.sm,
+                        ),
+                        child: Text(
+                          l10n.text(AdminStrings.commPage, <String, Object?>{
+                            'page': l10n.formatters.number(_page),
+                            'pages': l10n.formatters.number(
+                              page.total == 0
+                                  ? 1
+                                  : ((page.total - 1) ~/
+                                            (page.pageSize > 0
+                                                ? page.pageSize
+                                                : 20)) +
+                                        1,
                             ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: AbraSpacing.sm,
-                            ),
-                            child: Text(
-                              l10n.text(AdminStrings.commPage, <String, Object?>{
-                                'page': l10n.formatters.number(_page),
-                                'pages': l10n.formatters.number(
-                                  page.total == 0
-                                      ? 1
-                                      : ((page.total - 1) ~/
-                                              (page.pageSize > 0
-                                                  ? page.pageSize
-                                                  : 20)) +
-                                          1,
-                                ),
-                              }),
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: page.hasNext
-                                ? () => setState(() => _page += 1)
-                                : null,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                Text(l10n.text(AdminStrings.commNext)),
-                                const SizedBox(width: 4),
-                                const Icon(Icons.chevron_right, size: 16),
-                              ],
-                            ),
-                          ),
-                        ],
+                          }),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: page.hasNext
+                            ? () => setState(() => _page += 1)
+                            : null,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text(l10n.text(AdminStrings.commNext)),
+                            const SizedBox(width: 4),
+                            const Icon(Icons.chevron_right, size: 16),
+                          ],
+                        ),
                       ),
                     ],
                   ),
-                ),
-              ],
-              if (widget.footer != null) ...<Widget>[
-                const Divider(height: 1),
-                widget.footer!,
-              ],
-            ],
-          ),
-        ),
+                ],
+              ),
+            ),
+          ],
+          if (widget.footer != null) ...<Widget>[
+            const Divider(height: 1),
+            widget.footer!,
+          ],
+        ],
+      ),
+    );
+
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: widget.scrollWholePage
+          ? MainAxisSize.min
+          : MainAxisSize.max,
+      children: <Widget>[
+        bar,
+        ?cards,
+        const SizedBox(height: 16),
+        if (widget.scrollWholePage) table else Expanded(child: table),
+      ],
     );
 
     return AdminPageRefreshHook(
@@ -810,11 +751,11 @@ class _ResourcePageState extends ConsumerState<ResourcePage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   ?widget.header,
-                  Padding(padding: padding, child: card),
+                  Padding(padding: padding, child: body),
                 ],
               ),
             )
-          : Padding(padding: padding, child: card),
+          : Padding(padding: padding, child: body),
     );
   }
 }
@@ -880,7 +821,8 @@ class _ResourceTableState extends State<_ResourceTable> {
             icon: Icon(
               action.icon,
               size: 18,
-              color: action.icon == Icons.delete_outline ||
+              color:
+                  action.icon == Icons.delete_outline ||
                       action.icon == Icons.delete
                   ? AbraColors.danger
                   : AbraColors.navy,
@@ -899,9 +841,8 @@ class _ResourceTableState extends State<_ResourceTable> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     // The chosen view at every width: a narrow table scrolls sideways
-    builder: (context, constraints) => widget.isListView
-        ? _blocks()
-        : _table(constraints.maxWidth),
+    builder: (context, constraints) =>
+        widget.isListView ? _blocks() : _table(constraints.maxWidth),
   );
 
   TextStyle get _headingStyle => TextStyle(
@@ -945,46 +886,48 @@ class _ResourceTableState extends State<_ResourceTable> {
           padding: EdgeInsets.only(bottom: _overflows ? AbraSpacing.lg : 0),
           child: ConstrainedBox(
             constraints: BoxConstraints(minWidth: width - actionsWidth),
-            child: DataTable(
-              showCheckboxColumn: false,
-              headingRowHeight: _headingHeight,
-              dataRowMinHeight: _rowHeight,
-              dataRowMaxHeight: _rowHeight,
-              horizontalMargin: AbraSpacing.lg,
-              columnSpacing: AbraSpacing.xl,
-              dividerThickness: 1,
-              headingRowColor: WidgetStatePropertyAll<Color>(
-                Theme.of(context).brightness == Brightness.dark
-                    ? const Color(0xFF1E293B)
-                    : const Color(0xFFF1F5F9),
+            child: AbraGridTable(
+              table: DataTable(
+                showCheckboxColumn: false,
+                headingRowHeight: _headingHeight,
+                dataRowMinHeight: _rowHeight,
+                dataRowMaxHeight: _rowHeight,
+                horizontalMargin: AbraSpacing.lg,
+                columnSpacing: AbraSpacing.xl,
+                dividerThickness: 1,
+                headingRowColor: WidgetStatePropertyAll<Color>(
+                  Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFF1E293B)
+                      : const Color(0xFFF1F5F9),
+                ),
+                headingTextStyle: _headingStyle,
+                dataTextStyle: Theme.of(context).textTheme.bodyMedium,
+                columns: <DataColumn>[
+                  for (final column in widget.columns)
+                    DataColumn(
+                      label: Text(l10n.text(column.labelKey)),
+                      numeric: column.isNumeric,
+                      columnWidth: const IntrinsicColumnWidth(flex: 1),
+                    ),
+                ],
+                rows: <DataRow>[
+                  for (final record in widget.records)
+                    DataRow(
+                      onSelectChanged: widget.onRowTap == null
+                          ? null
+                          : (_) => widget.onRowTap!(context, record),
+                      cells: <DataCell>[
+                        for (final column in widget.columns)
+                          DataCell(
+                            column.cell(context, record),
+                            onTap: widget.onRowTap == null
+                                ? null
+                                : () => widget.onRowTap!(context, record),
+                          ),
+                      ],
+                    ),
+                ],
               ),
-              headingTextStyle: _headingStyle,
-              dataTextStyle: Theme.of(context).textTheme.bodyMedium,
-              columns: <DataColumn>[
-                for (final column in widget.columns)
-                  DataColumn(
-                    label: Text(l10n.text(column.labelKey)),
-                    numeric: column.isNumeric,
-                    columnWidth: const IntrinsicColumnWidth(flex: 1),
-                  ),
-              ],
-              rows: <DataRow>[
-                for (final record in widget.records)
-                  DataRow(
-                    onSelectChanged: widget.onRowTap == null
-                        ? null
-                        : (_) => widget.onRowTap!(context, record),
-                    cells: <DataCell>[
-                      for (final column in widget.columns)
-                        DataCell(
-                          column.cell(context, record),
-                          onTap: widget.onRowTap == null
-                              ? null
-                              : () => widget.onRowTap!(context, record),
-                        ),
-                    ],
-                  ),
-              ],
             ),
           ),
         ),
@@ -993,7 +936,8 @@ class _ResourceTableState extends State<_ResourceTable> {
 
     if (!hasActions) return SingleChildScrollView(child: data);
 
-    const line = BorderSide(color: AbraColors.divider);
+    const line = BorderSide(color: AbraTableStyle.bodyColumnLine);
+    const rowLine = BorderSide(color: AbraTableStyle.rowLine);
     final pinned = DecoratedBox(
       decoration: BoxDecoration(
         color: AbraColors.white,
@@ -1013,22 +957,24 @@ class _ResourceTableState extends State<_ResourceTable> {
         width: actionsWidth,
         child: Column(
           children: <Widget>[
+            // The header gradient ends in this colour, at the table's end.
             Container(
               height: _headingHeight,
-              color: Theme.of(context).brightness == Brightness.dark
-                  ? const Color(0xFF1E293B)
-                  : const Color(0xFFF1F5F9),
+              color: AbraTableStyle.headerEnd,
               alignment: AlignmentDirectional.centerStart,
               padding: const EdgeInsets.symmetric(horizontal: AbraSpacing.lg),
               child: Text(
                 l10n.text(AdminStrings.listActions),
-                style: _headingStyle,
+                style: AbraTableStyle.headerTextStyle,
               ),
             ),
-            for (final record in widget.records)
+            for (final (index, record) in widget.records.indexed)
               Container(
                 height: _rowHeight,
-                decoration: const BoxDecoration(border: Border(top: line)),
+                decoration: BoxDecoration(
+                  color: index.isOdd ? AbraTableStyle.stripe : null,
+                  border: const Border(top: rowLine),
+                ),
                 alignment: AlignmentDirectional.centerStart,
                 padding: const EdgeInsets.symmetric(horizontal: AbraSpacing.sm),
                 child: _actions(record),
@@ -1169,12 +1115,14 @@ class _TableSkeleton extends StatelessWidget {
 class _StatCard extends ConsumerWidget {
   const _StatCard({
     required this.spec,
+    required this.tone,
     required this.path,
     required this.selected,
     required this.onTap,
   });
 
   final StatSpec spec;
+  final AbraCardTone tone;
   final String path;
   final bool selected;
   final VoidCallback onTap;
@@ -1190,51 +1138,13 @@ class _StatCard extends ConsumerWidget {
         )
         .value
         ?.total;
-    return InkWell(
-      borderRadius: AbraRadius.medium,
+    return AbraSummaryCard(
+      icon: spec.icon,
+      value: total == null ? '-' : l10n.formatters.number(total),
+      label: l10n.text(spec.labelKey),
+      tone: tone,
+      selected: selected,
       onTap: onTap,
-      child: Container(
-        width: 200,
-        padding: const EdgeInsets.all(AbraSpacing.md),
-        decoration: BoxDecoration(
-          borderRadius: AbraRadius.medium,
-          gradient: LinearGradient(
-            colors: <Color>[spec.color, spec.color.withValues(alpha: 0.78)],
-          ),
-          border: Border.all(
-            color: selected ? AbraColors.navy : Colors.transparent,
-            width: 2,
-          ),
-        ),
-        child: Row(
-          children: <Widget>[
-            Icon(spec.icon, color: AbraColors.white, size: 28),
-            const SizedBox(width: AbraSpacing.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    total == null ? '-' : l10n.formatters.number(total),
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      color: AbraColors.white,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  Text(
-                    l10n.text(spec.labelKey),
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodySmall?.copyWith(color: AbraColors.white),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

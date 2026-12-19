@@ -101,7 +101,8 @@ void main() {
       expect(asked.first.containsKey('search'), isFalse);
 
       await tester.enterText(find.byType(TextField).first, 'ABR7');
-      await tapOn(tester, find.text('Search'));
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await settle(tester);
       expect(asked.last['search'], 'ABR7');
       expect(asked.last['page'], 1);
     });
@@ -116,7 +117,8 @@ void main() {
 
       backend.overrides['GET admin/bookings'] = (request) => FakeResponse.error(500, 'INTERNAL_ERROR');
       await tester.enterText(find.byType(TextField).first, 'ABR9');
-      await tapOn(tester, find.text('Search'));
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await settle(tester);
       expect(find.text('No bookings match these filters.'), findsNothing);
       expect(find.byType(CircularProgressIndicator), findsNothing);
     });
@@ -186,7 +188,13 @@ void main() {
       await open(tester, AdminRoutes.payments);
 
       expect(find.text('pay_123'), findsOneWidget);
-      expect(find.text('Refund due'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(DataTable),
+          matching: find.text('Refund due'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('₹941.50'), findsNWidgets(2));
       expect(find.text('Razorpay'), findsOneWidget);
     });
@@ -240,7 +248,6 @@ void refundTests() {
       await app.pump(tester, size: const Size(1600, 1000));
       await open(tester, AdminRoutes.refunds);
 
-      expect(find.text('Approve, track and retry refunds.'), findsOneWidget);
       expect(find.text('Waiting for approval'), findsOneWidget);
       expect(find.text('4'), findsWidgets);
       for (final column in <String>['Refund', 'Customer', 'Amount', 'Reason', 'Proof', 'Paid by', 'Status', 'Started ▼']) {
@@ -292,7 +299,7 @@ void refundTests() {
       expect(find.text('RF-R1AAAA'), findsOneWidget);
       expect(find.text('Approve'), findsNothing);
       expect(find.text('Reject'), findsNothing);
-      expect(find.text('Export CSV'), findsNothing);
+      expect(find.text('Export Excel'), findsNothing);
     });
   });
 
@@ -316,9 +323,15 @@ void refundTests() {
       await tapOn(tester, find.text('Seat 1'));
       await tester.enterText(find.widgetWithText(TextField, 'Refund percent (admin override)'), '50');
       await tester.enterText(find.widgetWithText(TextField, 'Reason *'), 'Bus breakdown');
+      // Who pays is a required choice: nothing is sent until the admin picks one
       await tapOn(tester, find.text('Cancel and refund'));
-      expect(sent, <String, Object?>{'reason': 'Bus breakdown', 'seatIds': <String>['2'], 'refundPercent': 50});
-      expect(find.text('Cancelled. Seats returned to sale.'), findsOneWidget);
+      expect(sent, isNull);
+      expect(find.text('Choose who pays the refund'), findsOneWidget);
+      await tapOn(tester, find.text('Operator pays'));
+      await tapOn(tester, find.text('Cancel and refund'));
+      expect(sent, <String, Object?>{'reason': 'Bus breakdown', 'seatIds': <String>['2'], 'refundPercent': 50, 'refundBearer': 'OPERATOR'});
+      expect(find.text('Cancelled.'), findsOneWidget);
+      expect(find.text('Seats returned to sale.'), findsOneWidget);
     });
   });
 }

@@ -123,17 +123,17 @@ export class CrewLoginClientManageService {
     const person = await this.crewOf(actor, crewId);
     const roleKey = ROLE_KEY_BY_CREW_ROLE[person.role];
     if (!roleKey) {
-      throw new ApiException('VALIDATION_FAILED', 'Only drivers and conductors sign in to the driver app.');
+      throw new ApiException('VALIDATION_FAILED', 'Only captains and conductors sign in to the captain app.');
     }
     if (person.userId) {
-      throw new ApiException('ALREADY_REGISTERED', 'This person already has a driver app login. Use "Reset password".');
+      throw new ApiException('ALREADY_REGISTERED', 'This person already has a captain app login. Use "Reset password".');
     }
     const phone = normalizePhoneNumber(person.phone);
     if (!phone) {
       throw new ApiException('VALIDATION_FAILED', 'Add a valid mobile number for this person first.');
     }
     const role = await this.roles.findByKey(roleKey);
-    if (!role) throw new ApiException('RESOURCE_NOT_FOUND', 'The driver role is not set up.');
+    if (!role) throw new ApiException('RESOURCE_NOT_FOUND', 'The captain role is not set up.');
 
     const password = await this.newTemporaryPassword({ phone, name: person.name });
     const existing = await this.users.findByPhone(phone);
@@ -163,10 +163,10 @@ export class CrewLoginClientManageService {
   async resetPassword(actor: AuthenticatedUserActor, crewId: string): Promise<CrewLoginCredentials> {
     const person = await this.crewOf(actor, crewId);
     if (!person.userId) {
-      throw new ApiException('RESOURCE_NOT_FOUND', 'This person has no driver app login yet.');
+      throw new ApiException('RESOURCE_NOT_FOUND', 'This person has no captain app login yet.');
     }
     const user = await this.users.findById(person.userId.toHexString());
-    if (!user?.phone) throw new ApiException('RESOURCE_NOT_FOUND', 'The driver app login was not found.');
+    if (!user?.phone) throw new ApiException('RESOURCE_NOT_FOUND', 'The captain app login was not found.');
     const password = await this.newTemporaryPassword({ phone: user.phone, name: person.name });
     await this.users.setTemporaryPassword(user._id.toHexString(), password.hash);
     // Anyone using the old password is signed out
@@ -181,7 +181,7 @@ export class CrewLoginClientManageService {
   ): Promise<{ state: CrewLoginState }> {
     const person = await this.crewOf(actor, crewId);
     if (!person.userId) {
-      throw new ApiException('RESOURCE_NOT_FOUND', 'This person has no driver app login yet.');
+      throw new ApiException('RESOURCE_NOT_FOUND', 'This person has no captain app login yet.');
     }
     const id = person.userId.toHexString();
     await this.users.setStatus(id, active ? 'ACTIVE' : 'SUSPENDED');

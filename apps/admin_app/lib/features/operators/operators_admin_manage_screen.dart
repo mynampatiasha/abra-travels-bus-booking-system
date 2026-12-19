@@ -1094,53 +1094,43 @@ class _OperatorBodyState extends ConsumerState<_OperatorBody> {
   }
 
   Future<void> _suspend() async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     final done = await showSuspendOperatorDialog(context, widget.operator);
     if (!done || !mounted) return;
     _reload();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          _l10n.text(AdminStrings.opdSuspended, <String, Object?>{
-            'name': _nameOf(widget.operator),
-          }),
-        ),
-      ),
+    messenger.success(
+      _l10n.text(AdminStrings.opdSuspended, <String, Object?>{
+        'name': _nameOf(widget.operator),
+      }),
     );
   }
 
   Future<void> _reactivate() async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     setState(() => _busy = true);
     try {
       await ref
           .read(catalogueRepositoryProvider)
           .post('admin/operators/${widget.id}/reactivate');
       _reload();
-      messenger.showSnackBar(
-        SnackBar(content: Text(_l10n.text(AdminStrings.opdReactivated))),
-      );
+      messenger.success(_l10n.text(AdminStrings.opdReactivated));
     } on Object catch (error) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(failureText(_l10n, error))),
-      );
+      messenger.error(failureText(_l10n, error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _changeMode() async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     final saved = await showPayoutModeDialog(context, widget.operator);
     if (!saved || !mounted) return;
     _reload();
-    messenger.showSnackBar(
-      SnackBar(content: Text(_l10n.text(AdminStrings.opdModeSaved))),
-    );
+    messenger.success(_l10n.text(AdminStrings.opdModeSaved));
   }
 
   Future<void> _verifyBank() async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     final outcome = await showBankVerifyDialog(
       context,
       operatorId: widget.id,
@@ -1148,27 +1138,22 @@ class _OperatorBodyState extends ConsumerState<_OperatorBody> {
     );
     if (outcome == null || !mounted) return;
     _reload();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          _l10n.text(
-            outcome == 'VERIFIED'
-                ? AdminStrings.opdBankMarkedVerified
-                : AdminStrings.opdBankMarkedFailed,
-          ),
-        ),
+    messenger.show(
+      outcome == 'VERIFIED' ? AbraToastKind.success : AbraToastKind.info,
+      _l10n.text(
+        outcome == 'VERIFIED'
+            ? AdminStrings.opdBankMarkedVerified
+            : AdminStrings.opdBankMarkedFailed,
       ),
     );
   }
 
   Future<void> _message() async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     final sent = await showMessageOwnerDialog(context, widget.id);
     if (!sent || !mounted) return;
     _reload();
-    messenger.showSnackBar(
-      SnackBar(content: Text(_l10n.text(AdminStrings.opdMessageSent))),
-    );
+    messenger.success(_l10n.text(AdminStrings.opdMessageSent));
   }
 
   @override

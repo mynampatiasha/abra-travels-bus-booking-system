@@ -107,14 +107,14 @@ describe('Assistant staff e2e (abra_assistant_staff_test)', () => {
       const result = await ask(opOne, `assign Ravi Kumar to ${tomorrowCode}`);
       expect(result.proposals).toHaveLength(1);
       expect(result.proposals[0]!.description).toContain(
-        `Assign driver Ravi Kumar to trip ${tomorrowCode}`,
+        `Assign captain Ravi Kumar to trip ${tomorrowCode}`,
       );
       expect((await db('trips').findOne({ _id: tomorrowTrip }))?.driverName).toBeUndefined();
       await confirm(opTwo, result.proposals[0]!.id).expect(404);
       const done = dataOf<{ message: string }>(
         await confirm(opOne, result.proposals[0]!.id).expect(200),
       );
-      expect(done.message).toBe(`Ravi Kumar is now the driver of trip ${tomorrowCode}.`);
+      expect(done.message).toBe(`Ravi Kumar is now the captain of trip ${tomorrowCode}.`);
       expect((await db('trips').findOne({ _id: tomorrowTrip }))?.driverName).toBe('Ravi Kumar');
       const entries = await audit();
       expect(entries.some((e) => e.action === 'trip.crew-assigned')).toBe(true);

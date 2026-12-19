@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getDictionary } from '../lib/i18n';
 import { emailLink, fill, openShare, whatsAppLink } from '../lib/share-links';
 import type { PublicOfferView } from '../lib/types';
@@ -20,6 +20,22 @@ export function OffersView({ offers, locale = 'en' }: OffersViewProps) {
   const t = getDictionary(locale).offers;
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const [highlighted, setHighlighted] = useState<string | null>(null);
+
+  // A banner or a home card opens /offers?offer=CODE: show that offer, or say it has ended
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get('offer')?.trim().toUpperCase();
+    if (!wanted) return;
+    const match = offers.find((o) => o.code.toUpperCase() === wanted);
+    // The address exists only in the browser, so it is read after hydration.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!match) setNotice(t.ended);
+    else {
+      setHighlighted(match.code);
+      document.getElementById(`offer-${match.code}`)?.scrollIntoView?.({ block: 'center' });
+    }
+  }, [offers, t.ended]);
 
   const say = (text: string) => {
     setNotice(text);
@@ -75,9 +91,15 @@ export function OffersView({ offers, locale = 'en' }: OffersViewProps) {
         ) : (
           <div className="g3">
             {offers.map((o) => (
-              <div key={o.code} className="c col">
-                <div className="row bt">
+              <div
+                key={o.code}
+                id={`offer-${o.code}`}
+                className="c col"
+                style={highlighted === o.code ? { outline: '3px solid #1976D2' } : undefined}
+              >
+                <div className="col" style={{ gap: '8px' }}>
                   <b style={{ fontSize: '18px' }}>{o.code}</b>
+                  {o.title && <span>{o.title}</span>}
                   <span className="row" style={{ gap: '6px', flexWrap: 'wrap' }}>
                     <button
                       type="button"

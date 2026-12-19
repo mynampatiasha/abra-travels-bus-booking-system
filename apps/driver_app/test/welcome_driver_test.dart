@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:driver_app/features/welcome/captain_welcome_back.dart';
 import 'package:driver_app/app/driver_app.dart';
 import 'package:driver_app/app/providers.dart';
 import 'package:driver_app/features/welcome/driver_welcome_screen.dart';
@@ -149,20 +150,20 @@ void main() {
       expect(find.byType(DriverWelcomeScreen), findsOneWidget);
       // The welcome page and its tour are the driver HTML page
       expect(htmlWelcomeAsset(tester), 'assets/images/driver_welcome.html');
-      expect(find.text('Driver Login'), findsNothing);
+      expect(find.text('Captain Login'), findsNothing);
     });
 
     testWidgets('"Sign in" on the page opens the sign-in screen', (tester) async {
       await _start(tester, _server(() async => FakeResponse.ok(<Object?>[])));
       await welcomeSignIn(tester);
-      expect(find.text('Driver Login'), findsOneWidget);
+      expect(find.text('Captain Login'), findsOneWidget);
       expect(htmlWelcome, findsNothing);
     });
 
     testWidgets('"Skip" on the page also opens the sign-in screen', (tester) async {
       await _start(tester, _server(() async => FakeResponse.ok(<Object?>[])));
       await welcomeSkip(tester);
-      expect(find.text('Driver Login'), findsOneWidget);
+      expect(find.text('Captain Login'), findsOneWidget);
     });
 
     testWidgets('a signed-in driver never sees it', (tester) async {
@@ -205,8 +206,10 @@ void main() {
       );
       await _signIn(tester);
 
-      expect(find.byType(AbraWelcomeBackSplash), findsOneWidget);
-      expect(find.text('Welcome back, Ravi'), findsOneWidget);
+      expect(find.byType(CaptainWelcomeBack), findsOneWidget);
+      expect(find.textContaining('Captain Ravi'), findsOneWidget);
+      expect(find.text('Next departure'), findsOneWidget);
+      expect(find.text('Go to my trip'), findsOneWidget);
       expect(find.text('Trips today'), findsOneWidget);
       expect(find.text('2'), findsOneWidget);
       expect(find.text('Passengers booked today'), findsOneWidget);
@@ -214,7 +217,7 @@ void main() {
       expect(find.text('Upcoming trips'), findsOneWidget);
 
       await tester.pumpAndSettle();
-      expect(find.byType(AbraWelcomeBackSplash), findsNothing);
+      expect(find.byType(CaptainWelcomeBack), findsNothing);
     });
 
     testWidgets('when the trips cannot be read, only the greeting shows', (
@@ -233,7 +236,8 @@ void main() {
         ),
       );
       await _signIn(tester);
-      expect(find.text('Welcome back, Ravi'), findsOneWidget);
+      expect(find.textContaining('Captain Ravi'), findsOneWidget);
+      expect(find.text('Next departure'), findsNothing);
       expect(find.text('Trips today'), findsNothing);
       expect(find.text('Upcoming trips'), findsNothing);
       await tester.pumpAndSettle();

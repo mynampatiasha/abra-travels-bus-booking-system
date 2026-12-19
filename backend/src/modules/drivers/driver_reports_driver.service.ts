@@ -37,12 +37,12 @@ export class DriverReportsDriverService {
 
   private async getDriverContext(driverId: string): Promise<{ driver: User & { _id: Types.ObjectId }; operatorId: Types.ObjectId }> {
     if (!Types.ObjectId.isValid(driverId)) {
-      throw new ApiException('PERMISSION_DENIED', 'Invalid driver ID.');
+      throw new ApiException('PERMISSION_DENIED', 'Invalid captain ID.');
     }
     const dOid = new Types.ObjectId(driverId);
     const driver = await this.users.findById(dOid).lean<User & { _id: Types.ObjectId }>().exec();
     if (!driver) {
-      throw new ApiException('PERMISSION_DENIED', 'Driver user not found.');
+      throw new ApiException('PERMISSION_DENIED', 'Captain user not found.');
     }
 
     let operatorId = driver.operatorId;
@@ -82,7 +82,7 @@ export class DriverReportsDriverService {
 
   async getDueReports(driverId: string) {
     const { driver, operatorId } = await this.getDriverContext(driverId);
-    const driverName = driver.name || driver.email || 'Driver';
+    const driverName = driver.name || driver.email || 'Captain';
 
     const reportTypes = await this.getReportTypes(operatorId);
     const now = new Date();
@@ -181,7 +181,7 @@ export class DriverReportsDriverService {
 
   async getReportPreview(driverId: string, typeId: string, period: string) {
     const { driver, operatorId } = await this.getDriverContext(driverId);
-    const driverName = driver.name || driver.email || 'Driver';
+    const driverName = driver.name || driver.email || 'Captain';
 
     const reportTypes = await this.getReportTypes(operatorId);
     const rt = reportTypes.find((r) => r.id === typeId) ?? {
@@ -236,7 +236,7 @@ export class DriverReportsDriverService {
     reportId?: string,
   ) {
     const { driver, operatorId } = await this.getDriverContext(driverId);
-    const driverName = driver.name || driver.email || 'Driver';
+    const driverName = driver.name || driver.email || 'Captain';
 
     // PATCH /driver/reports/:id: the id must be one of this driver's own reports, and a saved
     // report keeps its type and date (they are what makes it unique).

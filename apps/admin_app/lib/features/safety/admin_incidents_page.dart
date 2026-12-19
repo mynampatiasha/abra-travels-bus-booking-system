@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_permissions/shared_permissions.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 
@@ -38,6 +40,26 @@ final adminTripSharesProvider = FutureProvider.autoDispose<List<Map<String, dyna
     return <Map<String, dynamic>>[];
   }
 });
+
+/// Who a report can be about: the server's value and the words on screen.
+const _incidentAbout = <String, String>{
+  'DRIVER': 'Driver',
+  'CONDUCTOR': 'Conductor',
+  'CO_PASSENGER': 'Co-passenger',
+  'OPERATOR': 'Operator',
+};
+
+String _aboutText(Map<String, dynamic> item) =>
+    _incidentAbout[item['about']] ?? '-';
+
+/// The server sends no status for a link, only whether it was revoked and
+/// when it ends.
+String _shareStatus(Map<String, dynamic> item) {
+  if (item['isRevoked'] == true) return 'REVOKED';
+  final ends = DateTime.tryParse('${item['expiresAt']}');
+  if (ends != null && ends.isBefore(DateTime.now())) return 'EXPIRED';
+  return 'ACTIVE';
+}
 
 /// Incidents and Trip Sharing Audit page matching prototypes/admin_demo_model.html.
 class AdminIncidentsPage extends ConsumerStatefulWidget {
@@ -79,7 +101,7 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
     final reporterCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
     final tripCtrl = TextEditingController();
-    String about = 'Driver';
+    String about = 'DRIVER';
     String severity = 'MEDIUM';
 
     showDialog<void>(
@@ -97,6 +119,7 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
                   const Text('What happened (required):', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                   const SizedBox(height: 6),
                   TextField(
+                    key: const Key('incident-title'),
                     controller: titleCtrl,
                     maxLines: 2,
                     decoration: const InputDecoration(hintText: 'Brief title or summary...', border: OutlineInputBorder()),
@@ -109,23 +132,23 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
                     decoration: const InputDecoration(hintText: 'Customer / Driver name', border: OutlineInputBorder()),
                   ),
                   const SizedBox(height: 12),
-                  const Text('Reporter phone:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                  const Text('Reporter phone (optional):', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                   const SizedBox(height: 6),
                   TextField(
+                    key: const Key('incident-phone'),
                     controller: phoneCtrl,
-                    decoration: const InputDecoration(hintText: '9876543210', border: OutlineInputBorder()),
+                    decoration: const InputDecoration(hintText: '10 digit mobile number', border: OutlineInputBorder()),
                   ),
                   const SizedBox(height: 12),
                   const Text('About:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                   const SizedBox(height: 6),
                   DropdownButtonFormField<String>(
+                    key: const Key('incident-about'),
                     initialValue: about,
                     decoration: const InputDecoration(border: OutlineInputBorder()),
-                    items: const [
-                      DropdownMenuItem(value: 'Driver', child: Text('Driver')),
-                      DropdownMenuItem(value: 'Conductor', child: Text('Conductor')),
-                      DropdownMenuItem(value: 'Co-passenger', child: Text('Co-passenger')),
-                      DropdownMenuItem(value: 'Operator', child: Text('Operator')),
+                    items: [
+                      for (final entry in _incidentAbout.entries)
+                        DropdownMenuItem(value: entry.key, child: Text(entry.value)),
                     ],
                     onChanged: (val) {
                       if (val != null) setDialogState(() => about = val);
@@ -138,16 +161,16 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
                     initialValue: severity,
                     decoration: const InputDecoration(border: OutlineInputBorder()),
                     items: const [
-                      DropdownMenuItem(value: 'HIGH', child: Text('HIGH')),
-                      DropdownMenuItem(value: 'MEDIUM', child: Text('MEDIUM')),
-                      DropdownMenuItem(value: 'LOW', child: Text('LOW')),
+                      DropdownMenuItem(value: 'HIGH', child: Text('High')),
+                      DropdownMenuItem(value: 'MEDIUM', child: Text('Medium')),
+                      DropdownMenuItem(value: 'LOW', child: Text('Low')),
                     ],
                     onChanged: (val) {
                       if (val != null) setDialogState(() => severity = val);
                     },
                   ),
                   const SizedBox(height: 12),
-                  const Text('Trip ID (optional):', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                  const Text('Trip code (optional), e.g. TRP-1001:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                   const SizedBox(height: 6),
                   TextField(
                     controller: tripCtrl,
@@ -160,6 +183,7 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
           actions: [
             TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
             ElevatedButton(
+              key: const Key('incident-log'),
               onPressed: () async {
                 if (titleCtrl.text.trim().isEmpty) return;
                 Navigator.of(ctx).pop();
@@ -169,7 +193,8 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
                     'title': titleCtrl.text.trim(),
                     'description': titleCtrl.text.trim(),
                     'reporterName': reporterCtrl.text.trim().isNotEmpty ? reporterCtrl.text.trim() : 'Anonymous',
-                    'reporterPhone': phoneCtrl.text.trim().isNotEmpty ? phoneCtrl.text.trim() : '9000000000',
+                    if (phoneCtrl.text.trim().isNotEmpty) 'reporterPhone': phoneCtrl.text.trim(),
+                    'about': about,
                     'reporterType': 'STAFF',
                     'category': 'OTHER',
                     'severity': severity,
@@ -177,15 +202,11 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
                   });
                   ref.invalidate(adminIncidentsProvider);
                   if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Incident logged')),
-                    );
+                    AbraToast.success(context, 'Incident logged');
                   }
                 } catch (e) {
                   if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Failed to log incident: $e')),
-                    );
+                    AbraToast.error(context, 'Failed to log incident: $e');
                   }
                 }
               },
@@ -207,7 +228,7 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
       builder: (ctx) => StatefulBuilder(
         builder: (dialogCtx, setDialogState) => AlertDialog(
           scrollable: true,
-          title: Text('$id - ${item['title'] ?? 'Incident'}'),
+          title: Text('${_incidentNumber(item)}${item['title'] ?? 'Incident'}'),
           content: SizedBox(
             width: 480,
             child: Column(
@@ -215,10 +236,10 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _buildKv('Reporter', '${item['reporterName'] ?? item['customer'] ?? 'Unknown'}'),
-                _buildKv('About', '${item['category'] ?? item['against'] ?? 'Driver'}'),
-                _buildKv('Trip', '${item['tripId'] ?? item['trip'] ?? '-'}'),
-                _buildKv('Severity', '${item['severity'] ?? 'MEDIUM'}'),
-                _buildKv('Reported', '${item['reportedAt'] ?? item['at'] ?? 'Recently'}'),
+                _buildKv('About', _aboutText(item)),
+                _buildKv('Trip', _tripText(item)),
+                _buildKv('Severity', statusWords('${item['severity'] ?? 'MEDIUM'}')),
+                _buildKv('Reported', formatIndiaDayTime(item['reportedAt'] ?? item['createdAt'] ?? item['at'])),
                 _buildKv('Notes', '${item['resolutionNotes'] ?? item['notes'] ?? '-'}'),
                 if (canManage) ...[
                   const SizedBox(height: 16),
@@ -230,10 +251,10 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
                     initialValue: ['OPEN', 'INVESTIGATING', 'RESOLVED', 'CLOSED'].contains(status) ? status : 'OPEN',
                     decoration: const InputDecoration(border: OutlineInputBorder()),
                     items: const [
-                      DropdownMenuItem(value: 'OPEN', child: Text('OPEN')),
-                      DropdownMenuItem(value: 'INVESTIGATING', child: Text('INVESTIGATING')),
-                      DropdownMenuItem(value: 'RESOLVED', child: Text('RESOLVED')),
-                      DropdownMenuItem(value: 'CLOSED', child: Text('CLOSED')),
+                      DropdownMenuItem(value: 'OPEN', child: Text('Open')),
+                      DropdownMenuItem(value: 'INVESTIGATING', child: Text('Investigating')),
+                      DropdownMenuItem(value: 'RESOLVED', child: Text('Resolved')),
+                      DropdownMenuItem(value: 'CLOSED', child: Text('Closed')),
                     ],
                     onChanged: (val) {
                       if (val != null) setDialogState(() => status = val);
@@ -265,15 +286,11 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
                     });
                     ref.invalidate(adminIncidentsProvider);
                     if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Incident updated')),
-                      );
+                      AbraToast.success(context, 'Incident updated');
                     }
                   } catch (e) {
                     if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Failed: $e')),
-                      );
+                      AbraToast.error(context, 'Failed: $e');
                     }
                   }
                 },
@@ -288,18 +305,14 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
   Future<void> _revokeShare(String id) async {
     try {
       final client = ref.read(appDependenciesProvider).apiClient;
-      await client.delete('admin/trip-shares/$id/revoke');
+      await client.delete('admin/trip-shares/$id');
       ref.invalidate(adminTripSharesProvider);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Link revoked')),
-        );
+        AbraToast.success(context, 'Link revoked');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to revoke link: $e')),
-        );
+        AbraToast.error(context, 'Failed to revoke link: $e');
       }
     }
   }
@@ -338,24 +351,6 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Page Header
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                if (canManage)
-                  ElevatedButton.icon(
-                    onPressed: _showNewIncidentDialog,
-                    icon: const Icon(Icons.add, size: 16),
-                    label: const Text('Log incident'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AbraColors.blue,
-                      foregroundColor: Colors.white,
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-
             // Tab Bar
             TabBar(
               controller: _tabController,
@@ -401,118 +396,126 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
       if (_selectedIncidentStatus != 'ALL' && st != _selectedIncidentStatus) return false;
       if (_selectedIncidentSeverity != 'ALL' && sv != _selectedIncidentSeverity) return false;
       if (q.isNotEmpty) {
-        final text = '${i['title']} ${i['reporterName']} ${i['tripId']}'.toLowerCase();
+        final text = '${i['incidentNumber']} ${i['title']} ${i['reporterName']} ${i['tripLabel']}'.toLowerCase();
         if (!text.contains(q)) return false;
       }
       return true;
     }).toList();
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Filter Row
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: surfaceColor,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: borderColor),
-          ),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 250,
-                child: TextField(
-                  controller: _searchIncidentsController,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    hintText: 'Search incident, passenger...',
-                    prefixIcon: const Icon(Icons.search, size: 18),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  ),
-                ),
+        AbraFilterBar(
+          filters: [
+            AbraFilterSearch(
+              controller: _searchIncidentsController,
+              hint: 'Search incident, passenger…',
+              onChanged: (_) => setState(() {}),
+            ),
+            AbraFilterDropdown<String>(
+              label: 'Status',
+              value: _selectedIncidentStatus == 'ALL' ? '' : _selectedIncidentStatus,
+              width: 170,
+              items: const <String?, String>{
+                '': 'All statuses',
+                'OPEN': 'Open',
+                'INVESTIGATING': 'Investigating',
+                'RESOLVED': 'Resolved',
+                'CLOSED': 'Closed',
+              },
+              onChanged: (val) => setState(
+                () => _selectedIncidentStatus = (val == null || val.isEmpty) ? 'ALL' : val,
               ),
-              const SizedBox(width: 12),
-              DropdownButton<String>(
-                value: _selectedIncidentStatus,
-                underline: const SizedBox(),
-                items: const [
-                  DropdownMenuItem(value: 'ALL', child: Text('All statuses')),
-                  DropdownMenuItem(value: 'OPEN', child: Text('Open')),
-                  DropdownMenuItem(value: 'INVESTIGATING', child: Text('Investigating')),
-                  DropdownMenuItem(value: 'RESOLVED', child: Text('Resolved')),
-                  DropdownMenuItem(value: 'CLOSED', child: Text('Closed')),
-                ],
-                onChanged: (val) {
-                  if (val != null) setState(() => _selectedIncidentStatus = val);
-                },
+            ),
+            AbraFilterDropdown<String>(
+              label: 'Severity',
+              value: _selectedIncidentSeverity == 'ALL' ? '' : _selectedIncidentSeverity,
+              width: 165,
+              items: const <String?, String>{
+                '': 'All severities',
+                'HIGH': 'High',
+                'MEDIUM': 'Medium',
+                'LOW': 'Low',
+              },
+              onChanged: (val) => setState(
+                () => _selectedIncidentSeverity = (val == null || val.isEmpty) ? 'ALL' : val,
               ),
-              const SizedBox(width: 12),
-              DropdownButton<String>(
-                value: _selectedIncidentSeverity,
-                underline: const SizedBox(),
-                items: const [
-                  DropdownMenuItem(value: 'ALL', child: Text('All severities')),
-                  DropdownMenuItem(value: 'HIGH', child: Text('High')),
-                  DropdownMenuItem(value: 'MEDIUM', child: Text('Medium')),
-                  DropdownMenuItem(value: 'LOW', child: Text('Low')),
-                ],
-                onChanged: (val) {
-                  if (val != null) setState(() => _selectedIncidentSeverity = val);
-                },
+            ),
+          ],
+          onClear: (_searchIncidentsController.text.trim().isNotEmpty ||
+                  _selectedIncidentStatus != 'ALL' ||
+                  _selectedIncidentSeverity != 'ALL')
+              ? () => setState(() {
+                  _searchIncidentsController.clear();
+                  _selectedIncidentStatus = 'ALL';
+                  _selectedIncidentSeverity = 'ALL';
+                })
+              : null,
+          actions: [
+            if (canManage)
+              AbraBarButton.create(
+                label: 'Log incident',
+                onPressed: _showNewIncidentDialog,
               ),
+          ],
+          chips: AbraFilterChips(
+            chips: [
+              if (_searchIncidentsController.text.trim().isNotEmpty)
+                AbraFilterChipData('Search', _searchIncidentsController.text.trim()),
+              if (_selectedIncidentStatus != 'ALL')
+                AbraFilterChipData('Status', statusWords(_selectedIncidentStatus)),
+              if (_selectedIncidentSeverity != 'ALL')
+                AbraFilterChipData('Severity', statusWords(_selectedIncidentSeverity)),
             ],
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 16),
 
-        // Table
-        Container(
-            width: double.infinity,
-            constraints: const BoxConstraints(minHeight: 240),
-            decoration: BoxDecoration(
-              color: surfaceColor,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: borderColor),
-            ),
-            child: filtered.isEmpty
-                ? const Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.report_outlined, size: 48, color: AbraColors.textDisabled),
-                        SizedBox(height: AbraSpacing.md),
-                        Text('No reported safety incidents.', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-                      ],
-                    ),
-                  )
-                : SingleChildScrollView(
+        // Full-width square table
+        AbraTableFrame(
+          child: filtered.isEmpty
+              ? const Padding(
+                  padding: EdgeInsets.all(AbraSpacing.xxl),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.report_outlined, size: 48, color: AbraColors.textDisabled),
+                      SizedBox(height: AbraSpacing.md),
+                      Text('No reported safety incidents.', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                    ],
+                  ),
+                )
+              : LayoutBuilder(
+                  builder: (context, box) => SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
-                    child: SingleChildScrollView(
-                      child: DataTable(
-                      showCheckboxColumn: false,
-                      columns: const [
-                        DataColumn(label: Text('Incident', style: TextStyle(fontWeight: FontWeight.bold))),
-                        DataColumn(label: Text('Reported by', style: TextStyle(fontWeight: FontWeight.bold))),
-                        DataColumn(label: Text('About', style: TextStyle(fontWeight: FontWeight.bold))),
-                        DataColumn(label: Text('Severity', style: TextStyle(fontWeight: FontWeight.bold))),
-                        DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.bold))),
-                        DataColumn(label: Text('Trip', style: TextStyle(fontWeight: FontWeight.bold))),
-                      ],
-                      rows: filtered.map((item) {
-                        final id = '${item['id'] ?? item['_id']}';
-                        return DataRow(
-                          onSelectChanged: (_) => _showIncidentDetailModal(item, canManage),
-                          cells: [
-                            DataCell(Text('${item['title'] ?? id}', style: const TextStyle(fontWeight: FontWeight.w600))),
-                            DataCell(Text('${item['reporterName'] ?? item['customer'] ?? '-'}')),
-                            DataCell(Text('${item['category'] ?? item['against'] ?? 'Driver'}')),
-                            DataCell(Text('${item['severity'] ?? 'MEDIUM'}')),
-                            DataCell(Text('${item['status'] ?? 'OPEN'}')),
-                            DataCell(Text('${item['tripId'] ?? item['trip'] ?? '-'}')),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minWidth: box.maxWidth),
+                      child: AbraGridTable(
+                        table: DataTable(
+                          showCheckboxColumn: false,
+                          columns: const [
+                            DataColumn(label: Text('Incident')),
+                            DataColumn(label: Text('Reported by')),
+                            DataColumn(label: Text('About')),
+                            DataColumn(label: Text('Severity')),
+                            DataColumn(label: Text('Status')),
+                            DataColumn(label: Text('Trip')),
                           ],
-                        );
-                      }).toList(),
+                          rows: filtered.map((item) {
+                            return DataRow(
+                              onSelectChanged: (_) => _showIncidentDetailModal(item, canManage),
+                              cells: [
+                                DataCell(_narrow(Text('${_incidentNumber(item)}${item['title'] ?? 'Incident'}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)))),
+                                DataCell(Text('${item['reporterName'] ?? item['customer'] ?? '-'}')),
+                                DataCell(Text(_aboutText(item))),
+                                DataCell(Text(statusWords('${item['severity'] ?? 'MEDIUM'}'))),
+                                DataCell(Text(statusWords('${item['status'] ?? 'OPEN'}'))),
+                                DataCell(Text(_tripText(item))),
+                              ],
+                            );
+                          }).toList(),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -529,113 +532,109 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
     bool canManage,
   ) {
     final filtered = shares.where((s) {
-      final st = '${s['status'] ?? 'ACTIVE'}'.toUpperCase();
+      final st = _shareStatus(s);
       final q = _searchSharingController.text.trim().toLowerCase();
       if (_selectedSharingStatus != 'ALL' && st != _selectedSharingStatus) return false;
       if (q.isNotEmpty) {
-        final text = '${s['customerName']} ${s['shareToken']} ${s['tripId']}'.toLowerCase();
+        final text = '${s['customerName']} ${s['token']} ${s['tripLabel']} ${s['busNumber']} ${s['pnr']}'.toLowerCase();
         if (!text.contains(q)) return false;
       }
       return true;
     }).toList();
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Filter Row
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: surfaceColor,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: borderColor),
-          ),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 250,
-                child: TextField(
-                  controller: _searchSharingController,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    hintText: 'Search passenger, phone, token...',
-                    prefixIcon: const Icon(Icons.search, size: 18),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  ),
-                ),
+        AbraFilterBar(
+          filters: [
+            AbraFilterSearch(
+              controller: _searchSharingController,
+              hint: 'Search passenger, phone, token…',
+              onChanged: (_) => setState(() {}),
+            ),
+            AbraFilterDropdown<String>(
+              label: 'Status',
+              value: _selectedSharingStatus == 'ALL' ? '' : _selectedSharingStatus,
+              width: 170,
+              items: const <String?, String>{
+                '': 'All links',
+                'ACTIVE': 'Active',
+                'EXPIRED': 'Expired',
+                'REVOKED': 'Revoked',
+              },
+              onChanged: (val) => setState(
+                () => _selectedSharingStatus = (val == null || val.isEmpty) ? 'ALL' : val,
               ),
-              const SizedBox(width: 12),
-              DropdownButton<String>(
-                value: _selectedSharingStatus,
-                underline: const SizedBox(),
-                items: const [
-                  DropdownMenuItem(value: 'ALL', child: Text('All links')),
-                  DropdownMenuItem(value: 'ACTIVE', child: Text('Active')),
-                  DropdownMenuItem(value: 'EXPIRED', child: Text('Expired')),
-                  DropdownMenuItem(value: 'REVOKED', child: Text('Revoked')),
-                ],
-                onChanged: (val) {
-                  if (val != null) setState(() => _selectedSharingStatus = val);
-                },
-              ),
+            ),
+          ],
+          onClear: (_searchSharingController.text.trim().isNotEmpty ||
+                  _selectedSharingStatus != 'ALL')
+              ? () => setState(() {
+                  _searchSharingController.clear();
+                  _selectedSharingStatus = 'ALL';
+                })
+              : null,
+          chips: AbraFilterChips(
+            chips: [
+              if (_searchSharingController.text.trim().isNotEmpty)
+                AbraFilterChipData('Search', _searchSharingController.text.trim()),
+              if (_selectedSharingStatus != 'ALL')
+                AbraFilterChipData('Status', statusWords(_selectedSharingStatus)),
             ],
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 16),
 
-        // Table
-        Container(
-            width: double.infinity,
-            constraints: const BoxConstraints(minHeight: 240),
-            decoration: BoxDecoration(
-              color: surfaceColor,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: borderColor),
-            ),
-            child: filtered.isEmpty
-                ? const Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.share_location_outlined, size: 48, color: AbraColors.textDisabled),
-                        SizedBox(height: AbraSpacing.md),
-                        Text('No trip sharing records found.', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-                      ],
-                    ),
-                  )
-                : SingleChildScrollView(
+        // Full-width square table
+        AbraTableFrame(
+          child: filtered.isEmpty
+              ? const Padding(
+                  padding: EdgeInsets.all(AbraSpacing.xxl),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.share_location_outlined, size: 48, color: AbraColors.textDisabled),
+                      SizedBox(height: AbraSpacing.md),
+                      Text('No trip sharing records found.', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                    ],
+                  ),
+                )
+              : LayoutBuilder(
+                  builder: (context, box) => SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
-                    child: SingleChildScrollView(
-                      child: DataTable(
-                      showCheckboxColumn: false,
-                      columns: const [
-                        DataColumn(label: Text('Customer', style: TextStyle(fontWeight: FontWeight.bold))),
-                        DataColumn(label: Text('Trip & Bus', style: TextStyle(fontWeight: FontWeight.bold))),
-                        DataColumn(label: Text('Share Token', style: TextStyle(fontWeight: FontWeight.bold))),
-                        DataColumn(label: Text('Expires', style: TextStyle(fontWeight: FontWeight.bold))),
-                        DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.bold))),
-                        DataColumn(label: Text('Actions', style: TextStyle(fontWeight: FontWeight.bold))),
-                      ],
-                      rows: filtered.map((item) {
-                        final id = '${item['id'] ?? item['_id']}';
-                        final status = '${item['status'] ?? 'ACTIVE'}'.toUpperCase();
-                        final isActive = status == 'ACTIVE';
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minWidth: box.maxWidth),
+                      child: AbraGridTable(
+                        table: DataTable(
+                          showCheckboxColumn: false,
+                          columns: const [
+                            DataColumn(label: Text('Customer')),
+                            DataColumn(label: Text('Trip & Bus')),
+                            DataColumn(label: Text('Share link')),
+                            DataColumn(label: Text('Expires')),
+                            DataColumn(label: Text('Status')),
+                            DataColumn(label: Text('Actions')),
+                          ],
+                          rows: filtered.map((item) {
+                            final id = '${item['id'] ?? item['_id']}';
+                            final status = _shareStatus(item);
+                            final isActive = status == 'ACTIVE';
 
-                        return DataRow(
-                          cells: [
-                            DataCell(Text('${item['customerName'] ?? item['customer'] ?? 'Customer'}', style: const TextStyle(fontWeight: FontWeight.w600))),
-                            DataCell(Text('${item['tripId'] ?? item['trip'] ?? ''}')),
-                            DataCell(Text('${item['shareToken'] ?? item['link'] ?? ''}')),
-                            DataCell(Text('${item['expiresAt'] ?? item['expires'] ?? 'Active trip'}')),
-                            DataCell(Text(status)),
-                            DataCell(
-                              isActive && canManage
-                                  ? OutlinedButton(
-                                      onPressed: () => _revokeShare(id),
-                                      style: OutlinedButton.styleFrom(foregroundColor: AbraColors.danger),
-                                      child: const Text('Revoke link', style: TextStyle(fontSize: 12)),
-                                    )
-                                  : const Text('-'),
+                            return DataRow(
+                              cells: [
+                                DataCell(_narrow(Text(_shareCustomerText(item), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)))),
+                                DataCell(Text(_shareTripText(item))),
+                                DataCell(Text(maskedShareToken('${item['token'] ?? item['shareToken'] ?? ''}'))),
+                                DataCell(Text(item['expiresAt'] == null ? 'Active trip' : formatIndiaDayTime(item['expiresAt']))),
+                                DataCell(Text(statusWords(status))),
+                                DataCell(
+                                  isActive && canManage
+                                      ? OutlinedButton(
+                                          onPressed: () => _revokeShare(id),
+                                          style: OutlinedButton.styleFrom(foregroundColor: AbraColors.danger),
+                                          child: const Text('Revoke link', style: TextStyle(fontSize: 12)),
+                                        )
+                                      : const Text('-'),
                             ),
                           ],
                         );
@@ -643,8 +642,57 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
                     ),
                   ),
                 ),
+                ),
+                ),
         ),
       ],
     );
   }
+}
+
+/// "INC-2026-3763 - " in front of the title, or nothing when the incident has no number yet.
+String _incidentNumber(Map<String, dynamic> item) {
+  final number = '${item['incidentNumber'] ?? ''}'.trim();
+  return number.isEmpty ? '' : '$number - ';
+}
+
+/// The trip as people read it (code, route, date). Never the trip's database id.
+String _tripText(Map<String, dynamic> item) {
+  final label = '${item['tripLabel'] ?? ''}'.trim();
+  if (label.isNotEmpty) return label;
+  return item['tripId'] == null ? '-' : 'Trip';
+}
+
+/// Trip and bus for the sharing audit, e.g. "TRP-1001 · Hyderabad to Bengaluru · 7 Dec 2026 · TS09AB1234".
+String _shareTripText(Map<String, dynamic> item) {
+  final parts = [
+    '${item['tripLabel'] ?? ''}'.trim(),
+    '${item['busNumber'] ?? ''}'.trim(),
+  ].where((p) => p.isNotEmpty).toList();
+  return parts.isEmpty ? '-' : parts.join(' · ');
+}
+
+/// A cell that wraps long text instead of pushing the other columns off a phone screen.
+Widget _narrow(Widget child) => ConstrainedBox(constraints: const BoxConstraints(maxWidth: 240), child: child);
+
+/// "In progress" rather than the server's "IN_PROGRESS".
+String statusWords(String raw) {
+  final words = raw.trim().replaceAll('_', ' ').toLowerCase();
+  if (words.isEmpty) return '-';
+  return words[0].toUpperCase() + words.substring(1);
+}
+
+/// The link's secret token is never shown whole: only its last 6 characters,
+/// enough to tell two links apart when a customer reads theirs out.
+String maskedShareToken(String token) {
+  final t = token.trim();
+  if (t.isEmpty) return '-';
+  return t.length <= 6 ? '••••' : '••••${t.substring(t.length - 6)}';
+}
+
+/// Customer name with the PNR, e.g. "Asha Rani · ABRTQJ44AG".
+String _shareCustomerText(Map<String, dynamic> item) {
+  final name = '${item['customerName'] ?? item['customer'] ?? ''}'.trim();
+  final pnr = '${item['pnr'] ?? ''}'.trim();
+  return [name.isEmpty ? 'Customer' : name, pnr].where((p) => p.isNotEmpty).join(' · ');
 }

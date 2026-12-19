@@ -1,7 +1,7 @@
 name: client_portal
 description: "Abra Travels portal for bus owners - documents, buses and approval status (web)."
 publish_to: none
-version: 1.0.0+1
+version: 1.0.0+2
 resolution: workspace
 
 environment:

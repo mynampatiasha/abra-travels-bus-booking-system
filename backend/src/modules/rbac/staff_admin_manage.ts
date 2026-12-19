@@ -44,6 +44,7 @@ import {
   STAFF_INVITATION_MODEL,
   staffInvitationSchema,
   StaffAdminManageService,
+  type SetStaffPasswordResult,
   type StaffInvitationPreview,
   type StaffView,
 } from './staff_admin_manage.service';
@@ -77,6 +78,14 @@ export class UpdateStaffDto extends createZodDto(
   z.object({
     name: z.string().trim().min(2).max(120).optional(),
     role: z.string().trim().min(1).optional(),
+  }),
+) {}
+
+/** A new password an admin gives a staff member. Never stored or returned in plain text. */
+export class SetStaffPasswordDto extends createZodDto(
+  z.object({
+    password: newPasswordSchema,
+    mustChangePassword: z.boolean().default(true),
   }),
 ) {}
 
@@ -219,6 +228,26 @@ export class StaffAdminManageController {
     @Req() request: Request,
   ): Promise<StaffView> {
     return this.staffService.update(actor, params.id, body, clientRequestInfo(request));
+  }
+
+  @Post(':id/password')
+  @HttpCode(200)
+  @RequirePermission('users.update')
+  @ZodApiBody(SetStaffPasswordDto)
+  @ApiOperation({
+    summary: 'Set a new password for a staff member',
+    description:
+      'Requires users.update. Applies the password policy, stores the hash only, optionally asks ' +
+      'for a change at next sign-in, signs every device of the person out and writes an audit ' +
+      'entry (without the password). Not for your own account: use POST me/password.',
+  })
+  setPassword(
+    @CurrentActor() actor: AuthenticatedUserActor,
+    @Param() params: StaffIdParamDto,
+    @Body() body: SetStaffPasswordDto,
+    @Req() request: Request,
+  ): Promise<SetStaffPasswordResult> {
+    return this.staffService.setPassword(actor, params.id, body, clientRequestInfo(request));
   }
 
   @Post(':id/resend')

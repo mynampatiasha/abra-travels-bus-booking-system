@@ -23,6 +23,7 @@ export async function generateMetadata(props: PageProps): Promise<Metadata> {
 }
 
 export default async function LocalizedTrackPage(props: PageProps) {
+  const { locale } = await props.params;
   const searchParams = await props.searchParams;
-  return <TrackView initialPnr={searchParams.pnr || ''} />;
+  return <TrackView initialPnr={searchParams.pnr || ''} locale={locale} />;
 }

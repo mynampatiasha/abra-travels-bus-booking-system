@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,6 +6,7 @@ import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
 
+import '../features/welcome/portal_welcome_back.dart';
 import '../features/welcome/portal_welcome_stats.dart';
 import '../l10n/portal_strings.dart';
 import '../routing/portal_router.dart';
@@ -81,10 +83,16 @@ class _PortalAppState extends ConsumerState<PortalApp> {
           ),
           ...GlobalMaterialLocalizations.delegates,
         ],
-        onGenerateTitle: (context) =>
-            AbraLocalizations.of(context).text(PortalStrings.appName),
+        onGenerateTitle: (context) => kIsWeb
+            ? 'Partner - Abra Travels'
+            : AbraLocalizations.of(context).text(PortalStrings.appName),
         builder: (context, child) => AbraWelcomeBackHost(
           controller: _welcomeBack,
+          screen: (name, loadStats, onDone) => PortalWelcomeBack(
+            name: name,
+            loadStats: loadStats,
+            onDone: onDone,
+          ),
           child: child ?? const SizedBox.shrink(),
         ),
       ),

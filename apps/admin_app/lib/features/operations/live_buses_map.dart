@@ -144,6 +144,7 @@ class _LiveBusesMapState extends State<LiveBusesMap> {
     );
     List<LatLng> points(List<GeoPosition> from) =>
         <LatLng>[for (final p in from) LatLng(p.latitude, p.longitude)];
+    final phone = MediaQuery.sizeOf(context).width < 600;
 
     return Column(
       children: <Widget>[
@@ -172,6 +173,14 @@ class _LiveBusesMapState extends State<LiveBusesMap> {
             ],
           ),
         ),
+        if (phone)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 4),
+            child: Text(
+              'Use two fingers to move or zoom the map.',
+              style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+            ),
+          ),
         Expanded(
           child: GoogleMap(
             initialCameraPosition: CameraPosition(
@@ -184,9 +193,15 @@ class _LiveBusesMapState extends State<LiveBusesMap> {
             trafficEnabled: _traffic,
             mapType: _satellite ? MapType.hybrid : MapType.normal,
             myLocationButtonEnabled: false,
-            gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-              Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new),
-            },
+            // Phones: one finger scrolls the page, two fingers move and zoom
+            // the map, so a page with the map is never stuck. Wider screens
+            // keep the map taking every drag, as before.
+            gestureRecognizers: phone
+                ? const <Factory<OneSequenceGestureRecognizer>>{}
+                : <Factory<OneSequenceGestureRecognizer>>{
+                    Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new),
+                  },
+            webGestureHandling: phone ? WebGestureHandling.cooperative : null,
             polylines: <Polyline>{
               if (split.covered.length > 1)
                 Polyline(polylineId: const PolylineId('covered'), points: points(split.covered), width: 5, color: const Color(0xFF94A3B8)),

@@ -17,9 +17,15 @@ import { type AuthenticatedUserActor } from '../../common/request-context/reques
 import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
 import { ProofFilesService } from '../files/files_core.service';
 import { OutboxService } from '../../events/outbox.service';
-import { recordTripEvent } from '../partner-webhooks/trip_webhook_events';
+import {
+  recordBusChangedMessages,
+  recordTripEvent,
+  recordTripPeopleEvent,
+} from '../partner-webhooks/trip_webhook_events';
+import { busChangeProblem, type HeldSeat, type LayoutSeat } from './bus_change';
 import { TRIP_MODEL, type Trip, type TripPoint, type TripStatus } from './schemas/trip.schema';
 import { SEAT_INVENTORY_MODEL, type SeatInventoryItem } from './schemas/seat-inventory.schema';
+import { layoutPlaces, type SeatLayoutPlace } from '../inventory/seat_locks_customer.service';
 import { assertBusDocumentsValid } from './bus_document_check';
 import { allocateTripCodes, tripCodeOf } from './trip_codes';
 import {
@@ -33,6 +39,11 @@ import {
 
 export type StoredTripDoc = StoredDocument<Trip>;
 export type TripHydratedDoc = HydratedDocument<Trip>;
+
+/** Seat row returned to the operator portal, with optional placement from the bus's seat layout. */
+export type ClientSeatInventoryView = SeatInventoryItem & {
+  layout?: SeatLayoutPlace & { columns: number; aisleColumns: number[] };
+};
 
 export interface ClientTripKpis {
   onSale: number;
@@ -425,7 +436,7 @@ export class TripsClientManageService {
       });
       if (driverDoc && driverDoc.status === 'ACTIVE') {
         if (driverDoc.licenseExpiryDate && new Date(driverDoc.licenseExpiryDate) < depDate) {
-          throw new ApiException('VALIDATION_FAILED', 'Driver license has expired');
+          throw new ApiException('VALIDATION_FAILED', 'Driving licence has expired');
         }
         driverName = driverDoc.name;
       }
@@ -520,6 +531,9 @@ export class TripsClientManageService {
             input.startingFarePaise,
             session,
           );
+          if (this.outbox) {
+            await recordTripPeopleEvent(this.outbox, this.connection, 'trip.published', doc._id, session);
+          }
         }
 
         return doc;
@@ -541,6 +555,8 @@ export class TripsClientManageService {
     seatCap: number,
     pricePaise: number,
     session?: ClientSession,
+    /** Only these seat numbers (a bus change adds the seats the old bus did not have). */
+    only?: ReadonlySet<string>,
   ): Promise<void> {
     const layout = layoutVersionId
       ? await this.connection
@@ -553,6 +569,7 @@ export class TripsClientManageService {
     const seatsToInsert: Record<string, unknown>[] = [];
     if (layout?.seats && layout.seats.length > 0) {
       for (const s of layout.seats) {
+        if (only && !only.has(s.seatNumber)) continue;
         seatsToInsert.push({
           tripId: trip._id,
           operatorId: trip.operatorId,
@@ -734,6 +751,10 @@ export class TripsClientManageService {
           trip.fareRuleSetVersionId = fareRuleSetVersionId;
         }
         await trip.save({ session });
+        // The operator is told the trip is on sale, and the driver (if one is set) is told too
+        if (this.outbox) {
+          await recordTripPeopleEvent(this.outbox, this.connection, 'trip.published', trip._id, session);
+        }
 
         await this.populateSeatInventory(
           trip,
@@ -945,16 +966,16 @@ export class TripsClientManageService {
       });
 
       if (!crew) {
-        throw new ApiException('RESOURCE_NOT_FOUND', 'Driver not found');
+        throw new ApiException('RESOURCE_NOT_FOUND', 'Captain not found');
       }
       if (crew.role !== 'DRIVER') {
-        throw new ApiException('VALIDATION_FAILED', 'Crew member is not a driver');
+        throw new ApiException('VALIDATION_FAILED', 'Crew member is not a captain');
       }
       if (crew.status !== 'ACTIVE') {
-        throw new ApiException('VALIDATION_FAILED', 'Driver is not active');
+        throw new ApiException('VALIDATION_FAILED', 'Captain is not active');
       }
       if (crew.licenseExpiryDate && new Date(crew.licenseExpiryDate) < trip.departureAt) {
-        throw new ApiException('VALIDATION_FAILED', 'Driver license has expired');
+        throw new ApiException('VALIDATION_FAILED', 'Driving licence has expired');
       }
       driverName = crew.name;
     }
@@ -965,13 +986,164 @@ export class TripsClientManageService {
       action: 'trip.crew-assigned',
       entityType: 'trip',
       before: { id: trip._id.toHexString(), driver: trip.driverName },
-      apply: async () => {
+      apply: async (session) => {
+        const previousDriverId = trip.driverId?.toHexString();
         trip.driverId = input.driverId ? new Types.ObjectId(input.driverId) : undefined;
         trip.driverName = driverName;
-        await trip.save();
+        await trip.save({ session });
+        // A new or different driver is told, and so is the operator
+        if (this.outbox && input.driverId && input.driverId !== previousDriverId) {
+          await recordTripPeopleEvent(
+            this.outbox,
+            this.connection,
+            previousDriverId ? 'trip.driver-changed' : 'trip.driver-assigned',
+            trip._id,
+            session,
+          );
+        }
         return trip;
       },
       describe: (record) => ({ id: record._id.toHexString(), driver: record.driverName }),
+      operatorIdOf: (record) => record.operatorId,
+    });
+
+    return this.toView(updated.toObject());
+  }
+
+  /**
+   * Puts another bus on a trip that is on sale (a breakdown, a swap). Sold and blocked seats keep
+   * their numbers, so the new bus must have them all; every passenger is sent the new bus and an
+   * updated ticket.
+   */
+  async changeBus(
+    actor: AuthenticatedUserActor,
+    id: string,
+    input: { busId: string; reason: string },
+    info: ClientRequestInfo,
+  ): Promise<ClientTripView> {
+    if (!Types.ObjectId.isValid(id) || !Types.ObjectId.isValid(input.busId)) {
+      throw new ApiException('VALIDATION_FAILED', 'Invalid trip or bus ID');
+    }
+    const operatorId = new Types.ObjectId(actor.operatorId);
+    const trip = await this.tripModel
+      .findOne({ _id: new Types.ObjectId(id), operatorId })
+      .exec();
+    if (!trip) throw new ApiException('RESOURCE_NOT_FOUND', 'Trip not found');
+    if (!['SCHEDULED', 'BOARDING', 'DELAYED'].includes(trip.status)) {
+      throw new ApiException(
+        'INVALID_STATE_TRANSITION',
+        'The bus can be changed only for a trip on sale that has not left.',
+      );
+    }
+    if (trip.departedAt) {
+      throw new ApiException('INVALID_STATE_TRANSITION', 'The bus has already left.');
+    }
+    const busId = new Types.ObjectId(input.busId);
+    if (trip.busId.equals(busId)) {
+      throw new ApiException('VALIDATION_FAILED', 'This bus is already on the trip.');
+    }
+    const bus = await this.connection.collection('buses').findOne<{
+      _id: Types.ObjectId;
+      registrationNumber: string;
+      name: string;
+      busTypeId: Types.ObjectId;
+      amenities?: string[];
+      seatCapacity?: number;
+      activeSeatLayoutVersionId?: Types.ObjectId;
+      status: string;
+    }>({ _id: busId, operatorId, isDeleted: { $ne: true } });
+    if (!bus) throw new ApiException('RESOURCE_NOT_FOUND', 'Bus not found');
+    if (bus.status !== 'ACTIVE') {
+      throw new ApiException('VALIDATION_FAILED', 'Only an active bus can be used.');
+    }
+    const layoutId = bus.activeSeatLayoutVersionId;
+    if (!layoutId) throw new ApiException('VALIDATION_FAILED', 'Bus has no active seat layout');
+    await assertBusDocumentsValid(this.connection, bus, trip.departureAt);
+    const busy = await this.tripModel.exists({
+      _id: { $ne: trip._id },
+      busId,
+      status: { $nin: ['CANCELLED', 'ARRIVED', 'DRAFT'] },
+      departureAt: { $lt: trip.arrivalAt },
+      arrivalAt: { $gt: trip.departureAt },
+    });
+    if (busy) {
+      throw new ApiException('VALIDATION_FAILED', 'This bus is already on another trip at that time.');
+    }
+    const busType = await requireBusType(this.connection, {
+      busTypeId: bus.busTypeId,
+      registrationNumber: bus.registrationNumber ?? bus.name ?? 'Bus',
+    });
+    const previousBus = trip.bus?.registrationNumber;
+
+    const updated = await this.auditedChanges.run<TripHydratedDoc>({
+      actor,
+      client: info,
+      action: 'trip.bus-changed',
+      entityType: 'trip',
+      reason: input.reason.trim(),
+      before: { id: trip._id.toHexString(), bus: previousBus },
+      apply: async (session) => {
+        // Read inside the transaction: a seat taken meanwhile makes the write conflict
+        const layouts = this.connection.collection<{ _id: Types.ObjectId; seats?: LayoutSeat[] }>(
+          'seat_layouts',
+        );
+        const seats = this.connection.collection<HeldSeat & { _id: Types.ObjectId }>('seat_inventory');
+        const newLayout = await layouts.findOne({ _id: layoutId }, { session });
+        const oldLayout = trip.seatLayoutVersionId
+          ? await layouts.findOne({ _id: trip.seatLayoutVersionId }, { session })
+          : null;
+        const inventory = await seats.find({ tripId: trip._id }, { session }).toArray();
+        const newSeats = newLayout?.seats ?? [];
+        const problem = busChangeProblem(inventory, oldLayout?.seats ?? [], newSeats);
+        if (problem) throw new ApiException('VALIDATION_FAILED', problem);
+
+        const wanted = new Set(newSeats.map((seat) => seat.seatNumber));
+        const present = new Set(inventory.map((seat) => seat.seatNumber));
+        await seats.deleteMany(
+          { tripId: trip._id, seatNumber: { $nin: [...wanted] } },
+          { session },
+        );
+        const added = newSeats.filter((seat) => !present.has(seat.seatNumber));
+        if (added.length > 0) {
+          await this.populateSeatInventory(
+            trip,
+            layoutId,
+            added.length,
+            trip.startingFarePaise,
+            session,
+            new Set(added.map((seat) => seat.seatNumber)),
+          );
+        }
+
+        const kept = inventory.filter((seat) => wanted.has(seat.seatNumber));
+        const booked = kept.filter((seat) => seat.status === 'BOOKED').length;
+        const blocked = kept.filter((seat) => seat.status === 'BLOCKED').length;
+        trip.busId = busId;
+        trip.bus = busSnapshotOf(bus, busType);
+        trip.seatLayoutVersionId = layoutId;
+        trip.seatCounts = {
+          total: wanted.size,
+          available: wanted.size - booked - blocked,
+          locked: 0,
+          booked,
+          blocked,
+        };
+        await trip.save({ session });
+        // Seats whose payment hold has run out are free again
+        await seats.updateMany(
+          { tripId: trip._id, status: 'LOCKED' },
+          { $set: { status: 'AVAILABLE' }, $unset: { lock: '' } },
+          { session },
+        );
+        if (this.outbox) {
+          await recordBusChangedMessages(this.outbox, this.connection, trip._id, session);
+        }
+        return trip;
+      },
+      describe: (record) => ({
+        id: record._id.toHexString(),
+        bus: record.bus?.registrationNumber,
+      }),
       operatorIdOf: (record) => record.operatorId,
     });
 
@@ -1056,12 +1228,52 @@ export class TripsClientManageService {
     };
   }
 
-  async listSeats(actor: AuthenticatedUserActor, tripId: string): Promise<SeatInventoryItem[]> {
+  async listSeats(actor: AuthenticatedUserActor, tripId: string): Promise<ClientSeatInventoryView[]> {
     await this.get(actor, tripId);
-    return this.seatModel
-      .find({ tripId: new Types.ObjectId(tripId) })
-      .lean<SeatInventoryItem[]>()
-      .exec();
+    const id = new Types.ObjectId(tripId);
+    const [rows, trip] = await Promise.all([
+      this.seatModel.find({ tripId: id }).lean<SeatInventoryItem[]>().exec(),
+      this.tripModel
+        .findById(id, { seatLayoutVersionId: 1 })
+        .lean<{ seatLayoutVersionId?: Types.ObjectId }>()
+        .exec(),
+    ]);
+    const layout = trip?.seatLayoutVersionId
+      ? layoutPlaces(
+          await this.connection
+            .collection<{
+              decks?: number;
+              map?: string[];
+              upperDeckMap?: string[];
+              seats?: Array<{
+                seatNumber: string;
+                deck?: number;
+                row: number;
+                col: number;
+                type?: string;
+                isLadies?: boolean;
+              }>;
+            }>('seat_layouts')
+            .findOne(
+              { _id: trip.seatLayoutVersionId },
+              { projection: { decks: 1, map: 1, upperDeckMap: 1, seats: 1 } },
+            ),
+          rows.map((row) => ({ id: row.seatNumber })),
+        )
+      : null;
+    if (!layout) return rows;
+    return rows.map((row) => {
+      const place = layout.places.get(row.seatNumber);
+      if (!place) return row;
+      return {
+        ...row,
+        layout: {
+          ...place,
+          columns: layout.shape.columns[place.deck],
+          aisleColumns: layout.shape.aisleColumns[place.deck],
+        },
+      };
+    });
   }
 
   async blockSeats(

@@ -7,6 +7,7 @@
 // FLAT value = paise per seat. The screen never works out a customer price itself:
 // the Price calculator tab asks the server (POST /admin/commission/calculate).
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -22,6 +23,7 @@ import '../../app/providers.dart';
 import '../../core/async_value_view.dart';
 import '../../core/browser_files.dart';
 import '../../l10n/admin_strings.dart';
+import '../../shell/admin_refresh_provider.dart';
 
 /* ============================================================== helpers */
 
@@ -203,15 +205,25 @@ class DefaultRule {
 }
 
 class HistoryItem {
-  HistoryItem({required this.label, required this.who, required this.when});
+  HistoryItem({
+    required this.label,
+    required this.who,
+    required this.when,
+    this.details = '',
+  });
 
   /// "CR-1: Edited to v2", as the server words it.
   final String label;
+
+  /// What the rule was about and its terms ("Asha · 10%"); empty from an
+  /// older server.
+  final String details;
   final String who;
   final DateTime? when;
 
   factory HistoryItem.fromJson(Map<String, dynamic> j) => HistoryItem(
     label: _asStr(j['label']),
+    details: _asStr(j['details']),
     who: _asStr(j['who']),
     when: DateTime.tryParse(_asStr(j['at'])),
   );
@@ -569,17 +581,19 @@ class _CommissionAdminManageScreenState
 
   AbraLocalizations get _l10n => AbraLocalizations.of(context);
 
-  void _toast(String msg, {SnackBarAction? action}) {
+  void _toast(
+    String msg, {
+    required AbraToastKind kind,
+    AbraToastAction? action,
+  }) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(msg),
-          action: action,
-          duration: Duration(seconds: action == null ? 3 : 8),
-        ),
-      );
+    AbraToast.show(
+      context,
+      kind,
+      msg,
+      action: action,
+      duration: Duration(seconds: action == null ? 3 : 8),
+    );
   }
 
   /* ------------------------------------------------------------- loading */
@@ -621,7 +635,7 @@ class _CommissionAdminManageScreenState
       final d = await _api.getDefault();
       if (mounted) setState(() => _default = d);
     } on CommissionApiError catch (e) {
-      _toast(e.message);
+      _toast(e.message, kind: AbraToastKind.error);
     }
   }
 
@@ -669,14 +683,18 @@ class _CommissionAdminManageScreenState
   Future<void> _export() async {
     setState(() => _exporting = true);
     try {
-      final (name, bytes) = await _api.exportCsv(
+      final (_, bytes) = await _api.exportCsv(
         search: _search,
         scope: _scope,
         status: _status,
       );
-      downloadBytesFile(name, bytes, mimeType: 'text/csv');
+      downloadBytesFile(
+        AbraExcel.fileName('commission-rules'),
+        AbraExcel.fromCsv(utf8.decode(bytes, allowMalformed: true)),
+        mimeType: AbraExcel.mimeType,
+      );
     } on CommissionApiError catch (e) {
-      _toast(e.message);
+      _toast(e.message, kind: AbraToastKind.error);
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
@@ -692,7 +710,7 @@ class _CommissionAdminManageScreenState
       builder: (_) => _DefaultDialog(api: _api, current: d),
     );
     if (msg != null) {
-      _toast(msg);
+      _toast(msg, kind: AbraToastKind.success);
       await _loadDefault();
       _historyLoaded = false;
     }
@@ -705,7 +723,7 @@ class _CommissionAdminManageScreenState
           _RuleDialog(api: _api, rule: rule, loadTargets: _targetsFor),
     );
     if (msg != null) {
-      _toast(msg);
+      _toast(msg, kind: AbraToastKind.success);
       _historyLoaded = false;
       await _loadRules();
     }
@@ -719,11 +737,12 @@ class _CommissionAdminManageScreenState
         _l10n.text(
           r.isActive ? AdminStrings.commRuleOff : AdminStrings.commRuleOn,
         ),
+        kind: AbraToastKind.success,
       );
       _historyLoaded = false;
       await _loadRules();
     } on CommissionApiError catch (e) {
-      _toast(e.message);
+      _toast(e.message, kind: AbraToastKind.error);
     } finally {
       if (mounted) setState(() => _busyId = null);
     }
@@ -746,13 +765,14 @@ class _CommissionAdminManageScreenState
       await _loadRules();
       _toast(
         l10n.text(AdminStrings.commDeleted, {'id': r.id}),
-        action: SnackBarAction(
+        kind: AbraToastKind.success,
+        action: AbraToastAction(
           label: l10n.text(AdminStrings.commUndo),
           onPressed: () => unawaited(_undoDelete(r)),
         ),
       );
     } on CommissionApiError catch (e) {
-      _toast(e.message);
+      _toast(e.message, kind: AbraToastKind.error);
     } finally {
       if (mounted) setState(() => _busyId = null);
     }
@@ -764,9 +784,14 @@ class _CommissionAdminManageScreenState
       _historyLoaded = false;
       await _loadRules();
       // The demo says nothing after Undo; only the switched-off case needs words
-      if (inactive) _toast(_l10n.text(AdminStrings.commRestoredOff));
+      if (inactive) {
+        _toast(
+          _l10n.text(AdminStrings.commRestoredOff),
+          kind: AbraToastKind.info,
+        );
+      }
     } on CommissionApiError catch (e) {
-      _toast(e.message);
+      _toast(e.message, kind: AbraToastKind.error);
     }
   }
 
@@ -801,8 +826,12 @@ class _CommissionAdminManageScreenState
         _calcBusType ??= bts.isEmpty ? null : bts.first.id;
         _calcReady = true;
       });
-      // The demo shows the result straight away
-      if (_calcOperator != null) await _calculate();
+      // The result shows straight away only when a default commission is
+      // saved; without one the server refuses (400) any operator with no
+      // rule, so the admin presses Calculate instead.
+      if (_calcOperator != null && (_default?.configured ?? false)) {
+        await _calculate();
+      }
     } on CommissionApiError catch (e) {
       if (mounted) setState(() => _calcError = e.message);
     }
@@ -812,15 +841,24 @@ class _CommissionAdminManageScreenState
     final fare = parseValueX100(_fareCtl.text);
     final seats = int.tryParse(_seatsCtl.text.trim());
     if (fare == null || fare < 0) {
-      _toast(_l10n.text(AdminStrings.commErrValue));
+      _toast(
+        _l10n.text(AdminStrings.commErrValue),
+        kind: AbraToastKind.warning,
+      );
       return;
     }
     if (seats == null || seats < 1 || seats > 6) {
-      _toast(_l10n.text(AdminStrings.commSeatsRange));
+      _toast(
+        _l10n.text(AdminStrings.commSeatsRange),
+        kind: AbraToastKind.warning,
+      );
       return;
     }
     if (_calcOperator == null) {
-      _toast(_l10n.text(AdminStrings.commErrTarget));
+      _toast(
+        _l10n.text(AdminStrings.commErrTarget),
+        kind: AbraToastKind.warning,
+      );
       return;
     }
     setState(() {
@@ -869,10 +907,26 @@ class _CommissionAdminManageScreenState
     }
   }
 
+  /// The top bar's refresh: every tab that has been opened, keeping what is typed.
+  void _reloadAll() {
+    _targets.clear();
+    unawaited(_loadRules(withDefault: true));
+    if (_historyLoaded) unawaited(_loadHistory(reset: true));
+    if (_calcReady) {
+      _calcReady = false;
+      unawaited(_prepareCalculator());
+    }
+  }
+
   /* ---------------------------------------------------------------- build */
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AdminPageRefreshHook(
+    onRefresh: _reloadAll,
+    child: _refreshable(context),
+  );
+
+  Widget _refreshable(BuildContext context) {
     final l10n = AbraLocalizations.of(context);
     final compact = AbraBreakpoint.of(context).isPhone;
     return SingleChildScrollView(
@@ -980,93 +1034,60 @@ class _CommissionAdminManageScreenState
     );
   }
 
-  /// Search, Applies to, Status, Clear, Export CSV, New rule, Table or List: the demo's bar.
+  /// Search, Applies to, Status, Clear, Export Excel, New rule, Table or List.
   Widget _toolbar(bool compact) {
     final l10n = _l10n;
     final all = l10n.text(AdminStrings.listAll);
-    Widget dropdown(
-      String label,
-      String value,
-      Map<String, String> items,
-      ValueChanged<String> onPicked,
-    ) => SizedBox(
-      width: compact ? double.infinity : 170,
-      child: DropdownButtonFormField<String>(
-        key: ValueKey<String>('$label:$value'),
-        initialValue: value,
-        isExpanded: true,
-        decoration: InputDecoration(labelText: label, isDense: true),
-        items: [
-          DropdownMenuItem(value: 'ALL', child: Text(all)),
-          for (final e in items.entries)
-            DropdownMenuItem(value: e.key, child: Text(e.value)),
-        ],
-        onChanged: (v) => onPicked(v ?? 'ALL'),
-      ),
-    );
-
-    return Wrap(
-      spacing: AbraSpacing.sm,
-      runSpacing: AbraSpacing.sm,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        SizedBox(
-          width: compact ? double.infinity : 240,
-          child: TextField(
-            controller: _searchCtl,
-            onChanged: _onSearchChanged,
-            decoration: InputDecoration(
-              labelText: l10n.text(AdminStrings.commSearch),
-              prefixIcon: const Icon(Icons.search),
-              isDense: true,
-            ),
-          ),
+    return AbraFilterBar(
+      filters: [
+        AbraFilterSearch(
+          controller: _searchCtl,
+          hint: l10n.text(AdminStrings.commSearch),
+          onChanged: _onSearchChanged,
         ),
-        dropdown(
-          l10n.text(AdminStrings.commAppliesTo),
-          _scope,
-          {
+        AbraFilterDropdown<String>(
+          label: l10n.text(AdminStrings.commAppliesTo),
+          value: _scope == 'ALL' ? '' : _scope,
+          width: 175,
+          items: <String?, String>{
+            '': all,
             'OPERATOR': l10n.text(AdminStrings.commScopeOperator),
             'ROUTE': l10n.text(AdminStrings.commScopeRoute),
             'BUS_TYPE': l10n.text(AdminStrings.commScopeBusType),
           },
-          (v) {
-            _scope = v;
+          onChanged: (v) {
+            _scope = (v == null || v.isEmpty) ? 'ALL' : v;
             _pageNo = 1;
             unawaited(_loadRules());
           },
         ),
-        dropdown(
-          l10n.text(AdminStrings.commStatus),
-          _status,
-          {
+        AbraFilterDropdown<String>(
+          label: l10n.text(AdminStrings.commStatus),
+          value: _status == 'ALL' ? '' : _status,
+          width: 165,
+          items: <String?, String>{
+            '': all,
             'ACTIVE': l10n.text(AdminStrings.commStatusActive),
             'INACTIVE': l10n.text(AdminStrings.commStatusInactive),
           },
-          (v) {
-            _status = v;
+          onChanged: (v) {
+            _status = (v == null || v.isEmpty) ? 'ALL' : v;
             _pageNo = 1;
             unawaited(_loadRules());
           },
         ),
-        AbraButton(
-          label: l10n.text(AdminStrings.commClear),
-          icon: Icons.close,
-          variant: AbraButtonVariant.text,
-          onPressed: _clearFilters,
-        ),
+      ],
+      onClear: _clearFilters,
+      actions: [
         if (_canExport)
-          AbraButton(
-            label: l10n.text(AdminStrings.commExportCsv),
-            icon: Icons.file_download_outlined,
-            variant: AbraButtonVariant.text,
-            isLoading: _exporting,
-            onPressed: _export,
+          AbraBarButton.export(
+            key: const Key('commissionExportExcel'),
+            busy: _exporting,
+            onPressed: _exporting ? null : _export,
           ),
         if (_canEdit)
-          AbraButton(
+          AbraBarButton.create(
             label: l10n.text(AdminStrings.commNewRule),
-            icon: Icons.add,
             onPressed: () => unawaited(_openRuleDialog()),
           ),
         AbraViewSwitch(
@@ -1075,6 +1096,24 @@ class _CommissionAdminManageScreenState
           onChanged: (v) => setState(() => _view = v),
         ),
       ],
+      chips: AbraFilterChips(
+        chips: [
+          if (_search.trim().isNotEmpty)
+            AbraFilterChipData('Search', _search.trim()),
+          if (_scope != 'ALL')
+            AbraFilterChipData(
+              l10n.text(AdminStrings.commAppliesTo),
+              scopeLabel(l10n, _scope),
+            ),
+          if (_status != 'ALL')
+            AbraFilterChipData(
+              l10n.text(AdminStrings.commStatus),
+              _status == 'ACTIVE'
+                  ? l10n.text(AdminStrings.commStatusActive)
+                  : l10n.text(AdminStrings.commStatusInactive),
+            ),
+        ],
+      ),
     );
   }
 
@@ -1191,36 +1230,33 @@ class _CommissionAdminManageScreenState
   /// The demo's table: eight sortable columns, then Edit and Deactivate, then View and Delete.
   Widget _table(List<CommissionRule> rows) {
     final l10n = _l10n;
-    final heading = Theme.of(context).textTheme.labelLarge?.copyWith(
-      color: AbraColors.textSecondary,
-      fontWeight: FontWeight.w800,
-    );
     DataColumn column((String, String) c) => DataColumn(
-      label: Text(l10n.text(c.$2), style: heading),
+      label: Text(l10n.text(c.$2)),
       onSort: (_, _) => _sortBy(c.$1),
     );
     final sortIndex = _ruleColumns.indexWhere((c) => c.$1 == _sort);
-    return AbraCard(
-      padding: EdgeInsets.zero,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: DataTable(
-          sortColumnIndex: sortIndex < 0 ? null : sortIndex,
-          sortAscending: !_descending,
-          headingRowHeight: 44,
-          dataRowMinHeight: 52,
-          dataRowMaxHeight: 60,
-          columnSpacing: AbraSpacing.lg,
-          columns: [
-            for (final c in _ruleColumns) column(c),
-            const DataColumn(label: SizedBox.shrink()),
-            DataColumn(
-              label: Text(
-                l10n.text(AdminStrings.commColActions),
-                style: heading,
-              ),
-            ),
-          ],
+    return AbraTableFrame(
+      child: LayoutBuilder(
+        builder: (context, box) => SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minWidth: box.maxWidth),
+            child: AbraGridTable(
+              table: DataTable(
+                sortColumnIndex: sortIndex < 0 ? null : sortIndex,
+                sortAscending: !_descending,
+                headingRowHeight: 44,
+                dataRowMinHeight: 52,
+                dataRowMaxHeight: 60,
+                horizontalMargin: AbraSpacing.md,
+                columnSpacing: AbraSpacing.md,
+                columns: [
+                  for (final c in _ruleColumns) column(c),
+                  const DataColumn(label: SizedBox.shrink()),
+                  DataColumn(
+                    label: Text(l10n.text(AdminStrings.commColActions)),
+                  ),
+                ],
           rows: [
             for (final r in rows)
               DataRow(
@@ -1234,11 +1270,14 @@ class _CommissionAdminManageScreenState
                   DataCell(_statusBadge(r)),
                   DataCell(
                     ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 220),
-                      child: Text(
-                        r.agreedNote,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      constraints: const BoxConstraints(maxWidth: 160),
+                      child: Tooltip(
+                        message: r.agreedNote,
+                        child: Text(
+                          r.agreedNote,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
                   ),
@@ -1249,6 +1288,9 @@ class _CommissionAdminManageScreenState
           ],
         ),
       ),
+    ),
+    ),
+    ),
     );
   }
 
@@ -1314,24 +1356,32 @@ class _CommissionAdminManageScreenState
     if (!_canEdit) return const SizedBox.shrink();
     final l10n = _l10n;
     final busy = _busyId == r.id;
+    final compactStyle = TextButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: AbraSpacing.sm),
+      minimumSize: const Size(0, 36),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.compact,
+    );
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        AbraButton(
-          label: l10n.text(AdminStrings.commEdit),
-          icon: Icons.edit_outlined,
-          variant: AbraButtonVariant.text,
+        TextButton.icon(
+          style: compactStyle,
           onPressed: busy ? null : () => unawaited(_openRuleDialog(rule: r)),
+          icon: const Icon(Icons.edit_outlined, size: 16),
+          label: Text(l10n.text(AdminStrings.commEdit)),
         ),
-        AbraButton(
-          label: l10n.text(
-            r.isActive
-                ? AdminStrings.commDeactivate
-                : AdminStrings.commActivate,
-          ),
-          icon: Icons.refresh,
-          variant: AbraButtonVariant.text,
+        TextButton.icon(
+          style: compactStyle,
           onPressed: busy ? null : () => unawaited(_toggle(r)),
+          icon: const Icon(Icons.refresh, size: 16),
+          label: Text(
+            l10n.text(
+              r.isActive
+                  ? AdminStrings.commDeactivate
+                  : AdminStrings.commActivate,
+            ),
+          ),
         ),
       ],
     );
@@ -1611,6 +1661,8 @@ class _CommissionAdminManageScreenState
                       fontWeight: FontWeight.w700,
                     ),
                   ),
+                  if (h.details.isNotEmpty)
+                    Text(h.details, style: theme.textTheme.bodyMedium),
                   Text(
                     '${h.who} - ${_fmtDateTime(h.when)}',
                     style: theme.textTheme.bodySmall?.copyWith(
@@ -1840,7 +1892,7 @@ class _RuleDialogState extends State<_RuleDialog> {
   Future<void> _pickDate() async {
     final today = DateTime.parse(todayIst());
     final cur = DateTime.tryParse(_date) ?? today;
-    final picked = await showDatePicker(
+    final picked = await showAbraDatePicker(
       context: context,
       initialDate: cur.isBefore(today) ? today : cur,
       firstDate: today,

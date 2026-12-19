@@ -56,6 +56,13 @@ export function onboardingNotice(event: DomainEventMessage): OnboardingNotice | 
     ...(text(payload.busId) ? { busId: text(payload.busId) } : {}),
     route: `/onboarding/${submissionId}`,
   };
+  // The owner's link is readable: the company file is the KYC page, a bus file opens by the
+  // bus registration number (the portal still opens old `/onboarding/<id>` links).
+  const registration = text(payload.busRegistrationNumber).toUpperCase().replace(/[\s-]/g, '');
+  const ownerData: Record<string, string> = {
+    ...data,
+    route: isBus ? (registration ? `/bus-kyc/${registration}` : `/onboarding/${submissionId}`) : '/kyc',
+  };
 
   switch (event.type) {
     case 'onboarding.submitted': {
@@ -76,7 +83,7 @@ export function onboardingNotice(event: DomainEventMessage): OnboardingNotice | 
         body: isBus
           ? `${subject} has been approved and is ready for trips.`
           : `${subject} has been approved. You can now add buses and trips.`,
-        data,
+        data: ownerData,
       };
     case 'onboarding.rejected': {
       const reasons = reasonsOf(payload);
@@ -89,7 +96,7 @@ export function onboardingNotice(event: DomainEventMessage): OnboardingNotice | 
           `${subject}: please fix and send again.` +
           (reasons ? ` ${reasons}.` : '') +
           (note ? ` ${note}` : ''),
-        data,
+        data: ownerData,
       };
     }
     default:
@@ -97,15 +104,16 @@ export function onboardingNotice(event: DomainEventMessage): OnboardingNotice | 
   }
 }
 
-import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, Optional, type OnModuleInit } from '@nestjs/common';
 import { Types } from 'mongoose';
 import {
   DomainEventHandlerRegistry,
   type DomainEventHandler,
 } from '../../events/domain-event-handler.registry';
 import { RoleRepository } from '../rbac/repositories/role.repository';
-import { ALL_PERMISSIONS_WILDCARD } from '../rbac/permissions/permission-registry';
+import { ApproverDirectory } from '../approvers/approver_directory.service';
 import { UsersService } from '../users/services/users.service';
+import { WhatsAppApprovalSender } from '../whatsapp-approvals/approval_sender.service';
 import { NotificationDispatcher, type Recipient } from './services/notification-dispatcher.service';
 
 /**
@@ -124,6 +132,8 @@ export class OnboardingNotificationHandler implements DomainEventHandler, OnModu
     private readonly dispatcher: NotificationDispatcher,
     private readonly roles: RoleRepository,
     private readonly users: UsersService,
+    private readonly approvers: ApproverDirectory,
+    @Optional() private readonly approvalButtons?: WhatsAppApprovalSender,
   ) {}
 
   onModuleInit(): void {
@@ -138,43 +148,68 @@ export class OnboardingNotificationHandler implements DomainEventHandler, OnModu
       this.logger.warn({ eventId: event.eventId, audience: notice.audience }, 'Nobody to notify');
       return;
     }
+    const withButtons =
+      notice.audience === 'REVIEWERS' ? await this.sendApprovalButtons(event) : new Set<string>();
     let failed = 0;
     for (const recipient of recipients) {
-      const ok = await this.dispatcher.deliver(recipient, {
+      const content = {
         eventId: event.eventId,
         type: notice.type,
         title: notice.title,
         body: notice.body,
         data: notice.data,
-      });
+      };
+      // The approval message takes the place of the plain WhatsApp notice
+      const ok = withButtons.has(recipient.userId.toHexString())
+        ? await this.dispatcher.deliver(recipient, content, {
+            covered: new Set(['WHATSAPP'] as const),
+          })
+        : await this.dispatcher.deliver(recipient, content);
       if (!ok) failed += 1;
     }
     // Failed channels are retried with backoff; the ones that worked are not repeated
     if (failed > 0) throw new Error(`${failed} recipient(s) had a channel that failed; will retry`);
   }
 
+  /** Approve / Reject on WhatsApp, only for the approvers Abra chose. Says who got them. */
+  private async sendApprovalButtons(event: DomainEventMessage): Promise<Set<string>> {
+    const sent = new Set<string>();
+    if (!this.approvalButtons) return sent;
+    const payload = event.payload;
+    const text = (value: unknown) => (typeof value === 'string' ? value : '');
+    const isBus = payload.subjectType === 'BUS';
+    const company = text(payload.companyName) || 'A company';
+    const registration = text(payload.busRegistrationNumber);
+    for (const person of await this.approvers.chosen('kyc')) {
+      const ok = await this.approvalButtons.sendKyc(
+        { userId: person._id, phone: person.phone },
+        {
+          eventId: event.eventId,
+          submissionId: text(payload.submissionId),
+          version: text(payload.submittedAt),
+          approverName: person.name,
+          subject: isBus && registration ? `${company}, bus ${registration}` : company,
+          isBus,
+        },
+      );
+      if (ok) sent.add(person._id.toHexString());
+    }
+    return sent;
+  }
+
   private async recipientsOf(
     audience: 'REVIEWERS' | 'OWNERS',
     event: DomainEventMessage,
   ): Promise<Recipient[]> {
-    const roles = await this.roles.findAll();
     const users =
       audience === 'REVIEWERS'
-        ? await this.users.findActiveByRoleIds(
-            roles
-              .filter(
-                (role) =>
-                  role.permissionKeys.includes(ALL_PERMISSIONS_WILDCARD) ||
-                  role.permissionKeys.includes('documents.review'),
-              )
-              .map((role) => role._id),
-          )
+        ? await this.approvers.recipientsFor('kyc')
         : await this.users.findActiveByRoleIds(
-            roles.filter((role) => role.key === 'OPERATOR_ADMIN').map((role) => role._id),
+            (await this.roles.findAll())
+              .filter((role) => role.key === 'OPERATOR_ADMIN')
+              .map((role) => role._id),
             { operatorId: new Types.ObjectId(String(event.payload.operatorId)) },
           );
-    return users
-      .filter((user) => audience !== 'REVIEWERS' || user.userType === 'STAFF')
-      .map((user) => ({ userId: user._id, email: user.email, phone: user.phone }));
+    return users.map((user) => ({ userId: user._id, email: user.email, phone: user.phone }));
   }
 }

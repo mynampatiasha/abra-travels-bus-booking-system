@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:intl/intl.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/browser_files.dart';
@@ -14,6 +16,7 @@ import '../../l10n/admin_strings.dart';
 import '../../routing/admin_routes.dart';
 import '../common/invite_share_dialog.dart';
 import 'add_staff_dialog.dart';
+import 'edit_staff_dialog.dart';
 import 'staff_access_tabs.dart';
 
 /// A staff member's invitation link with Copy link, WhatsApp and Email, the
@@ -266,6 +269,23 @@ class StaffAdminApi {
     );
   }
 
+  /// Gives a staff member a new password (POST admin/staff/:id/password).
+  /// The server stores only its hash and signs the person out everywhere;
+  /// the answer never holds the password.
+  Future<void> setPassword(
+    String id, {
+    required String password,
+    required bool mustChangePassword,
+  }) async {
+    await _client.post(
+      'admin/staff/$id/password',
+      body: <String, Object?>{
+        'password': password,
+        'mustChangePassword': mustChangePassword,
+      },
+    );
+  }
+
   /// Makes a fresh link (the old one stops working); returns it.
   Future<String?> resend(String id) async {
     final response = await _client.post('admin/staff/$id/resend');
@@ -454,228 +474,143 @@ class _StaffAdminManageScreenState extends ConsumerState<StaffAdminManageScreen>
     List<StaffRole> rolesList,
   ) {
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Filter and Action Bar
-        Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-            side: BorderSide(color: Colors.grey.shade300),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final isNarrow = constraints.maxWidth < 768;
-                return Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  alignment: WrapAlignment.spaceBetween,
-                  children: [
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 12,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        // Search box
-                        SizedBox(
-                          width: isNarrow ? constraints.maxWidth : 200,
-                          child: TextField(
-                            controller: _searchController,
-                            decoration: InputDecoration(
-                              labelText: 'Search',
-                              hintText: 'Name or email',
-                              isDense: true,
-                              border: const OutlineInputBorder(),
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                              suffixIcon: query.search.isNotEmpty
-                                  ? IconButton(
-                                      icon: const Icon(Icons.clear, size: 16),
-                                      onPressed: () {
-                                        _searchController.clear();
-                                        ref.read(staffQueryProvider.notifier).set(
-                                              query.copyWith(search: '', page: 1),
-                                            );
-                                      },
-                                    )
-                                  : null,
-                            ),
-                            onSubmitted: (value) {
-                              ref.read(staffQueryProvider.notifier).set(
-                                    query.copyWith(search: value, page: 1),
-                                  );
-                            },
-                          ),
-                        ),
-                        // Role filter
-                        SizedBox(
-                          width: isNarrow ? constraints.maxWidth : 170,
-                          child: DropdownButtonFormField<String>(
-                            key: ValueKey('role_${query.role}'),
-                            initialValue: query.role,
-                            isDense: true,
-                            isExpanded: true,
-                            decoration: const InputDecoration(
-                              labelText: 'Role',
-                              border: OutlineInputBorder(),
-                              contentPadding: EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                            ),
-                            items: [
-                              const DropdownMenuItem(value: 'ALL', child: Text('All roles')),
-                              ...rolesList.map(
-                                (r) => DropdownMenuItem(value: r.key, child: Text(r.name)),
-                              ),
-                            ],
-                            onChanged: (v) {
-                              if (v != null) {
-                                ref.read(staffQueryProvider.notifier).set(
-                                      query.copyWith(role: v, page: 1),
-                                    );
-                              }
-                            },
-                          ),
-                        ),
-                        // Status filter
-                        SizedBox(
-                          width: isNarrow ? constraints.maxWidth : 170,
-                          child: DropdownButtonFormField<String>(
-                            key: ValueKey('status_${query.status}'),
-                            initialValue: query.status,
-                            isDense: true,
-                            isExpanded: true,
-                            decoration: const InputDecoration(
-                              labelText: 'Status',
-                              border: OutlineInputBorder(),
-                              contentPadding: EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                            ),
-                            items: const [
-                              DropdownMenuItem(
-                                  value: 'ALL', child: Text('All statuses')),
-                              DropdownMenuItem(
-                                  value: 'ACTIVE', child: Text('Active')),
-                              DropdownMenuItem(
-                                  value: 'INVITED', child: Text('Invited')),
-                              DropdownMenuItem(
-                                  value: 'DEACTIVATED', child: Text('Deactivated')),
-                            ],
-                            onChanged: (v) {
-                              if (v != null) {
-                                ref.read(staffQueryProvider.notifier).set(
-                                      query.copyWith(status: v, page: 1),
-                                    );
-                              }
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        // Export button
-                        OutlinedButton.icon(
-                          onPressed: () => _exportCsv(context, query),
-                          icon: const Icon(Icons.download, size: 16),
-                          label: const Text('Export CSV'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AbraColors.navy,
-                          ),
-                        ),
-                        // Add staff button
-                        ElevatedButton.icon(
-                          onPressed: () => _openAddStaffModal(context, rolesList: rolesList),
-                          icon: const Icon(Icons.person_add, size: 16),
-                          label: const Text('Add staff'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AbraColors.blue,
-                            foregroundColor: Colors.white,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                );
+        AbraFilterBar(
+          filters: [
+            AbraFilterSearch(
+              controller: _searchController,
+              hint: 'Search name or email…',
+              onChanged: (_) {},
+              onSubmitted: (value) {
+                ref.read(staffQueryProvider.notifier).set(
+                      query.copyWith(search: value, page: 1),
+                    );
               },
             ),
+            AbraFilterDropdown<String>(
+              label: 'Role',
+              value: query.role == 'ALL' ? '' : query.role,
+              width: 170,
+              items: <String?, String>{
+                '': 'All roles',
+                for (final r in rolesList) r.key: r.name,
+              },
+              onChanged: (v) => ref.read(staffQueryProvider.notifier).set(
+                    query.copyWith(role: (v == null || v.isEmpty) ? 'ALL' : v, page: 1),
+                  ),
+            ),
+            AbraFilterDropdown<String>(
+              label: 'Status',
+              value: query.status == 'ALL' ? '' : query.status,
+              width: 170,
+              items: const <String?, String>{
+                '': 'All statuses',
+                'ACTIVE': 'Active',
+                'INVITED': 'Invited',
+                'DEACTIVATED': 'Deactivated',
+              },
+              onChanged: (v) => ref.read(staffQueryProvider.notifier).set(
+                    query.copyWith(status: (v == null || v.isEmpty) ? 'ALL' : v, page: 1),
+                  ),
+            ),
+          ],
+          onClear: (query.search.isNotEmpty || query.role != 'ALL' || query.status != 'ALL')
+              ? () {
+                  _searchController.clear();
+                  ref.read(staffQueryProvider.notifier).set(const StaffQuery());
+                }
+              : null,
+          actions: [
+            AbraBarButton.export(
+              key: const Key('staffExportExcel'),
+              onPressed: () => _exportCsv(context, query),
+            ),
+            AbraBarButton.create(
+              label: 'Add staff',
+              icon: Icons.person_add,
+              onPressed: () => _openAddStaffModal(context, rolesList: rolesList),
+            ),
+          ],
+          chips: AbraFilterChips(
+            chips: [
+              if (query.search.trim().isNotEmpty)
+                AbraFilterChipData('Search', query.search.trim()),
+              if (query.role != 'ALL')
+                AbraFilterChipData(
+                  'Role',
+                  rolesList
+                          .where((r) => r.key == query.role)
+                          .map((r) => r.name)
+                          .firstOrNull ??
+                      query.role,
+                ),
+              if (query.status != 'ALL')
+                AbraFilterChipData('Status', query.status),
+            ],
           ),
         ),
         const SizedBox(height: 16),
 
-        // Staff Table with Async State
-        Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-            side: BorderSide(color: Colors.grey.shade300),
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: staffAsync.when(
-              loading: () => const Padding(
-                padding: EdgeInsets.all(40),
-                child: Center(child: CircularProgressIndicator()),
+        // Full-width square table
+        AbraTableFrame(
+          child: staffAsync.when(
+            loading: () => const Padding(
+              padding: EdgeInsets.all(40),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+            error: (err, _) => Padding(
+              padding: const EdgeInsets.all(32),
+              child: Column(
+                children: [
+                  const Icon(Icons.error_outline, color: Colors.red, size: 36),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Failed to load staff list: $err',
+                    style: const TextStyle(color: Colors.red),
+                  ),
+                  const SizedBox(height: 12),
+                  ElevatedButton(
+                    onPressed: () => ref.refresh(staffListFutureProvider(query)),
+                    child: const Text('Retry'),
+                  ),
+                ],
               ),
-              error: (err, _) => Padding(
-                padding: const EdgeInsets.all(32),
-                child: Column(
-                  children: [
-                    const Icon(Icons.error_outline, color: Colors.red, size: 36),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Failed to load staff list: $err',
-                      style: const TextStyle(color: Colors.red),
+            ),
+            data: (page) {
+              if (page.items.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.all(40),
+                  child: Center(
+                    child: Text(
+                      'No staff members found matching the criteria.',
+                      style: TextStyle(color: Colors.grey),
                     ),
-                    const SizedBox(height: 12),
-                    ElevatedButton(
-                      onPressed: () => ref.refresh(staffListFutureProvider(query)),
-                      child: const Text('Retry'),
-                    ),
-                  ],
-                ),
-              ),
-              data: (page) {
-                if (page.items.isEmpty) {
-                  return const Padding(
-                    padding: EdgeInsets.all(40),
-                    child: Center(
-                      child: Text(
-                        'No staff members found matching the criteria.',
-                        style: TextStyle(color: Colors.grey),
-                      ),
-                    ),
-                  );
-                }
+                  ),
+                );
+              }
 
-                return Column(
-                  children: [
-                    SingleChildScrollView(
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  LayoutBuilder(
+                    builder: (context, box) => SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
-                      child: DataTable(
-                        // Room for name, email and phone in the Person cell
-                        dataRowMaxHeight: 64,
-                        headingRowColor:
-                            WidgetStateProperty.all(Colors.grey.shade100),
-                        columns: const [
-                          DataColumn(label: Text('Person')),
-                          DataColumn(label: Text('Role')),
-                          DataColumn(label: Text('Two-step')),
-                          DataColumn(label: Text('Status')),
-                          DataColumn(label: Text('Overrides')),
-                          DataColumn(label: Text('Last seen')),
-                          DataColumn(label: Text('Actions')),
-                        ],
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(minWidth: box.maxWidth),
+                        child: AbraGridTable(
+                          table: DataTable(
+                            // Room for name, email and phone in the Person cell
+                            dataRowMaxHeight: 64,
+                            columns: const [
+                              DataColumn(label: Text('Person')),
+                              DataColumn(label: Text('Role')),
+                              DataColumn(label: Text('Two-step')),
+                              DataColumn(label: Text('Status')),
+                              DataColumn(label: Text('Overrides')),
+                              DataColumn(label: Text('Last seen')),
+                              DataColumn(label: Text('Actions')),
+                            ],
                         rows: page.items.map((s) {
                           return DataRow(
                             cells: [
@@ -810,6 +745,9 @@ class _StaffAdminManageScreenState extends ConsumerState<StaffAdminManageScreen>
                         }).toList(),
                       ),
                     ),
+                    ),
+                    ),
+                    ),
                     // Paging controls footer
                     Padding(
                       padding: const EdgeInsets.symmetric(
@@ -857,7 +795,6 @@ class _StaffAdminManageScreenState extends ConsumerState<StaffAdminManageScreen>
                 );
               },
             ),
-          ),
         ),
       ],
     );
@@ -866,17 +803,17 @@ class _StaffAdminManageScreenState extends ConsumerState<StaffAdminManageScreen>
   Future<void> _exportCsv(BuildContext context, StaffQuery query) async {
     try {
       final bytes = await ref.read(staffApiProvider).export(query, 'csv');
-      downloadBytesFile('staff.csv', bytes, mimeType: 'text/csv');
+      downloadBytesFile(
+        AbraExcel.fileName('staff'),
+        AbraExcel.fromCsv(utf8.decode(bytes, allowMalformed: true)),
+        mimeType: AbraExcel.mimeType,
+      );
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Staff list downloaded (CSV)')),
-        );
+        AbraToast.success(context, 'Staff list downloaded (Excel)');
       }
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to download staff export: $e')),
-        );
+        AbraToast.error(context, 'Failed to download staff export: $e');
       }
     }
   }
@@ -892,126 +829,19 @@ class _StaffAdminManageScreenState extends ConsumerState<StaffAdminManageScreen>
     ref.invalidate(staffListFutureProvider);
   }
 
-  void _openEditStaffModal(
+  /// Edit staff: name and role, and optionally a new password; a new
+  /// password ends with the same WhatsApp / Share / Copy summary as Add staff.
+  Future<void> _openEditStaffModal(
     BuildContext context, {
     required StaffMember member,
     required List<StaffRole> rolesList,
-  }) {
-    final nameCtrl = TextEditingController(text: member.name);
-    String role = member.role;
-    bool saving = false;
-
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setMdlState) => AlertDialog(
-          scrollable: true,
-          title: const Text('Edit staff'),
-          content: SizedBox(
-            width: 440,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Full name',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: TextEditingController(text: member.email),
-                  enabled: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Email (locked)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                if (member.phone != null) ...[
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: TextEditingController(text: member.phone),
-                    enabled: false,
-                    decoration: const InputDecoration(
-                      labelText: 'Phone / WhatsApp (locked)',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  key: ValueKey('edit_role_$role'),
-                  initialValue: role,
-                  decoration: const InputDecoration(
-                    labelText: 'Role',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: rolesList
-                      .map((r) => DropdownMenuItem(value: r.key, child: Text(r.name)))
-                      .toList(),
-                  onChanged: (v) => setMdlState(() => role = v ?? 'SUPPORT'),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: saving
-                  ? null
-                  : () async {
-                      setMdlState(() => saving = true);
-                      try {
-                        await ref.read(staffApiProvider).update(
-                              member.id,
-                              name: nameCtrl.text.trim(),
-                              role: role,
-                            );
-                        if (ctx.mounted) Navigator.of(ctx).pop();
-                        ref.invalidate(staffListFutureProvider);
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Staff member updated')),
-                          );
-                        }
-                      } catch (e) {
-                        setMdlState(() => saving = false);
-                        String msg = 'Failed to update: $e';
-                        if (e.toString().contains('at least one Super Admin')) {
-                          msg = 'There must be at least one Super Admin';
-                        } else if (e.toString().contains('own role')) {
-                          msg = 'You cannot change your own role';
-                        }
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(msg)),
-                          );
-                        }
-                      }
-                    },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AbraColors.blue,
-                foregroundColor: Colors.white,
-              ),
-              child: saving
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Text('Save'),
-            ),
-          ],
-        ),
-      ),
-    );
+  }) async {
+    final result = await showEditStaffDialog(context, member: member, roles: rolesList);
+    if (result == EditStaffResult.cancelled) return;
+    ref.invalidate(staffListFutureProvider);
+    if (result == EditStaffResult.updated && context.mounted) {
+      AbraToast.success(context, 'Staff member updated');
+    }
   }
 
   void _confirmDeactivate(BuildContext context, StaffMember member) {
@@ -1035,9 +865,7 @@ class _StaffAdminManageScreenState extends ConsumerState<StaffAdminManageScreen>
                 await ref.read(staffApiProvider).deactivate(member.id);
                 ref.invalidate(staffListFutureProvider);
                 if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Deactivated ${member.name}')),
-                  );
+                  AbraToast.success(context, 'Deactivated ${member.name}');
                 }
               } catch (e) {
                 String msg = 'Failed to deactivate: $e';
@@ -1048,9 +876,7 @@ class _StaffAdminManageScreenState extends ConsumerState<StaffAdminManageScreen>
                   msg = 'You cannot deactivate your own account';
                 }
                 if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(msg)),
-                  );
+                  AbraToast.error(context, msg);
                 }
               }
             },
@@ -1070,15 +896,11 @@ class _StaffAdminManageScreenState extends ConsumerState<StaffAdminManageScreen>
       await ref.read(staffApiProvider).activate(member.id);
       ref.invalidate(staffListFutureProvider);
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Activated ${member.name}')),
-        );
+        AbraToast.success(context, 'Activated ${member.name}');
       }
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to activate: $e')),
-        );
+        AbraToast.error(context, 'Failed to activate: $e');
       }
     }
   }
@@ -1087,16 +909,12 @@ class _StaffAdminManageScreenState extends ConsumerState<StaffAdminManageScreen>
     try {
       final link = await ref.read(staffApiProvider).resend(member.id);
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Invitation resent to ${member.email}')),
-        );
+        AbraToast.success(context, 'Invitation resent to ${member.email}');
         if (link != null) await showStaffInviteShare(context, member, link);
       }
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to resend invitation: $e')),
-        );
+        AbraToast.error(context, 'Failed to resend invitation: $e');
       }
     }
   }

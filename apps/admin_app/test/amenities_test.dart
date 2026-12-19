@@ -188,7 +188,7 @@ void main() {
       await app.pump(tester, size: const Size(1440, 1400));
       await open(tester, AdminRoutes.buses);
 
-      await tapOn(tester, find.widgetWithText(AbraButton, 'Add'));
+      await tapOn(tester, find.widgetWithText(AbraBarButton, 'Add'));
 
       expect(app.requestsTo('catalogue/amenities', 'GET'), isNotEmpty);
       expect(

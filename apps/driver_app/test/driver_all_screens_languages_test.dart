@@ -139,12 +139,12 @@ final _problems = <String>{};
 void _check(WidgetTester tester, String language, String screen) {
   if (language == 'en') return;
   for (final widget in tester.widgetList<RichText>(find.byType(RichText))) {
-    // The signed-in driver's name comes from the account, and "Abra Driver" is the app's name.
+    // The signed-in driver's name comes from the account, and "Abra Captain" is the app's name.
     final shown = widget.text
         .toPlainText()
         .replaceAll(RegExp(r'§[A-Za-z0-9]*'), '')
         .replaceAll('Test Driver', '')
-        .replaceAll('Abra Driver', '');
+        .replaceAll('Abra Captain', '');
     final latin = RegExp(r'[A-Za-z]{2,}').allMatches(shown).map((m) => m[0]!).where((w) => !_allowed.contains(w));
     if (latin.isNotEmpty) _problems.add('$language $screen: English "${widget.text.toPlainText()}"');
   }
@@ -301,7 +301,7 @@ void main() {
         where = 'assistant';
         await tester.tap(find.byWidgetPredicate((w) => w is FloatingActionButton && w.heroTag == 'driver_ai_fab'));
         await settle();
-        shows('Driver assistant');
+        shows('Captain assistant');
         await back();
 
         await tester.runAsync(() => container.read(driverNotificationCenterProvider).refresh());

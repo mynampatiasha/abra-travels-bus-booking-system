@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_core/shared_core.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../app/portal_app.dart';
 import '../app/providers.dart';
@@ -16,6 +17,9 @@ Future<void> bootstrap({
   PortalEnvironment environment = const PortalEnvironment.fromDartDefines(),
 }) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Messages show as the top-right notification cards, also those of the
+  // shared refresh and share helpers.
+  AbraToast.replacesSnackBars = true;
   const AppLogger logger = kReleaseMode
       ? SilentLogger()
       : DeveloperLogger(name: 'abra.portal');

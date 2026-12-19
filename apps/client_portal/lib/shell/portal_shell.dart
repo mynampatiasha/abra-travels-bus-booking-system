@@ -16,97 +16,108 @@ import '../l10n/portal_strings.dart';
 import '../routing/portal_routes.dart';
 import 'portal_refresh_provider.dart';
 import 'portal_sidebar_badges.dart';
+import 'shell_back_to_top.dart';
+import 'shell_page_search.dart';
 
 const _navGroups = [
   _NavGroup(
     id: 'overview',
+    kind: AbraNavKind.overview,
     label: 'OVERVIEW',
     icon: Icons.dashboard_outlined,
     items: [
-      _NavItem('Dashboard', PortalRoutes.dashboard, Icons.home_outlined, labelKey: PortalStrings.navDashboard),
+      _NavItem('Dashboard', PortalRoutes.dashboard, Icons.home_outlined, labelKey: PortalStrings.navDashboard, keywords: <String>['home', 'overview']),
     ],
     labelKey: PortalStrings.navGroupOverview,
   ),
   _NavGroup(
     id: 'company',
+    kind: AbraNavKind.partners,
     label: 'COMPANY',
     icon: Icons.business_outlined,
     items: [
-      _NavItem('KYC verification', PortalRoutes.kycVerification, Icons.verified_user_outlined, labelKey: PortalStrings.navKycVerification, badgeKey: 'kycVerification'),
-      _NavItem('Company details', PortalRoutes.companyProfile, Icons.business_outlined, labelKey: PortalStrings.navCompanyDetails),
+      _NavItem('KYC verification', PortalRoutes.kycVerification, Icons.verified_user_outlined, labelKey: PortalStrings.navKycVerification, badgeKey: 'kycVerification', keywords: <String>['kyc', 'documents', 'verify']),
+      _NavItem('Company details', PortalRoutes.companyProfile, Icons.business_outlined, labelKey: PortalStrings.navCompanyDetails, keywords: <String>['company', 'profile', 'bank account', 'gst']),
     ],
     labelKey: PortalStrings.navGroupCompany,
   ),
   _NavGroup(
     id: 'fleet',
+    kind: AbraNavKind.operations,
     label: 'FLEET',
     icon: Icons.directions_bus_outlined,
     items: [
-      _NavItem('Buses', PortalRoutes.buses, Icons.directions_bus_outlined, labelKey: PortalStrings.navBuses, badgeKey: 'buses'),
-      _NavItem('Seat layouts', PortalRoutes.seatLayouts, Icons.grid_view_outlined, labelKey: PortalStrings.navSeatLayouts),
-      _NavItem('Drivers and crew', PortalRoutes.crew, Icons.people_outlined, labelKey: PortalStrings.navCrew, badgeKey: 'crew'),
-      _NavItem('Driver reports', PortalRoutes.driverReports, Icons.bar_chart_outlined, labelKey: PortalStrings.navDriverReports, badgeKey: 'driverReports'),
-      _NavItem('Driver rules', PortalRoutes.driverRules, Icons.rule_outlined, labelKey: PortalStrings.navDriverRules),
+      _NavItem('Buses', PortalRoutes.buses, Icons.directions_bus_outlined, labelKey: PortalStrings.navBuses, badgeKey: 'buses', keywords: <String>['fleet', 'vehicle', 'coach']),
+      _NavItem('Seat layouts', PortalRoutes.seatLayouts, Icons.grid_view_outlined, labelKey: PortalStrings.navSeatLayouts, keywords: <String>['seats', 'seating', 'sleeper', 'seat map']),
+      _NavItem('Captains and crew', PortalRoutes.crew, Icons.people_outlined, labelKey: PortalStrings.navCrew, badgeKey: 'crew', keywords: <String>['driver', 'captain', 'crew', 'conductor', 'helper']),
+      _NavItem('Captain reports', PortalRoutes.driverReports, Icons.bar_chart_outlined, labelKey: PortalStrings.navDriverReports, badgeKey: 'driverReports', keywords: <String>['driver', 'captain', 'daily report']),
+      _NavItem('Captain rules', PortalRoutes.driverRules, Icons.rule_outlined, labelKey: PortalStrings.navDriverRules, keywords: <String>['driver', 'captain', 'checklist']),
     ],
     labelKey: PortalStrings.navGroupFleet,
   ),
   _NavGroup(
     id: 'network',
+    kind: AbraNavKind.catalogue,
     label: 'NETWORK',
     icon: Icons.route_outlined,
     items: [
-      _NavItem('Routes and stops', PortalRoutes.routes, Icons.route_outlined, labelKey: PortalStrings.navRoutes),
-      _NavItem('Places', PortalRoutes.places, Icons.place_outlined, labelKey: PortalStrings.navPlaces),
+      _NavItem('Routes and stops', PortalRoutes.routes, Icons.route_outlined, labelKey: PortalStrings.navRoutes, keywords: <String>['route', 'stop', 'boarding', 'dropping']),
+      _NavItem('Places', PortalRoutes.places, Icons.place_outlined, labelKey: PortalStrings.navPlaces, keywords: <String>['city', 'cities', 'location']),
     ],
     labelKey: PortalStrings.navGroupNetwork,
   ),
   _NavGroup(
     id: 'salesSetup',
+    kind: AbraNavKind.operations,
     label: 'SALES SETUP',
     icon: Icons.calendar_today_outlined,
     items: [
-      _NavItem('Fares', PortalRoutes.fares, Icons.local_offer_outlined, labelKey: PortalStrings.navFares),
-      _NavItem('Schedules', PortalRoutes.schedules, Icons.calendar_today_outlined, labelKey: PortalStrings.navSchedules),
-      _NavItem('Trips', PortalRoutes.trips, Icons.directions_outlined, labelKey: PortalStrings.navTrips, badgeKey: 'trips'),
+      _NavItem('Fares', PortalRoutes.fares, Icons.local_offer_outlined, labelKey: PortalStrings.navFares, keywords: <String>['fare', 'price', 'pricing', 'ticket price', 'rate']),
+      _NavItem('Schedules', PortalRoutes.schedules, Icons.calendar_today_outlined, labelKey: PortalStrings.navSchedules, keywords: <String>['timetable', 'timing', 'departure']),
+      _NavItem('Trips', PortalRoutes.trips, Icons.directions_outlined, labelKey: PortalStrings.navTrips, badgeKey: 'trips', keywords: <String>['journey', 'departure', 'run']),
     ],
     labelKey: PortalStrings.navGroupSalesSetup,
   ),
   _NavGroup(
     id: 'sales',
+    kind: AbraNavKind.sales,
     label: 'SALES',
     icon: Icons.confirmation_number_outlined,
     items: [
-      _NavItem('Bookings', PortalRoutes.bookings, Icons.confirmation_number_outlined, labelKey: PortalStrings.navBookings, badgeKey: 'bookings'),
-      _NavItem('Offers', PortalRoutes.offers, Icons.discount_outlined, labelKey: PortalStrings.navOffers),
+      _NavItem('Bookings', PortalRoutes.bookings, Icons.confirmation_number_outlined, labelKey: PortalStrings.navBookings, badgeKey: 'bookings', keywords: <String>['pnr', 'ticket', 'reservation', 'passenger']),
+      _NavItem('Offers', PortalRoutes.offers, Icons.discount_outlined, labelKey: PortalStrings.navOffers, keywords: <String>['discount', 'coupon', 'promo']),
     ],
     labelKey: PortalStrings.navGroupSales,
   ),
   _NavGroup(
     id: 'money',
+    kind: AbraNavKind.money,
     label: 'MONEY',
     icon: Icons.account_balance_wallet_outlined,
     items: [
-      _NavItem('Earnings', PortalRoutes.earnings, Icons.account_balance_wallet_outlined, labelKey: PortalStrings.navEarnings),
-      _NavItem('Commission', PortalRoutes.commission, Icons.percent_outlined, labelKey: PortalStrings.navCommission),
+      _NavItem('Earnings', PortalRoutes.earnings, Icons.account_balance_wallet_outlined, labelKey: PortalStrings.navEarnings, keywords: <String>['payout', 'settlement', 'revenue', 'money', 'income']),
+      _NavItem('Commission', PortalRoutes.commission, Icons.percent_outlined, labelKey: PortalStrings.navCommission, keywords: <String>['fee', 'margin', 'abra share']),
     ],
     labelKey: PortalStrings.navGroupMoney,
   ),
   _NavGroup(
     id: 'operations',
+    kind: AbraNavKind.operations,
     label: 'OPERATIONS',
     icon: Icons.near_me_outlined,
     items: [
-      _NavItem('Live tracking', PortalRoutes.liveTracking, Icons.near_me_outlined, labelKey: PortalStrings.navLiveTracking),
+      _NavItem('Live tracking', PortalRoutes.liveTracking, Icons.near_me_outlined, labelKey: PortalStrings.navLiveTracking, keywords: <String>['gps', 'map', 'location', 'sos', 'tracking']),
     ],
     labelKey: PortalStrings.navGroupOperations,
   ),
   _NavGroup(
     id: 'system',
+    kind: AbraNavKind.system,
     label: 'SYSTEM',
     icon: Icons.settings_outlined,
     items: [
-      _NavItem('Notifications', PortalRoutes.notifications, Icons.notifications_outlined, labelKey: PortalStrings.navNotifications),
-      _NavItem('Staff and roles', PortalRoutes.staffRoles, Icons.manage_accounts_outlined, labelKey: PortalStrings.navStaffRoles),
+      _NavItem('Notifications', PortalRoutes.notifications, Icons.notifications_outlined, labelKey: PortalStrings.navNotifications, keywords: <String>['alerts', 'messages']),
+      _NavItem('Staff and roles', PortalRoutes.staffRoles, Icons.manage_accounts_outlined, labelKey: PortalStrings.navStaffRoles, keywords: <String>['users', 'team', 'permissions', 'access', 'roles']),
     ],
     labelKey: PortalStrings.navGroupSystem,
   ),
@@ -119,9 +130,13 @@ class _NavGroup {
     required this.icon,
     required this.items,
     this.labelKey,
+    this.kind = AbraNavKind.system,
   });
 
   final String id;
+
+  /// The colour family of the group's icons, shared with the admin app.
+  final AbraNavKind kind;
   final String label;
   final IconData icon;
   final String? labelKey;
@@ -138,10 +153,14 @@ class _NavItem {
     this.icon, {
     this.labelKey,
     this.badgeKey,
+    this.keywords = const <String>[],
   });
 
   final String label;
   final String? labelKey;
+
+  /// Other words people search for this page with (top search, Ctrl K).
+  final List<String> keywords;
   final String route;
   final IconData icon;
   final String? badgeKey;
@@ -234,11 +253,6 @@ class _PortalShellState extends ConsumerState<PortalShell> {
     if (oldWidget.currentPath != widget.currentPath) {
       markClientSectionSeen(ref, widget.currentPath);
       _autoExpandActiveGroup();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          ref.read(portalPageRefreshProvider.notifier).setRefresh(null);
-        }
-      });
     }
   }
 
@@ -276,6 +290,7 @@ class _PortalShellState extends ConsumerState<PortalShell> {
           overflow: TextOverflow.ellipsis,
         ),
         duration: const Duration(seconds: 8),
+        persist: false,
         action: SnackBarAction(
           label: 'Open',
           onPressed: () => ClientNotificationOpener.open(context, item),
@@ -374,6 +389,7 @@ class _PortalShellState extends ConsumerState<PortalShell> {
           label: group.label,
           icon: group.icon,
           labelKey: group.labelKey,
+          kind: group.kind,
           items: items,
         ));
       }
@@ -381,40 +397,36 @@ class _PortalShellState extends ConsumerState<PortalShell> {
     return list;
   }
 
-  Widget _buildSidebar(BuildContext context, {required bool isDrawer}) {
+  /// The side menu. [isRail]: the icons-only rail of tablets and narrow
+  /// laptops; on desktop the person can also shrink the menu to the rail.
+  Widget _buildSidebar(
+    BuildContext context, {
+    required bool isDrawer,
+    bool isRail = false,
+  }) {
     final access = ref.watch(accessProvider);
     final badges = ref.watch(portalSidebarBadgesProvider).value ??
         const <String, SidebarCountBadge>{};
     final visibleGroups = _visibleGroups(access);
-    final isCollapsed = !isDrawer && _sidebarCollapsed;
+    final isCollapsed = !isDrawer && (isRail || _sidebarCollapsed);
 
     if (isCollapsed) {
       return Container(
-        width: 68.0,
+        width: AbraSidebar.railWidth,
         color: AbraColors.navy,
         child: Column(
           children: [
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Container(
-                width: 38,
-                height: 38,
-                decoration: const BoxDecoration(
-                  color: AbraColors.blue,
-                  borderRadius: BorderRadius.all(Radius.circular(10)),
-                ),
-                child: const Icon(
-                  Icons.directions_bus,
-                  color: Colors.white,
-                  size: 22,
-                ),
+              child: const AbraLogo(size: 38),
+            ),
+            // On a tablet the full menu is in the drawer (menu button).
+            if (!isRail)
+              IconButton(
+                icon: const Icon(Icons.chevron_right, color: Colors.white70),
+                tooltip: 'Expand sidebar',
+                onPressed: _toggleSidebarCollapsed,
               ),
-            ),
-            IconButton(
-              icon: const Icon(Icons.chevron_right, color: Colors.white70),
-              tooltip: 'Expand sidebar',
-              onPressed: _toggleSidebarCollapsed,
-            ),
             const Divider(color: AbraColors.navyDivider, height: 1),
             Expanded(
               child: ListView(
@@ -441,7 +453,7 @@ class _PortalShellState extends ConsumerState<PortalShell> {
                                 enabled: false,
                                 child: Row(
                                   children: [
-                                    Icon(group.icon, size: 16, color: AbraColors.blue),
+                                    Icon(group.icon, size: 16, color: group.kind.iconColor),
                                     const SizedBox(width: 8),
                                     Text(
                                       group.localizedLabel(AbraLocalizations.of(context)).toUpperCase(),
@@ -464,9 +476,7 @@ class _PortalShellState extends ConsumerState<PortalShell> {
                                       Icon(
                                         item.icon,
                                         size: 18,
-                                        color: item.route == _activeSection
-                                            ? AbraColors.blue
-                                            : const Color(0xFFD3E2EE),
+                                        color: group.kind.iconColor,
                                       ),
                                       const SizedBox(width: 10),
                                       Expanded(
@@ -510,7 +520,7 @@ class _PortalShellState extends ConsumerState<PortalShell> {
                                 children: [
                                   Icon(
                                     group.icon,
-                                    color: isGroupActive ? Colors.white : const Color(0xFF8FA9BF),
+                                    color: group.kind.iconColor,
                                     size: 22,
                                   ),
                                   if (groupBadge != null)
@@ -543,64 +553,70 @@ class _PortalShellState extends ConsumerState<PortalShell> {
     }
 
     return Container(
-      width: 262,
+      width: AbraSidebar.width,
       color: AbraColors.navy,
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 20, 12, 0),
+            padding: const EdgeInsets.fromLTRB(16, 20, 8, 16),
             child: Row(
               children: [
-                const Icon(Icons.directions_bus_filled, color: Colors.white, size: 24),
-                const SizedBox(width: 10),
+                const AbraLogo(size: 44),
+                const SizedBox(width: 12),
                 const Expanded(
-                  child: Text(
-                    'Abra Travels',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 18,
-                    ),
-                    overflow: TextOverflow.ellipsis,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'Abra Travels',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 19,
+                          letterSpacing: 0.2,
+                        ),
+                      ),
+                      Text(
+                        'Partner Portal',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Color(0xFFD3E2EE),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 if (!isDrawer)
                   IconButton(
-                    icon: const Icon(Icons.chevron_left, color: Colors.white70, size: 20),
+                    icon: const Icon(Icons.chevron_left, color: Colors.white, size: 20),
                     tooltip: 'Collapse sidebar',
                     onPressed: _toggleSidebarCollapsed,
                   ),
               ],
             ),
           ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'Operator Portal',
-                style: TextStyle(
-                  color: AbraColors.onNavyMuted,
-                  fontSize: 12,
-                ),
-              ),
-            ),
-          ),
-          const Divider(color: AbraColors.navyDivider, height: 1),
+          const Divider(color: Color(0x1FFFFFFF), height: 1),
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
               children: [
                 for (final group in visibleGroups)
                   // A group with a single page has nothing to collapse:
                   // show that page as a plain item.
                   group.items.length == 1
                       ? Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
+                          padding: const EdgeInsets.only(top: 4),
                           child: _buildNavItem(
                             context,
                             group.items.first,
                             _badgeFor(group.items.first, badges),
+                            group.kind.iconColor,
                           ),
                         )
                       : _buildCollapsibleGroup(context, group, badges),
@@ -626,122 +642,154 @@ class _PortalShellState extends ConsumerState<PortalShell> {
         : const Duration(milliseconds: 220);
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Header with arrow (▸ / ▾)
-          Material(
-            color: isGroupActive ? Colors.white.withOpacity(0.08) : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-            child: InkWell(
-              key: Key('portal-group-${group.id}'),
-              onTap: () => _toggleGroup(group.id),
-              borderRadius: BorderRadius.circular(8),
-              hoverColor: const Color(0x14FFFFFF),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                child: Row(
-                  children: [
-                    Icon(
-                      group.icon,
-                      size: 17,
-                      color: isGroupActive ? Colors.white : const Color(0xFF8FA9BF),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        group.localizedLabel(AbraLocalizations.of(context)).toUpperCase(),
-                        style: TextStyle(
-                          color: isGroupActive ? Colors.white : AbraColors.onNavyMuted,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.6,
+      padding: const EdgeInsets.only(top: 6),
+      child: AbraSidebarGroupBlock(
+        open: isExpanded,
+        duration: duration,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Header: always white. An open group is a lighter block with
+            // its pages on a guide line (shared with the admin app); a
+            // closed group that holds the current page gets a soft
+            // highlight on its header.
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Material(
+                color: !isExpanded && isGroupActive
+                    ? const Color(0x1AFFFFFF)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(10),
+                child: InkWell(
+                  key: Key('portal-group-${group.id}'),
+                  onTap: () => _toggleGroup(group.id),
+                  borderRadius: BorderRadius.circular(10),
+                  hoverColor: const Color(0x14FFFFFF),
+                  splashColor: const Color(0x14FFFFFF),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 12, 10, 12),
+                    child: Row(
+                      children: [
+                        Icon(group.icon, size: 22, color: group.kind.iconColor),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            group.localizedLabel(AbraLocalizations.of(context)).toUpperCase(),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                        // Closed group that holds the current page: a small dot.
+                        if (!isExpanded && isGroupActive)
+                          Container(
+                            margin: const EdgeInsets.only(left: 8),
+                            width: 7,
+                            height: 7,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF60A5FA),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        // If closed, show aggregate badge
+                        if (!isExpanded && groupBadge != null) ...[
+                          const SizedBox(width: 8),
+                          SidebarBadgeWidget(badge: groupBadge),
+                        ],
+                        const SizedBox(width: 6),
+                        AnimatedRotation(
+                          turns: isExpanded ? 0.5 : 0,
+                          duration: duration,
+                          child: const Icon(Icons.expand_more, size: 24, color: Colors.white),
+                        ),
+                      ],
                     ),
-                    // If closed, show aggregate badge
-                    if (!isExpanded && groupBadge != null) ...[
-                      SidebarBadgeWidget(badge: groupBadge),
-                      const SizedBox(width: 6),
-                    ],
-                    Icon(
-                      isExpanded ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_right,
-                      size: 18,
-                      color: const Color(0xFF8FA9BF),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
 
-          // Child items when expanded (slides open and closed)
-          AnimatedSize(
-            duration: duration,
-            curve: Curves.easeInOut,
-            alignment: Alignment.topCenter,
-            child: isExpanded
-                ? SizedBox(
-                    width: double.infinity,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const SizedBox(height: 2),
-                        for (final item in group.items)
-                          _buildNavItem(context, item, _badgeFor(item, badges)),
-                      ],
-                    ),
-                  )
-                : const SizedBox(width: double.infinity, height: 0),
-          ),
-        ],
+            // Child items when expanded (slides open and closed)
+            AnimatedSize(
+              duration: duration,
+              curve: Curves.easeInOut,
+              alignment: Alignment.topCenter,
+              child: isExpanded
+                  ? SizedBox(
+                      width: double.infinity,
+                      child: AbraSidebarChildList(
+                        children: [
+                          for (final item in group.items)
+                            _buildNavItem(context, item, _badgeFor(item, badges), group.kind.iconColor, nested: true),
+                        ],
+                      ),
+                    )
+                  : const SizedBox(width: double.infinity, height: 0),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildNavItem(BuildContext context, _NavItem item, SidebarCountBadge? badge) {
+  /// One page in the full menu. Its icon has the group's [iconColor]; the
+  /// current page shows it white on the blue highlight.
+  Widget _buildNavItem(
+    BuildContext context,
+    _NavItem item,
+    SidebarCountBadge? badge,
+    Color iconColor, {
+    bool nested = false,
+  }) {
     final isActive = _activeSection == item.route;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 2, left: 6),
-      decoration: BoxDecoration(
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Material(
         color: isActive ? AbraColors.blue : Colors.transparent,
         borderRadius: BorderRadius.circular(10),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: () {
-          context.go(item.route);
-          if (_scaffoldKey.currentState?.isDrawerOpen == true) {
-            Navigator.of(context).pop();
-          }
-        },
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          child: Row(
-            children: [
-              Icon(
-                item.icon,
-                color: isActive ? Colors.white : const Color(0xFFD3E2EE),
-                size: 18,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  item.localizedLabel(AbraLocalizations.of(context)),
-                  style: TextStyle(
-                    color: isActive ? Colors.white : const Color(0xFFD3E2EE),
-                    fontWeight: isActive ? FontWeight.w800 : FontWeight.w400,
-                    fontSize: 13.5,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          hoverColor: const Color(0x14FFFFFF),
+          splashColor: const Color(0x14FFFFFF),
+          onTap: () {
+            context.go(item.route);
+            if (_scaffoldKey.currentState?.isDrawerOpen == true) {
+              Navigator.of(context).pop();
+            }
+          },
+          child: Container(
+            // A page inside an open group is smaller, in the softer colour.
+            constraints: BoxConstraints(minHeight: nested ? AbraSidebar.childMinHeight : 48),
+            padding: nested
+                ? AbraSidebar.childPadding
+                : const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                Icon(item.icon, color: isActive ? Colors.white : iconColor, size: nested ? 20 : 22),
+                SizedBox(width: nested ? 10 : 12),
+                Expanded(
+                  child: Text(
+                    item.localizedLabel(AbraLocalizations.of(context)),
+                    style: TextStyle(
+                      color: nested && !isActive ? AbraSidebar.childTextColor : Colors.white,
+                      fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,
+                      fontSize: nested ? AbraSidebar.childFontSize : 15,
+                    ),
+                    // One line at 250px; a long (translated) name shortens.
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  overflow: TextOverflow.ellipsis,
                 ),
-              ),
-              if (badge != null && badge.count > 0)
-                SidebarBadgeWidget(badge: badge),
-            ],
+                if (badge != null && badge.count > 0)
+                  SidebarBadgeWidget(badge: badge),
+              ],
+            ),
           ),
         ),
       ),
@@ -750,51 +798,30 @@ class _PortalShellState extends ConsumerState<PortalShell> {
 
   PreferredSizeWidget _buildTopBar(BuildContext context, bool isMobile) {
     final l10n = AbraLocalizations.of(context);
-    final isDark = ref.watch(themeModeProvider) == ThemeMode.dark;
+    // Only the hidden light/dark switch below used this.
+    // final isDark = ref.watch(themeModeProvider) == ThemeMode.dark;
 
     return AbraTopBar(
       title: _pageTitle(l10n),
       automaticallyImplyLeading: isMobile,
-      onRefresh: ref.watch(portalPageRefreshProvider),
+      onRefresh: () => refreshPortalPage(context),
       actions: [
+        // Below 1280 px the wide search box took the page title's room
+        // ("Captains and crew" was cut off): a bright search button instead,
+        // also on tablets and phones.
+        if (MediaQuery.sizeOf(context).width < 1280)
+          ShellTopSearchIcon(
+            tooltip: 'Search pages and records (Ctrl+K)',
+            onPressed: () => _openGlobalSearch(context),
+          ),
         if (!isMobile) ...[
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: () => _openGlobalSearch(context),
-              child: Container(
-                height: 38,
-                width: 260,
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.12),
-                  border: Border.all(color: Colors.white24),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: const Row(
-                  children: [
-                    Icon(Icons.search, color: Colors.white70, size: 16),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Search PNR, trip, bus...',
-                        style: TextStyle(color: Colors.white70, fontSize: 13),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    Text(
-                      'Ctrl K',
-                      style: TextStyle(
-                        color: Colors.white70,
-                        fontSize: 11,
-                        fontFamily: 'monospace',
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          if (MediaQuery.sizeOf(context).width >= 1280)
+          // A light, outlined box with the "Ctrl K" hint, so it stands out
+          // on the dark top bar.
+          ShellTopSearchBox(
+            width: 280,
+            placeholder: 'Search pages, PNR, trip, bus...',
+            onTap: () => _openGlobalSearch(context),
           ),
           const SizedBox(width: 12),
           Center(
@@ -823,15 +850,21 @@ class _PortalShellState extends ConsumerState<PortalShell> {
           tooltip: l10n.text(AbraStrings.commonAssistant),
           onPressed: () => _openAiAssistant(context),
         ),
-        IconButton(
-          icon: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined, size: 20, color: Colors.white),
-          tooltip: l10n.text(
-            isDark
-                ? AbraStrings.commonSwitchToLightMode
-                : AbraStrings.commonSwitchToDarkMode,
-          ),
-          onPressed: () => ref.read(themeModeProvider.notifier).toggle(),
-        ),
+        // On phones the page title had about 90 px ("Bo..."): the light and
+        // dark switch moves into the account menu there.
+        // Hidden on purpose for now, at the owner's request (the dark theme is
+        // not ready). To bring it back, remove the comment marks below and the
+        // ones on `isDark` above and on the 'theme' item of the account menu.
+        // if (MediaQuery.sizeOf(context).width >= 600)
+        // IconButton(
+        //   icon: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined, size: 20, color: Colors.white),
+        //   tooltip: l10n.text(
+        //     isDark
+        //         ? AbraStrings.commonSwitchToLightMode
+        //         : AbraStrings.commonSwitchToDarkMode,
+        //   ),
+        //   onPressed: () => ref.read(themeModeProvider.notifier).toggle(),
+        // ),
         NotificationBell(
           center: ref.watch(notificationCenterProvider),
           color: Colors.white,
@@ -888,6 +921,8 @@ class _PortalShellState extends ConsumerState<PortalShell> {
           context.go(PortalRoutes.staffRoles);
         } else if (value == 'kyc') {
           context.go(PortalRoutes.kycVerification);
+        } else if (value == 'theme') {
+          ref.read(themeModeProvider.notifier).toggle();
         } else if (value == 'logout') {
           // While the session is still valid, so this device leaves the push list
           await ref.read(notificationCenterProvider).stop();
@@ -971,6 +1006,32 @@ class _PortalShellState extends ConsumerState<PortalShell> {
             ],
           ),
         ),
+        // The phone's light/dark switch: hidden on purpose for now, like the
+        // top-bar button (see _buildTopBar). Remove the comment marks to bring
+        // it back.
+        // if (MediaQuery.sizeOf(context).width < 600)
+        //   PopupMenuItem<String>(
+        //     value: 'theme',
+        //     child: Row(
+        //       children: [
+        //         Icon(
+        //           ref.read(themeModeProvider) == ThemeMode.dark
+        //               ? Icons.light_mode_outlined
+        //               : Icons.dark_mode_outlined,
+        //           size: 18,
+        //           color: AbraColors.textSecondary,
+        //         ),
+        //         const SizedBox(width: 12),
+        //         Text(
+        //           AbraLocalizations.of(context).text(
+        //             ref.read(themeModeProvider) == ThemeMode.dark
+        //                 ? AbraStrings.commonSwitchToLightMode
+        //                 : AbraStrings.commonSwitchToDarkMode,
+        //           ),
+        //         ),
+        //       ],
+        //     ),
+        //   ),
         const PopupMenuDivider(),
         const PopupMenuItem<String>(
           value: 'logout',
@@ -993,9 +1054,29 @@ class _PortalShellState extends ConsumerState<PortalShell> {
   }
 
   void _openGlobalSearch(BuildContext context) {
+    // The menu pages this person may open: the side menu's own list, after
+    // its permission checks, so new pages show up here by themselves.
+    final l10n = AbraLocalizations.of(context);
+    final pages = <ShellPageEntry>[
+      for (final group in _visibleGroups(ref.read(accessProvider)))
+        for (final item in group.items)
+          ShellPageEntry(
+            title: item.localizedLabel(l10n),
+            group: shellGroupLabel(group.localizedLabel(l10n)),
+            path: item.route,
+            icon: item.icon,
+            keywords: item.keywords,
+          ),
+    ];
     showDialog<void>(
       context: context,
-      builder: (ctx) => _GlobalSearchDialog(),
+      builder: (ctx) => _GlobalSearchDialog(
+        pages: pages,
+        onSelect: (route) {
+          Navigator.of(ctx).pop();
+          context.go(route);
+        },
+      ),
     );
   }
 
@@ -1016,11 +1097,20 @@ class _PortalShellState extends ConsumerState<PortalShell> {
       }
     });
     final width = MediaQuery.sizeOf(context).width;
-    final isMobile = width < 760;
+    // Desktop and laptop (1024 and wider): the full 250px menu, which the
+    // person may shrink to icons. Tablets and narrow laptops: an icons-only
+    // rail, with the full menu in the drawer of the menu button. Phones: the
+    // drawer only. Sizes and breakpoints are shared with the admin app.
+    final mode = AbraSidebarMode.forWidth(width);
+    final isMobile = mode != AbraSidebarMode.full;
     final isDark = ref.watch(themeModeProvider) == ThemeMode.dark;
     final scaffoldBg = isDark ? const Color(0xFF0B1620) : AbraColors.lightGray;
 
     final topBar = _buildTopBar(context, isMobile);
+    Widget drawer() => Drawer(
+          width: AbraSidebar.drawerWidthFor(width),
+          child: _buildSidebar(context, isDrawer: true),
+        );
 
     return CallbackShortcuts(
       bindings: {
@@ -1029,27 +1119,42 @@ class _PortalShellState extends ConsumerState<PortalShell> {
       },
       child: Focus(
         autofocus: true,
-        child: isMobile
+        child: mode == AbraSidebarMode.drawer
             ? Scaffold(
                 key: _scaffoldKey,
                 backgroundColor: scaffoldBg,
                 appBar: topBar,
-                drawer: Drawer(child: _buildSidebar(context, isDrawer: true)),
-                body: widget.child,
+                drawer: drawer(),
+                // On phones a small "back to top" button shows on long pages.
+                body: ShellBackToTop(
+                  enabled: width < 600,
+                  pageKey: widget.currentPath,
+                  child: widget.child,
+                ),
               )
             : Scaffold(
-                key: _scaffoldKey,
+                key: mode == AbraSidebarMode.full ? _scaffoldKey : null,
                 backgroundColor: scaffoldBg,
                 body: Row(
                   children: [
                     SizedBox(
-                      width: _sidebarCollapsed ? 68.0 : 262.0,
-                      child: _buildSidebar(context, isDrawer: false),
+                      key: const Key('portal-sidebar'),
+                      width: mode == AbraSidebarMode.rail || _sidebarCollapsed
+                          ? AbraSidebar.railWidth
+                          : AbraSidebar.width,
+                      child: _buildSidebar(
+                        context,
+                        isDrawer: false,
+                        isRail: mode == AbraSidebarMode.rail,
+                      ),
                     ),
                     Expanded(
                       child: Scaffold(
+                        // Beside the rail, the drawer holds the full menu.
+                        key: mode == AbraSidebarMode.rail ? _scaffoldKey : null,
                         backgroundColor: scaffoldBg,
                         appBar: topBar,
+                        drawer: mode == AbraSidebarMode.rail ? drawer() : null,
                         body: widget.child,
                       ),
                     ),
@@ -1061,8 +1166,19 @@ class _PortalShellState extends ConsumerState<PortalShell> {
   }
 }
 
-/// Global Search Dialog for Ctrl+K
+/// Global Search Dialog for Ctrl+K: the menu pages that match, then records.
 class _GlobalSearchDialog extends StatefulWidget {
+  const _GlobalSearchDialog({
+    required this.onSelect,
+    this.pages = const <ShellPageEntry>[],
+  });
+
+  /// Opens a page's address and closes the search.
+  final ValueChanged<String> onSelect;
+
+  /// The menu pages the signed-in person may open.
+  final List<ShellPageEntry> pages;
+
   @override
   State<_GlobalSearchDialog> createState() => _GlobalSearchDialogState();
 }
@@ -1070,6 +1186,43 @@ class _GlobalSearchDialog extends StatefulWidget {
 class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
   final _controller = TextEditingController();
   String _query = '';
+
+  /// The page the arrow keys are on; Enter opens it.
+  int _highlight = 0;
+  final Map<int, GlobalKey> _resultKeys = <int, GlobalKey>{};
+
+  GlobalKey _keyFor(int index) => _resultKeys.putIfAbsent(index, GlobalKey.new);
+
+  List<ShellPageEntry> get _pageMatches =>
+      searchShellPages(widget.pages, _query.trim());
+
+  void _setQuery(String value) => setState(() {
+    _query = value;
+    _highlight = 0;
+  });
+
+  void _move(int by) {
+    final count = _pageMatches.length;
+    if (count == 0) return;
+    setState(() => _highlight = (_highlight + by).clamp(0, count - 1));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final itemContext = _resultKeys[_highlight]?.currentContext;
+      if (itemContext == null || !itemContext.mounted) return;
+      Scrollable.ensureVisible(
+        itemContext,
+        duration: const Duration(milliseconds: 120),
+        alignmentPolicy: by > 0
+            ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
+            : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      );
+    });
+  }
+
+  void _openHighlighted() {
+    final pages = _pageMatches;
+    if (pages.isEmpty) return;
+    widget.onSelect(pages[_highlight.clamp(0, pages.length - 1)].path);
+  }
 
   @override
   void dispose() {
@@ -1079,12 +1232,39 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final isPhone = MediaQuery.sizeOf(context).width < 600;
+    final pageMatches = _pageMatches;
+    final highlight = pageMatches.isEmpty
+        ? -1
+        : _highlight.clamp(0, pageMatches.length - 1);
+    // The record search, as before.
+    final Widget records = _query.isEmpty
+        ? const Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.manage_search, size: 48, color: AbraColors.textSecondary),
+                SizedBox(height: 8),
+                Text('Type to search across bookings, trips, buses & crew',
+                    style: TextStyle(color: AbraColors.textSecondary, fontSize: 13)),
+              ],
+            ),
+          )
+        : Center(
+            child: Text('No results found for "$_query"',
+                style: const TextStyle(color: AbraColors.textSecondary)),
+          );
+
     return Dialog(
+      // On phones the search takes nearly the whole width.
+      insetPadding: isPhone
+          ? const EdgeInsets.symmetric(horizontal: 10, vertical: 20)
+          : null,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AbraRadius.lg)),
       child: Container(
         width: 580,
         constraints: const BoxConstraints(maxHeight: 520),
-        padding: const EdgeInsets.all(AbraSpacing.lg),
+        padding: EdgeInsets.all(isPhone ? AbraSpacing.md : AbraSpacing.lg),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1094,14 +1274,20 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
                 const Icon(Icons.search, color: AbraColors.blue, size: 22),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: TextField(
-                    controller: _controller,
-                    autofocus: true,
-                    decoration: const InputDecoration(
-                      hintText: 'Search PNR, trip, bus registration, crew member...',
-                      border: InputBorder.none,
+                  child: ShellSearchKeys(
+                    onMove: _move,
+                    onClose: () => Navigator.of(context).pop(),
+                    child: TextField(
+                      controller: _controller,
+                      autofocus: true,
+                      textInputAction: TextInputAction.search,
+                      decoration: const InputDecoration(
+                        hintText: 'Search pages, PNR, trip, bus, crew member...',
+                        border: InputBorder.none,
+                      ),
+                      onChanged: _setQuery,
+                      onSubmitted: (_) => _openHighlighted(),
                     ),
-                    onChanged: (val) => setState(() => _query = val),
                   ),
                 ),
                 if (_query.isNotEmpty)
@@ -1109,37 +1295,51 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
                     icon: const Icon(Icons.clear, size: 18),
                     onPressed: () {
                       _controller.clear();
-                      setState(() => _query = '');
+                      _setQuery('');
                     },
                   ),
                 const SizedBox(width: 4),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: AbraColors.lightGray,
-                    borderRadius: BorderRadius.circular(4),
+                if (isPhone)
+                  IconButton(
+                    icon: const Icon(Icons.close, size: 20),
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.of(context).pop(),
+                  )
+                else
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: AbraColors.lightGray,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: const Text('ESC', style: TextStyle(fontSize: 10, color: AbraColors.textSecondary)),
                   ),
-                  child: const Text('ESC', style: TextStyle(fontSize: 10, color: AbraColors.textSecondary)),
-                ),
               ],
             ),
             const Divider(),
             Expanded(
-              child: _query.isEmpty
-                  ? const Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.manage_search, size: 48, color: AbraColors.textSecondary),
-                          SizedBox(height: 8),
-                          Text('Type to search across bookings, trips, buses & crew',
-                              style: TextStyle(color: AbraColors.textSecondary, fontSize: 13)),
-                        ],
-                      ),
-                    )
-                  : Center(
-                      child: Text('No results found for "$_query"',
-                          style: const TextStyle(color: AbraColors.textSecondary)),
+              child: pageMatches.isEmpty
+                  ? records
+                  : ListView(
+                      key: const Key('search-results'),
+                      children: [
+                        const ShellSearchHeading('Pages'),
+                        for (var i = 0; i < pageMatches.length; i++)
+                          KeyedSubtree(
+                            key: _keyFor(i),
+                            child: ShellPageResultTile(
+                              page: pageMatches[i],
+                              highlighted: i == highlight,
+                              onTap: () => widget.onSelect(pageMatches[i].path),
+                            ),
+                          ),
+                        const Divider(height: 16),
+                        const ShellSearchHeading('Records'),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: records,
+                        ),
+                      ],
                     ),
             ),
           ],

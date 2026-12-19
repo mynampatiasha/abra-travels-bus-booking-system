@@ -134,6 +134,45 @@ void main() {
       expect(find.byType(DriverTripScreen), findsOneWidget);
     });
 
+    testWidgets('Tapping an SOS notice shows what to do, then opens the trip', (tester) async {
+      final itemJson = {
+        'id': 'notif-sos-1',
+        'type': 'sos.raised',
+        'title': 'SOS on your bus',
+        'body': 'A passenger raised an SOS. Stop safely and check.',
+        'data': {'tripId': 'trip-101', 'route': '/trip'},
+        'read': false,
+        'createdAt': DateTime.now().toIso8601String(),
+      };
+      await pumpDriverApp(
+        tester,
+        handler: (req) async {
+          if (req.path.contains('notifications/unread-count') || req.path.endsWith('/read')) {
+            return FakeResponse.ok({'count': 0});
+          }
+          if (req.path.contains('notifications')) return FakeResponse.ok([itemJson]);
+          if (req.path.contains('trips')) {
+            return FakeResponse.ok([
+              {'id': 'trip-101', 'status': 'IN_TRANSIT', 'originName': 'Mumbai', 'destinationName': 'Pune'},
+            ]);
+          }
+          return FakeResponse.ok(null);
+        },
+      );
+      await tester.tap(find.text('SOS on your bus'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('A passenger needs help'), findsOneWidget);
+      expect(find.text('What to do now'), findsOneWidget);
+      expect(find.text('Call 112'), findsOneWidget);
+      expect(find.byType(DriverTripScreen), findsNothing);
+
+      await tester.tap(find.text('Open Trip Details & Passengers'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(DriverTripScreen), findsOneWidget);
+    });
+
     testWidgets('Push notification tap routes through DriverNotificationOpener', (tester) async {
       await pumpDriverApp(
         tester,

@@ -6,6 +6,8 @@
 /// the same pipeline as typed text. Nothing is recorded or kept.
 library;
 
+import 'package:flutter/foundation.dart';
+
 /// What listening once gave: the recognised text, or a sentence why not
 /// (microphone not allowed, no recogniser for the language, nothing heard).
 class VoiceHearing {
@@ -43,6 +45,12 @@ abstract interface class AssistantVoice {
 
   /// Stops listening or speaking.
   Future<void> stop();
+}
+
+/// An engine that can also tell the words while the person is still speaking.
+abstract interface class AssistantVoiceLive implements AssistantVoice {
+  /// The words heard so far in the current [listen]; empty between questions.
+  ValueListenable<String> get heardSoFar;
 }
 
 /// The speech locale of each of the 8 languages of Appendix K.

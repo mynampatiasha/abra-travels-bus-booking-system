@@ -199,16 +199,16 @@ void main() {
   });
 
   group('export', () {
-    testWidgets('Export CSV asks for every ticket that matches, 100 at a time', (tester) async {
+    testWidgets('Export Excel asks for every ticket that matches, 100 at a time', (tester) async {
       final app = await openTickets(tester, withTickets(Persona.superAdmin));
-      await tapOn(tester, find.text('Export CSV'));
+      await tapOn(tester, find.text('Export Excel'));
 
       final sizes = app
           .requestsTo('admin/support/tickets', 'GET')
           .map((r) => r.options.queryParameters['pageSize'])
           .toList();
       expect(sizes, contains(100));
-      expect(find.text('Export CSV'), findsOneWidget);
+      expect(find.text('Export Excel'), findsOneWidget);
     });
   });
 

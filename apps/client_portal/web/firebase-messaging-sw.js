@@ -1,5 +1,27 @@
-// Shows a notification when a push arrives while the portal is closed.
+// Shows a notification when a push arrives while the portal is closed, and opens its page.
 // Firebase web config values are public identifiers, not secrets.
+
+// This listener must be added before Firebase is loaded: Firebase adds its own, which stops the
+// event for a notification the browser showed itself and, without a link, opens nothing.
+self.addEventListener('notificationclick', (event) => {
+  event.stopImmediatePropagation();
+  event.notification.close();
+  // A message the browser showed itself keeps its data under FCM_MSG; one this worker showed
+  // keeps it directly.
+  const raw = event.notification.data || {};
+  const fcm = (raw.FCM_MSG && raw.FCM_MSG.data) || {};
+  const route = raw.route || fcm.route || '/';
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
+      const open = windows.find((client) => 'focus' in client);
+      if (!open) return clients.openWindow(self.location.origin + '/#' + route);
+      // This worker does not control the page, so it cannot navigate it: index.html does.
+      open.postMessage({ type: 'abra-open-route', route });
+      return open.focus();
+    }),
+  );
+});
+
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js');
 
@@ -24,24 +46,4 @@ messaging.onBackgroundMessage((payload) => {
     icon: '/icons/Icon-192.png',
     data: { route: data.route || '/' },
   });
-});
-
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-  // A message the browser showed itself keeps its data under FCM_MSG; one this worker showed
-  // keeps it directly.
-  const raw = event.notification.data || {};
-  const fcm = (raw.FCM_MSG && raw.FCM_MSG.data) || {};
-  const route = raw.route || fcm.route || '/';
-  const target = self.location.origin + '/#' + route;
-  event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
-      for (const client of windows) {
-        if ('focus' in client) {
-          return client.focus().then(() => ('navigate' in client ? client.navigate(target) : client));
-        }
-      }
-      return clients.openWindow(target);
-    }),
-  );
 });

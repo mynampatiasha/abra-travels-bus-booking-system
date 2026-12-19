@@ -22,11 +22,12 @@ export interface AbraPublicApi {
   cities(): Promise<CityView[]>;
   popularRoutes(): Promise<PopularRouteView[]>;
   searchTrips(from: string, to: string, date: string): Promise<TripSummaryView[]>;
-  routePage(fromSlug: string, toSlug: string): Promise<RoutePageView | null>;
+  routePage(fromSlug: string, toSlug: string, locale?: string): Promise<RoutePageView | null>;
   cityPage(citySlug: string): Promise<CityPageView | null>;
   operators(): Promise<Array<{ name: string; slug: string }>>;
   operatorPage(slug: string): Promise<OperatorPageView | null>;
   offers(): Promise<PublicOfferView[]>;
+  refundSlabs(): Promise<Array<{ hoursBefore: number; refundPct: number }>>;
   banners(): Promise<PublicBannerView[]>;
   faqs(): Promise<FaqView[]>;
   contentPage(key: string): Promise<PublicPageView | null>;

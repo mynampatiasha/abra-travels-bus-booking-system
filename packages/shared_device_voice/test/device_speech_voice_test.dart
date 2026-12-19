@@ -121,7 +121,7 @@ void main() {
     expect(phone.speechCalls.map((c) => c.method), containsAllInOrder(<String>['initialize', 'locales', 'listen']));
     final listen = phone.speechCalls.firstWhere((c) => c.method == 'listen').arguments as Map;
     expect(listen['localeId'], 'en_IN');
-    expect(listen['partialResults'], isFalse);
+    expect(listen['partialResults'], isTrue);
   });
 
   test('a question in Telugu is recognised with the Telugu recogniser', () async {

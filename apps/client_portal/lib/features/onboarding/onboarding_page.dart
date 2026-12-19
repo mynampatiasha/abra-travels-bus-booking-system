@@ -82,18 +82,14 @@ class _FileBodyState extends ConsumerState<_FileBody> {
   }
 
   Future<void> _submit() async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     setState(() => _busy = true);
     try {
       await ref.read(onboardingRepositoryProvider).submit(widget.id);
       _reload();
-      messenger.showSnackBar(
-        SnackBar(content: Text(_l10n.text(PortalStrings.obSubmitted))),
-      );
+      messenger.success(_l10n.text(PortalStrings.obSubmitted));
     } on Object catch (error) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(failureText(_l10n, error))),
-      );
+      messenger.error(failureText(_l10n, error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -473,7 +469,7 @@ class _DocumentCardState extends ConsumerState<_DocumentCard> {
     final existing = DateTime.tryParse(
       '${widget.document?['expiryDate'] ?? ''}',
     );
-    final picked = await showDatePicker(
+    final picked = await showAbraDatePicker(
       context: context,
       initialDate: _expiry ?? existing ?? now.add(const Duration(days: 180)),
       firstDate: now,
@@ -534,16 +530,14 @@ class _DocumentCardState extends ConsumerState<_DocumentCard> {
   }
 
   Future<void> _view(JsonMap file) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       final bytes = await ref
           .read(onboardingRepositoryProvider)
           .fileBytes('${file['id']}');
       openFileInBrowser(bytes, '${file['mimeType']}');
     } on Object {
-      messenger.showSnackBar(
-        SnackBar(content: Text(_l10n.text(PortalStrings.obOpenFailed))),
-      );
+      messenger.error(_l10n.text(PortalStrings.obOpenFailed));
     }
   }
 

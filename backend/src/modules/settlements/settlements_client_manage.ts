@@ -24,7 +24,8 @@ import {
   type SettlementRowView,
   rowViewOf,
 } from './settlements_admin_manage.service';
-import { SettlementsStatementsService } from './settlements_statements.service';
+import { SettlementsStatementsService, cycleText } from './settlements_statements.service';
+import { formatIndiaDayTime } from '../../common/format/india-time';
 
 /*
  * The operator's own earnings and settlements (plan E.16). Never another operator's: every
@@ -39,7 +40,7 @@ export const SETTLEMENT_EXPORT_KIND: ExportKind<SettlementRowView> = {
   columns: [
     { header: 'Settlement', value: (r) => r.settlementNo },
     { header: 'Operator', value: (r) => r.operator },
-    { header: 'Cycle', value: (r) => r.cycleKey },
+    { header: 'Cycle', value: (r) => cycleText(r.cycleFrom, r.cycleTo) },
     { header: 'Gross (Rs)', value: (r) => rupees(r.grossPaise) },
     { header: 'Commission (Rs)', value: (r) => rupees(r.commissionPaise) },
     { header: 'Refunds (Rs)', value: (r) => rupees(r.refundsPaise) },
@@ -48,7 +49,7 @@ export const SETTLEMENT_EXPORT_KIND: ExportKind<SettlementRowView> = {
     { header: 'Net payable (Rs)', value: (r) => rupees(r.netPaise) },
     { header: 'Mode', value: (r) => readable(r.mode) },
     { header: 'Status', value: (r) => readable(r.status) },
-    { header: 'Paid on', value: (r) => r.paidAt },
+    { header: 'Paid on', value: (r) => (r.paidAt ? `${formatIndiaDayTime(r.paidAt)} IST` : '') },
     { header: 'Reference', value: (r) => r.paymentReference },
   ],
 };

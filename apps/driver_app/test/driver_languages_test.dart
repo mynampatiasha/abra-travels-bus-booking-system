@@ -90,7 +90,7 @@ void main() {
     test('every key of DriverStrings is in driver_en.arb and nothing else', () {
       final english = driverArb('en').keys.toSet();
       expect(english, DriverStrings.all);
-      expect(english.length, 318);
+      expect(english.length, 332);
       expect(english.intersection(AbraStrings.all), isEmpty);
     });
 
@@ -102,9 +102,9 @@ void main() {
 
     // The launch languages ship AI draft translations (documentation/multilingual.md).
     test('Telugu and Hindi keep the text the app had; all 7 are AI drafts of every text', () {
-      expect(driverArb('te')[DriverStrings.profile], 'డ్రైవర్ ప్రొఫైల్');
+      expect(driverArb('te')[DriverStrings.profile], 'కెప్టెన్ ప్రొఫైల్');
       expect(driverArb('te')[DriverStrings.signOut], 'సైన్ అవుట్');
-      expect(driverArb('hi')[DriverStrings.profile], 'ड्राइवर प्रोफ़ाइल');
+      expect(driverArb('hi')[DriverStrings.profile], 'कैप्टन प्रोफ़ाइल');
       expect(driverArb('hi')[DriverStrings.language], 'भाषा');
       for (final tag in launchLanguages.skip(1)) {
         final content = File('l10n/driver_$tag.arb').readAsStringSync();
@@ -153,7 +153,7 @@ void main() {
         expect(find.text(language.nativeName), findsOneWidget, reason: language.tag);
       }
       expect(find.byKey(const ValueKey<String>('driver-language-kn')), findsOneWidget);
-      expect(find.text('Driver Profile'), findsOneWidget);
+      expect(find.text('Captain Profile'), findsOneWidget);
     });
 
     testWidgets('choosing Telugu shows the Telugu text the app always had', (tester) async {
@@ -162,10 +162,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(container.read(driverLanguageProvider), 'te');
-      expect(find.text('డ్రైవర్ ప్రొఫైల్'), findsOneWidget);
+      expect(find.text('కెప్టెన్ ప్రొఫైల్'), findsOneWidget);
       expect(find.text('భాష'), findsOneWidget);
       expect(find.text('సైన్ అవుట్'), findsOneWidget);
-      expect(find.text('Driver Profile'), findsNothing);
+      expect(find.text('Captain Profile'), findsNothing);
     });
 
     test('the departure date is written in the chosen language', () async {
@@ -193,7 +193,7 @@ void main() {
       final container = await openProfile(tester, language: 'kn');
       expect(container.read(driverLanguageProvider), 'kn');
       expect(find.text(driverArb('kn')[DriverStrings.profile]!), findsOneWidget);
-      expect(find.text('Driver Profile'), findsNothing);
+      expect(find.text('Captain Profile'), findsNothing);
     });
 
     testWidgets('a key missing in Telugu falls back to English', (tester) async {
@@ -207,7 +207,7 @@ void main() {
           MemoryTranslationSource({'te': sharedArb('te'), 'en': sharedArb('en')}),
         ]),
       );
-      expect(find.text('డ్రైవర్ ప్రొఫైల్'), findsOneWidget);
+      expect(find.text('కెప్టెన్ ప్రొఫైల్'), findsOneWidget);
       expect(find.text('Sign Out'), findsOneWidget);
     });
 

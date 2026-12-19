@@ -10,6 +10,7 @@ import '../../../l10n/customer_strings.dart';
 import '../../../routing/app_routes.dart';
 import '../../my_trips/controllers/trips_controller.dart';
 import '../../my_trips/models/trip_models.dart';
+import '../../../routing/booking_reference.dart';
 
 class ActiveTripBanner extends ConsumerWidget {
   const ActiveTripBanner({super.key});
@@ -25,7 +26,9 @@ class ActiveTripBanner extends ConsumerWidget {
     // Find any running or delayed booking
     final running = bookings.where((b) {
       return b.status == BookingStatus.confirmed &&
-          b.ticket.departureAt.isBefore(DateTime.now().add(const Duration(hours: 1))) &&
+          b.ticket.departureAt.isBefore(
+            DateTime.now().add(const Duration(hours: 1)),
+          ) &&
           (b.isRunning || b.ticket.arrivalAt.isAfter(DateTime.now()));
     }).firstOrNull;
 
@@ -34,6 +37,8 @@ class ActiveTripBanner extends ConsumerWidget {
 
     return Padding(
       padding: const EdgeInsets.only(
+        // Clear of the search section above
+        top: AbraSpacing.md,
         left: AbraSpacing.md,
         right: AbraSpacing.md,
         bottom: AbraSpacing.md,
@@ -71,10 +76,19 @@ class ActiveTripBanner extends ConsumerWidget {
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.directions_bus, size: 14, color: AbraColors.danger),
+                      const Icon(
+                        Icons.directions_bus,
+                        size: 14,
+                        color: AbraColors.danger,
+                      ),
                       const SizedBox(width: 4),
                       Text(
-                        l10n.text(CustomerStrings.activeTripInProgress),
+                        // "In progress" only once the driver has really started it
+                        l10n.text(
+                          running.isRunning
+                              ? CustomerStrings.activeTripInProgress
+                              : CustomerStrings.activeTripStartingSoon,
+                        ),
                         style: const TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w800,
@@ -96,7 +110,10 @@ class ActiveTripBanner extends ConsumerWidget {
                   ),
                   icon: const Icon(Icons.shield_outlined, size: 14),
                   label: const Text('SOS', style: TextStyle(fontSize: 12)),
-                  onPressed: () => context.push(AppRoutes.myTripSafety(running.id)),
+                  // Only while the trip is really running
+                  onPressed: running.isRunning
+                      ? () => context.push(AppRoutes.myTripSafety(bookingAddressPart(pnr: running.ticket.pnr, bookingId: running.id)))
+                      : null,
                 ),
               ],
             ),
@@ -117,17 +134,20 @@ class ActiveTripBanner extends ConsumerWidget {
                 color: AbraColors.textSecondary,
               ),
             ),
-            const SizedBox(height: AbraSpacing.sm),
-            OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size.fromHeight(36),
-                side: const BorderSide(color: AbraColors.blue),
-                foregroundColor: AbraColors.blue,
+            // Nothing to track until the driver has started the bus
+            if (running.isRunning) const SizedBox(height: AbraSpacing.sm),
+            if (running.isRunning)
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(36),
+                  side: const BorderSide(color: AbraColors.blue),
+                  foregroundColor: AbraColors.blue,
+                ),
+                icon: const Icon(Icons.navigation_outlined, size: 16),
+                label: Text(l10n.text(CustomerStrings.activeTripTrack)),
+                onPressed: () =>
+                    context.push(AppRoutes.myTripTrack(bookingAddressPart(pnr: running.ticket.pnr, bookingId: running.id))),
               ),
-              icon: const Icon(Icons.navigation_outlined, size: 16),
-              label: Text(l10n.text(CustomerStrings.activeTripTrack)),
-              onPressed: () => context.push(AppRoutes.myTripTrack(running.id)),
-            ),
           ],
         ),
       ),

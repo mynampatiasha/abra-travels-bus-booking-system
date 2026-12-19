@@ -14,7 +14,9 @@ class SeatLegend extends StatelessWidget {
     SeatTileState.available,
     SeatTileState.selected,
     SeatTileState.booked,
+    SeatTileState.bookedByWoman,
     SeatTileState.ladiesOnly,
+    SeatTileState.reservedForLadies,
     SeatTileState.blocked,
   ];
 
@@ -31,6 +33,7 @@ class SeatLegend extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               ExcludeSemantics(
+                key: ValueKey<String>('legend-${state.name}'),
                 child: IgnorePointer(
                   child: SeatTile(
                     id: '',

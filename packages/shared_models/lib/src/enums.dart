@@ -100,6 +100,7 @@ enum SessionClientType {
 enum OtpDeliveryChannel {
   whatsApp('WHATSAPP'),
   sms('SMS'),
+  email('EMAIL'),
   unknown('UNKNOWN');
 
   const OtpDeliveryChannel(this.wireValue);

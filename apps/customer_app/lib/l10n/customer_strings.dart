@@ -33,6 +33,7 @@ abstract final class CustomerStrings {
   static const authOtpHeading = 'authOtpHeading';
   static const authOtpSentWhatsApp = 'authOtpSentWhatsApp';
   static const authOtpSentSms = 'authOtpSentSms';
+  static const authOtpSentEmail = 'authOtpSentEmail';
   static const authOtpSent = 'authOtpSent';
   static const authOtpCodeLabel = 'authOtpCodeLabel';
   static const authOtpVerify = 'authOtpVerify';
@@ -241,6 +242,9 @@ abstract final class CustomerStrings {
   static const seatTotal = 'seatTotal';
   static const seatClose = 'seatClose';
   static const seatMapLabel = 'seatMapLabel';
+  static const seatTypeMixed = 'seatTypeMixed';
+  static const seatTypeSleeper = 'seatTypeSleeper';
+  static const seatTypeSeater = 'seatTypeSeater';
   static const seatSoldOutTitle = 'seatSoldOutTitle';
   static const seatSoldOutMessage = 'seatSoldOutMessage';
   static const pointsTitle = 'pointsTitle';
@@ -387,6 +391,7 @@ abstract final class CustomerStrings {
   static const ticketConfirmedTitle = 'ticketConfirmedTitle';
   static const ticketSentTo = 'ticketSentTo';
   static const ticketReady = 'ticketReady';
+  static const ticketCongratulations = 'ticketCongratulations';
   static const ticketPnrChip = 'ticketPnrChip';
   static const ticketPnrCopyHint = 'ticketPnrCopyHint';
   static const ticketPnrCopied = 'ticketPnrCopied';
@@ -442,6 +447,8 @@ abstract final class CustomerStrings {
   static const tdBoardingLine = 'tdBoardingLine';
   static const tdArrival = 'tdArrival';
   static const tdArrivalLine = 'tdArrivalLine';
+  static const tdArrivedLine = 'tdArrivedLine';
+  static const tdArrivedEarlyLine = 'tdArrivedEarlyLine';
   static const tdEticket = 'tdEticket';
   static const tdEticketLine = 'tdEticketLine';
   static const tdCancelSeats = 'tdCancelSeats';
@@ -539,6 +546,7 @@ abstract final class CustomerStrings {
   static const sosSeconds = 'sosSeconds';
   static const sosReleasedEarly = 'sosReleasedEarly';
   static const sosNote = 'sosNote';
+  static const sosTripEnded = 'sosTripEnded';
   static const sosContacts = 'sosContacts';
   static const sosContactsEmpty = 'sosContactsEmpty';
   static const sosCall = 'sosCall';
@@ -578,6 +586,7 @@ abstract final class CustomerStrings {
   static const shareOnBanner = 'shareOnBanner';
   static const shareOnBannerNobody = 'shareOnBannerNobody';
   static const shareOffBanner = 'shareOffBanner';
+  static const shareTripEnded = 'shareTripEnded';
   static const shareLinkTitle = 'shareLinkTitle';
   static const shareWhatsapp = 'shareWhatsapp';
   static const shareSms = 'shareSms';
@@ -766,6 +775,7 @@ abstract final class CustomerStrings {
   static const offerWelcomeCopyCode = 'offerWelcomeCopyCode';
   static const offerWelcomeCodeCopied = 'offerWelcomeCodeCopied';
   static const activeTripInProgress = 'activeTripInProgress';
+  static const activeTripStartingSoon = 'activeTripStartingSoon';
   static const activeTripTrack = 'activeTripTrack';
 
   static const supportHelpLoadFailed = 'supportHelpLoadFailed';
@@ -825,7 +835,30 @@ abstract final class CustomerStrings {
   static const pushAskMessage = 'pushAskMessage';
   static const pushTurnOn = 'pushTurnOn';
 
+  static const seatPriceChip = 'seatPriceChip';
+  static const seatPriceFilterLabel = 'seatPriceFilterLabel';
+  static const seatLegendBookedWoman = 'seatLegendBookedWoman';
+  static const seatLegendReservedLadies = 'seatLegendReservedLadies';
+  static const seatDriver = 'seatDriver';
+  static const seatRatingSummary = 'seatRatingSummary';
+  static const seatNoRatings = 'seatNoRatings';
+  static const seatSelectedSeats = 'seatSelectedSeats';
+  static const couponForYouTitle = 'couponForYouTitle';
+  static const couponYouSave = 'couponYouSave';
+  static const couponTapToApply = 'couponTapToApply';
+
   static const Set<String> all = <String>{
+    seatPriceChip,
+    seatPriceFilterLabel,
+    seatLegendBookedWoman,
+    seatLegendReservedLadies,
+    seatDriver,
+    seatRatingSummary,
+    seatNoRatings,
+    seatSelectedSeats,
+    couponForYouTitle,
+    couponYouSave,
+    couponTapToApply,
     appName,
     navHome,
     navMyTrips,
@@ -856,6 +889,7 @@ abstract final class CustomerStrings {
     authOtpHeading,
     authOtpSentWhatsApp,
     authOtpSentSms,
+    authOtpSentEmail,
     authOtpSent,
     authOtpCodeLabel,
     authOtpVerify,
@@ -1054,6 +1088,9 @@ abstract final class CustomerStrings {
     seatTotal,
     seatClose,
     seatMapLabel,
+    seatTypeMixed,
+    seatTypeSleeper,
+    seatTypeSeater,
     seatSoldOutTitle,
     seatSoldOutMessage,
     pointsTitle,
@@ -1196,6 +1233,7 @@ abstract final class CustomerStrings {
     ticketConfirmedTitle,
     ticketSentTo,
     ticketReady,
+    ticketCongratulations,
     ticketPnrChip,
     ticketPnrCopyHint,
     ticketPnrCopied,
@@ -1250,6 +1288,8 @@ abstract final class CustomerStrings {
     tdBoardingLine,
     tdArrival,
     tdArrivalLine,
+    tdArrivedLine,
+    tdArrivedEarlyLine,
     tdEticket,
     tdEticketLine,
     tdCancelSeats,
@@ -1345,6 +1385,7 @@ abstract final class CustomerStrings {
     sosSeconds,
     sosReleasedEarly,
     sosNote,
+    sosTripEnded,
     sosContacts,
     sosContactsEmpty,
     sosCall,
@@ -1384,6 +1425,7 @@ abstract final class CustomerStrings {
     shareOnBanner,
     shareOnBannerNobody,
     shareOffBanner,
+    shareTripEnded,
     shareLinkTitle,
     shareWhatsapp,
     shareSms,
@@ -1570,6 +1612,7 @@ abstract final class CustomerStrings {
     offerWelcomeCopyCode,
     offerWelcomeCodeCopied,
     activeTripInProgress,
+    activeTripStartingSoon,
     activeTripTrack,
     supportHelpLoadFailed,
     supportNoArticlesTitle,

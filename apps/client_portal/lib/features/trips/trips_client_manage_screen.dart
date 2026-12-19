@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/pinned_actions_table.dart';
 import '../../shell/portal_refresh_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 import '../../l10n/portal_strings.dart';
 import '../../app/providers.dart';
 import '../../core/browser_files.dart';
 import '../../core/failure_text.dart';
+import '../../core/list_filter_options.dart';
+import '../../core/widgets/portal_filter_bar.dart';
 import '../../core/widgets/portal_kpi_card.dart';
-import '../../core/widgets/portal_section_title.dart';
+import '../../core/widgets/portal_table_style.dart';
 import '../../core/widgets/portal_status_chip.dart';
 
 String _formatRs(int paise) => '₹${(paise / 100).toStringAsFixed(0)}';
@@ -142,6 +146,12 @@ class ClientSeatItem {
     required this.status,
     required this.farePaise,
     this.blockReason,
+    this.layoutRow,
+    this.layoutColumn,
+    this.layoutType,
+    this.layoutColumns,
+    this.aisleColumns = const <int>[],
+    this.reservedForLadies = false,
   });
 
   final String seatNumber;
@@ -150,29 +160,70 @@ class ClientSeatItem {
   final String status;
   final int farePaise;
   final String? blockReason;
+  final int? layoutRow;
+  final int? layoutColumn;
+  final String? layoutType;
+  final int? layoutColumns;
+  final List<int> aisleColumns;
+  final bool reservedForLadies;
 
-  bool get isSleeper => seatType.toUpperCase().contains('SLEEP');
+  bool get hasLayout => layoutRow != null && layoutColumn != null;
+  String get _effectiveType => (layoutType ?? seatType).toUpperCase();
+  bool get isSemiSleeper => _effectiveType.contains('SEMI');
+  bool get isSleeper => _effectiveType.contains('SLEEP') && !isSemiSleeper;
   bool get isBooked => status == 'BOOKED' || status == 'LOCKED';
   bool get isBlocked => status == 'BLOCKED';
   bool get isAvailable => status == 'AVAILABLE';
 
   factory ClientSeatItem.fromJson(Map<String, dynamic> json) {
+    final rawLayout = json['layout'];
+    final layout = rawLayout is Map ? Map<String, dynamic>.from(rawLayout) : null;
+    final rawAisles = layout?['aisleColumns'];
     return ClientSeatItem(
       seatNumber: json['seatNumber'] as String? ?? json['id'] as String? ?? '',
-      deck: (json['deck'] as String? ?? 'LOWER').toUpperCase(),
+      deck: (layout?['deck'] as String? ?? json['deck'] as String? ?? 'LOWER').toUpperCase(),
       seatType: json['seatType'] as String? ?? json['type'] as String? ?? 'SEATER',
       status: json['status'] as String? ?? 'AVAILABLE',
       farePaise: (json['pricePaise'] as num? ?? json['farePaise'] as num?)?.toInt() ?? 0,
       blockReason: json['blockReason'] as String?,
+      layoutRow: (layout?['row'] as num?)?.toInt(),
+      layoutColumn: (layout?['column'] as num?)?.toInt(),
+      layoutType: layout?['type'] as String?,
+      layoutColumns: (layout?['columns'] as num?)?.toInt(),
+      aisleColumns: rawAisles is List
+          ? rawAisles.whereType<num>().map((n) => n.toInt()).toList(growable: false)
+          : const <int>[],
+      reservedForLadies: layout?['reservedForLadies'] == true,
     );
   }
 }
 
+/// Seat numbers in the order people count them: 1, 2, … 10 (not 1, 10, 2),
+/// and L1, L2 … before U1 by their letters first.
+int compareSeatNumbers(String a, String b) {
+  final pattern = RegExp(r'^(\D*)(\d*)(.*)$');
+  final ma = pattern.firstMatch(a.trim().toUpperCase())!;
+  final mb = pattern.firstMatch(b.trim().toUpperCase())!;
+  final prefix = ma.group(1)!.compareTo(mb.group(1)!);
+  if (prefix != 0) return prefix;
+  final na = int.tryParse(ma.group(2)!);
+  final nb = int.tryParse(mb.group(2)!);
+  if (na != null && nb != null && na != nb) return na.compareTo(nb);
+  if (na == null && nb != null) return 1;
+  if (na != null && nb == null) return -1;
+  return ma.group(3)!.compareTo(mb.group(3)!);
+}
+
 // ===== 2. PROVIDERS =====
 
+/// What the trips list is filtered by: status, when, search, and (all sent
+/// to the server, so they cover every trip) route id, bus id and the
+/// departure day (YYYY-MM-DD).
+typedef ClientTripsQuery = (String, String, String, {String? routeId, String? busId, String? travelDate});
+
 final clientTripsProvider = FutureProvider.autoDispose
-    .family<(List<ClientTripItem>, ClientTripKpisData), (String, String, String)>((ref, args) async {
-  final (statusFilter, whenFilter, search) = args;
+    .family<(List<ClientTripItem>, ClientTripKpisData), ClientTripsQuery>((ref, args) async {
+  final (statusFilter, whenFilter, search, :routeId, :busId, :travelDate) = args;
   try {
     final client = ref.watch(appDependenciesProvider).apiClient;
     final query = <String, dynamic>{'pageSize': 100};
@@ -185,6 +236,9 @@ final clientTripsProvider = FutureProvider.autoDispose
     if (search.trim().isNotEmpty) {
       query['search'] = search.trim();
     }
+    if (routeId != null) query['routeId'] = routeId;
+    if (busId != null) query['busId'] = busId;
+    if (travelDate != null) query['travelDate'] = travelDate;
 
     final response = await client.get('client/trips', query: query);
     final List<ClientTripItem> items = [];
@@ -228,7 +282,16 @@ class ClientTripsScreen extends ConsumerStatefulWidget {
 class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
   String _statusFilter = 'ALL';
   String _whenFilter = 'ALL';
+  String? _routeId;
+  String? _busId;
+  DateTime? _travelDay;
   final _searchCtrl = TextEditingController();
+
+  String? get _travelDate => _travelDay == null
+      ? null
+      : '${_travelDay!.year.toString().padLeft(4, '0')}-'
+          '${_travelDay!.month.toString().padLeft(2, '0')}-'
+          '${_travelDay!.day.toString().padLeft(2, '0')}';
 
   @override
   void dispose() {
@@ -241,28 +304,53 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
   }
 
   void _exportCsv(List<ClientTripItem> trips) {
-    final buffer = StringBuffer();
-    buffer.writeln('Trip,Route,Bus,Departure,Booked,Total Seats,Fare,Driver,Status');
-    for (final t in trips) {
-      final route = t.route.replaceAll('"', '""');
-      final bus = t.bus.replaceAll('"', '""');
-      final driver = (t.driver ?? '').replaceAll('"', '""');
-      final dep = t.departureAt.isNotEmpty
-          ? formatIndiaYmdHm(t.departureAt)
-          : '${t.travelDate} ${t.departureTime}';
-      buffer.writeln('"${t.code}","$route","$bus","$dep",${t.bookedSeats},${t.totalSeats},${t.startingFarePaise},"$driver","${t.status}"');
-    }
-    final stamp = DateTime.now().toIso8601String().substring(0, 10);
-    downloadTextFile('trips_$stamp.csv', buffer.toString());
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('The file is ready.')),
+    final bytes = AbraExcel.build(
+      sheetName: 'Trips',
+      header: const <String>[
+        'Trip',
+        'Route',
+        'Bus',
+        'Departure',
+        'Booked',
+        'Total Seats',
+        'Fare',
+        'Captain',
+        'Status',
+      ],
+      types: const <int, AbraExcelType>{
+        0: AbraExcelType.text,
+        3: AbraExcelType.dateTime,
+        4: AbraExcelType.number,
+        5: AbraExcelType.number,
+        6: AbraExcelType.number,
+      },
+      rows: <List<Object?>>[
+        for (final t in trips)
+          <Object?>[
+            t.code,
+            t.route,
+            t.bus,
+            t.departureAt.isNotEmpty
+                ? formatIndiaYmdHm(t.departureAt)
+                : '${t.travelDate} ${t.departureTime}',
+            t.bookedSeats,
+            t.totalSeats,
+            t.startingFarePaise,
+            t.driver ?? '',
+            t.status,
+          ],
+      ],
     );
+    downloadBytesFile(AbraExcel.fileName('trips'), bytes, AbraExcel.mimeType);
+    AbraToast.success(context, 'The file is ready.');
   }
 
   @override
   Widget build(BuildContext context) {
     final search = _searchCtrl.text.trim();
-    final asyncTrips = ref.watch(clientTripsProvider((_statusFilter, _whenFilter, search)));
+    final asyncTrips = ref.watch(clientTripsProvider(
+      (_statusFilter, _whenFilter, search, routeId: _routeId, busId: _busId, travelDate: _travelDate),
+    ));
 
     return PortalPageRefreshHook(
       onRefresh: _refresh,
@@ -291,231 +379,46 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
   }
 
   Widget _buildContentView(BuildContext context, List<ClientTripItem> trips, ClientTripKpisData kpis) {
-    final isNarrow = MediaQuery.of(context).size.width < 850;
-
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(AbraSpacing.xxl),
+      padding: PortalListLayout.padding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          PortalSectionTitle(
-            title: 'Trips',
-            subtitle: 'Publish a trip to put it on sale in the customer app.',
-            breadcrumbs: const ['Sales setup', 'Trips'],
-            actions: [
-              FilledButton.icon(
-                icon: const Icon(Icons.add, size: 16),
-                label: const Text('New trip'),
-                style: FilledButton.styleFrom(backgroundColor: AbraColors.blue),
-                onPressed: () => _showAddTripDialog(context),
+          _filterBar(context, trips),
+          const SizedBox(height: PortalListLayout.gap),
+          // The four numbers, counted by the server over all trips.
+          PortalKpiRow(
+            cards: [
+              PortalKpiCard(
+                icon: Icons.calendar_today,
+                value: '${kpis.onSale}',
+                label: 'On sale',
+                tone: PortalKpiTone.blue,
+              ),
+              PortalKpiCard(
+                icon: Icons.edit_note,
+                value: '${kpis.drafts}',
+                label: 'Drafts',
+                tone: PortalKpiTone.green,
+              ),
+              PortalKpiCard(
+                icon: Icons.navigation_outlined,
+                value: '${kpis.running}',
+                label: 'Running now',
+                tone: PortalKpiTone.amber,
+              ),
+              PortalKpiCard(
+                icon: Icons.person_off_outlined,
+                value: '${kpis.noDriver}',
+                label: 'Without a captain',
+                tone: PortalKpiTone.violet,
               ),
             ],
           ),
-          const SizedBox(height: AbraSpacing.xl),
-          // 4 KPIs matching demo prototype
-          if (isNarrow)
-            Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: PortalKpiCard(
-                        icon: Icons.calendar_today,
-                        value: '${kpis.onSale}',
-                        label: 'On sale',
-                        iconColor: AbraColors.teal,
-                      ),
-                    ),
-                    const SizedBox(width: AbraSpacing.md),
-                    Expanded(
-                      child: PortalKpiCard(
-                        icon: Icons.edit_note,
-                        value: '${kpis.drafts}',
-                        label: 'Drafts',
-                        iconColor: AbraColors.blue,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: AbraSpacing.md),
-                Row(
-                  children: [
-                    Expanded(
-                      child: PortalKpiCard(
-                        icon: Icons.navigation_outlined,
-                        value: '${kpis.running}',
-                        label: 'Running now',
-                        iconColor: AbraColors.tealDark,
-                      ),
-                    ),
-                    const SizedBox(width: AbraSpacing.md),
-                    Expanded(
-                      child: PortalKpiCard(
-                        icon: Icons.person_off_outlined,
-                        value: '${kpis.noDriver}',
-                        label: 'Without a driver',
-                        iconColor: AbraColors.orangeDark,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            )
-          else
-            Row(
-              children: [
-                Expanded(
-                  child: PortalKpiCard(
-                    icon: Icons.calendar_today,
-                    value: '${kpis.onSale}',
-                    label: 'On sale',
-                    iconColor: AbraColors.teal,
-                  ),
-                ),
-                const SizedBox(width: AbraSpacing.md),
-                Expanded(
-                  child: PortalKpiCard(
-                    icon: Icons.edit_note,
-                    value: '${kpis.drafts}',
-                    label: 'Drafts',
-                    iconColor: AbraColors.blue,
-                  ),
-                ),
-                const SizedBox(width: AbraSpacing.md),
-                Expanded(
-                  child: PortalKpiCard(
-                    icon: Icons.navigation_outlined,
-                    value: '${kpis.running}',
-                    label: 'Running now',
-                    iconColor: AbraColors.tealDark,
-                  ),
-                ),
-                const SizedBox(width: AbraSpacing.md),
-                Expanded(
-                  child: PortalKpiCard(
-                    icon: Icons.person_off_outlined,
-                    value: '${kpis.noDriver}',
-                    label: 'Without a driver',
-                    iconColor: AbraColors.orangeDark,
-                  ),
-                ),
-              ],
-            ),
-          const SizedBox(height: AbraSpacing.xl),
-          // Toolbar Container
-          Container(
-            padding: const EdgeInsets.all(AbraSpacing.md),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(AbraRadius.lg),
-              border: Border.all(color: AbraColors.border),
-              boxShadow: AbraShadows.soft,
-            ),
-            child: Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                // Status Dropdown
-                SizedBox(
-                  width: 170,
-                  child: DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    initialValue: _statusFilter,
-                    decoration: const InputDecoration(
-                      labelText: 'Status',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'ALL', child: Text('All Statuses')),
-                      DropdownMenuItem(value: 'DRAFT', child: Text('Draft')),
-                      DropdownMenuItem(value: 'SCHEDULED', child: Text('Scheduled')),
-                      DropdownMenuItem(value: 'BOARDING', child: Text('Boarding')),
-                      DropdownMenuItem(value: 'IN_TRANSIT', child: Text('In Transit')),
-                      DropdownMenuItem(value: 'DELAYED', child: Text('Delayed')),
-                      DropdownMenuItem(value: 'ARRIVED', child: Text('Arrived')),
-                      DropdownMenuItem(value: 'CANCELLED', child: Text('Cancelled')),
-                    ],
-                    onChanged: (val) {
-                      if (val != null) setState(() => _statusFilter = val);
-                    },
-                  ),
-                ),
-                // When Dropdown
-                SizedBox(
-                  width: 150,
-                  child: DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    initialValue: _whenFilter,
-                    decoration: const InputDecoration(
-                      labelText: 'When',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'ALL', child: Text('All time')),
-                      DropdownMenuItem(value: 'up', child: Text('Upcoming')),
-                      DropdownMenuItem(value: 'today', child: Text('Today')),
-                      DropdownMenuItem(value: 'past', child: Text('Past')),
-                    ],
-                    onChanged: (val) {
-                      if (val != null) setState(() => _whenFilter = val);
-                    },
-                  ),
-                ),
-                // Search Input
-                SizedBox(
-                  width: 200,
-                  child: TextField(
-                    controller: _searchCtrl,
-                    decoration: InputDecoration(
-                      hintText: 'Search trips...',
-                      prefixIcon: const Icon(Icons.search, size: 18),
-                      isDense: true,
-                      border: const OutlineInputBorder(),
-                      suffixIcon: _searchCtrl.text.isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(Icons.clear, size: 16),
-                              onPressed: () {
-                                _searchCtrl.clear();
-                                setState(() {});
-                              },
-                            )
-                          : null,
-                    ),
-                    onSubmitted: (_) => setState(() {}),
-                  ),
-                ),
-                if (_statusFilter != 'ALL' || _whenFilter != 'ALL' || _searchCtrl.text.isNotEmpty)
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.clear, size: 16),
-                    label: const Text('Clear'),
-                    onPressed: () {
-                      _searchCtrl.clear();
-                      setState(() {
-                        _statusFilter = 'ALL';
-                        _whenFilter = 'ALL';
-                      });
-                    },
-                  ),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.download, size: 16),
-                  label: const Text('Export CSV'),
-                  onPressed: trips.isEmpty ? null : () => _exportCsv(trips),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: AbraSpacing.md),
+          const SizedBox(height: PortalListLayout.gap),
           // Table / Empty State Container
           Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(AbraRadius.lg),
-              border: Border.all(color: AbraColors.border),
-              boxShadow: AbraShadows.soft,
-            ),
+            decoration: PortalTableStyle.frame(context),
             child: trips.isEmpty
                 ? Padding(
                     padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
@@ -546,16 +449,15 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
                   )
                 : SizedBox(
                     width: double.infinity,
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: DataTable(
+                    child: PinnedActionsTable(
+                      table: DataTable(
                         headingTextStyle: const TextStyle(fontWeight: FontWeight.w700, color: AbraColors.textPrimary, fontSize: 13),
                         dataTextStyle: const TextStyle(color: AbraColors.textPrimary, fontSize: 13),
                         columns: const [
                           DataColumn(label: Text('Trip')),
                           DataColumn(label: Text('Departs')),
                           DataColumn(label: Text('Bus')),
-                          DataColumn(label: Text('Driver')),
+                          DataColumn(label: Text('Captain')),
                           DataColumn(label: Text('Booked')),
                           DataColumn(label: Text('Fare')),
                           DataColumn(label: Text('Status')),
@@ -618,13 +520,20 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
                                     ),
                                     PopupMenuButton<String>(
                                       onSelected: (val) {
+                                        if (val == 'edit') _editTrip(context, t);
                                         if (val == 'driver') _assignDriver(context, t);
+                                        if (val == 'bus') _changeBus(context, t);
                                         if (val == 'publish') _publishTrip(context, t);
                                         if (val == 'delay') _delayTrip(context, t);
                                         if (val == 'cancel') _cancelTrip(context, t);
                                       },
                                       itemBuilder: (_) => [
-                                        const PopupMenuItem(value: 'driver', child: Text('Assign Driver')),
+                                        // The server only allows a draft to be edited.
+                                        if (t.status == 'DRAFT')
+                                          const PopupMenuItem(value: 'edit', child: Text('Edit Trip')),
+                                        const PopupMenuItem(value: 'driver', child: Text('Assign Captain')),
+                                        if (_busCanChange(t))
+                                          const PopupMenuItem(value: 'bus', child: Text('Change Bus')),
                                         if (t.status == 'DRAFT')
                                           const PopupMenuItem(value: 'publish', child: Text('Publish')),
                                         if (t.status != 'CANCELLED' && t.status != 'ARRIVED') ...[
@@ -651,21 +560,237 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
     );
   }
 
+  static const _statusLabels = <String, String>{
+    'DRAFT': 'Draft',
+    'SCHEDULED': 'Scheduled',
+    'BOARDING': 'Boarding',
+    'IN_TRANSIT': 'In Transit',
+    'DELAYED': 'Delayed',
+    'ARRIVED': 'Arrived',
+    'CANCELLED': 'Cancelled',
+  };
+
+  static const _whenLabels = <String, String>{
+    'up': 'Upcoming',
+    'today': 'Today',
+    'past': 'Past',
+  };
+
+  /// Search, departure day, status, when, route and bus (all sent to the
+  /// server), ✕ Clear, then Export CSV and New trip.
+  Widget _filterBar(BuildContext context, List<ClientTripItem> trips) {
+    final routes = ref.watch(portalRouteOptionsProvider).value ?? const <FilterOption>[];
+    final buses = ref.watch(portalBusOptionsProvider).value ?? const <FilterOption>[];
+    return PortalFilterBar(
+      search: TextField(
+        controller: _searchCtrl,
+        decoration: portalSearchDecoration(
+          hint: 'Search trips...',
+          onClear: _searchCtrl.text.isNotEmpty
+              ? () {
+                  _searchCtrl.clear();
+                  setState(() {});
+                }
+              : null,
+        ),
+        onSubmitted: (_) => setState(() {}),
+      ),
+      filters: [
+        PortalFilter(
+          width: 160,
+          child: PortalDateField(
+            key: const Key('trips-departs-on'),
+            label: 'Departs on',
+            value: _travelDay,
+            onTap: () async {
+              final now = DateTime.now();
+              final picked = await showAbraDatePicker(
+                context: context,
+                initialDate: _travelDay ?? now,
+                firstDate: DateTime(now.year - 5),
+                lastDate: DateTime(now.year + 2, 12, 31),
+              );
+              if (picked != null) setState(() => _travelDay = picked);
+            },
+          ),
+        ),
+        PortalFilter(
+          child: DropdownButtonFormField<String>(
+            key: ValueKey('trips-status-$_statusFilter'),
+            isExpanded: true,
+            initialValue: _statusFilter,
+            decoration: portalFilterDecoration(label: 'Status'),
+            items: [
+              const DropdownMenuItem(value: 'ALL', child: Text('All Statuses')),
+              for (final e in _statusLabels.entries)
+                DropdownMenuItem(value: e.key, child: Text(e.value)),
+            ],
+            onChanged: (val) {
+              if (val != null) setState(() => _statusFilter = val);
+            },
+          ),
+        ),
+        PortalFilter(
+          width: 150,
+          child: DropdownButtonFormField<String>(
+            key: ValueKey('trips-when-$_whenFilter'),
+            isExpanded: true,
+            initialValue: _whenFilter,
+            decoration: portalFilterDecoration(label: 'When'),
+            items: [
+              const DropdownMenuItem(value: 'ALL', child: Text('All time')),
+              for (final e in _whenLabels.entries)
+                DropdownMenuItem(value: e.key, child: Text(e.value)),
+            ],
+            onChanged: (val) {
+              if (val != null) setState(() => _whenFilter = val);
+            },
+          ),
+        ),
+        PortalFilter(
+          width: 200,
+          child: DropdownButtonFormField<String?>(
+            key: ValueKey('trips-route-${routes.length}-$_routeId'),
+            isExpanded: true,
+            initialValue: _routeId,
+            decoration: portalFilterDecoration(label: 'Route'),
+            items: [
+              const DropdownMenuItem<String?>(value: null, child: Text('All routes')),
+              for (final r in routes)
+                DropdownMenuItem<String?>(value: r.id, child: Text(r.label, overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: (val) => setState(() => _routeId = val),
+          ),
+        ),
+        PortalFilter(
+          width: 170,
+          child: DropdownButtonFormField<String?>(
+            key: ValueKey('trips-bus-${buses.length}-$_busId'),
+            isExpanded: true,
+            initialValue: _busId,
+            decoration: portalFilterDecoration(label: 'Bus'),
+            items: [
+              const DropdownMenuItem<String?>(value: null, child: Text('All buses')),
+              for (final b in buses)
+                DropdownMenuItem<String?>(value: b.id, child: Text(b.label, overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: (val) => setState(() => _busId = val),
+          ),
+        ),
+      ],
+      onClear: () {
+        _searchCtrl.clear();
+        setState(() {
+          _statusFilter = 'ALL';
+          _whenFilter = 'ALL';
+          _routeId = null;
+          _busId = null;
+          _travelDay = null;
+        });
+      },
+      actions: [
+        OutlinedButton.icon(
+          icon: const Icon(Icons.download, size: 16),
+          label: const Text('Export Excel'),
+          onPressed: trips.isEmpty ? null : () => _exportCsv(trips),
+        ),
+        FilledButton.icon(
+          icon: const Icon(Icons.add, size: 16),
+          label: const Text('New trip'),
+          style: FilledButton.styleFrom(backgroundColor: AbraColors.blue),
+          onPressed: () => _showAddTripDialog(context),
+        ),
+      ],
+      chips: [
+        if (_searchCtrl.text.isNotEmpty) PortalFilterChipData('Search', _searchCtrl.text.trim()),
+        if (_travelDay != null) PortalFilterChipData('Departs on', PortalDateField.show(_travelDay!)),
+        if (_statusFilter != 'ALL') PortalFilterChipData('Status', _statusLabels[_statusFilter] ?? _statusFilter),
+        if (_whenFilter != 'ALL') PortalFilterChipData('When', _whenLabels[_whenFilter] ?? _whenFilter),
+        if (_routeId != null) PortalFilterChipData('Route', filterOptionLabel(routes, _routeId!)),
+        if (_busId != null) PortalFilterChipData('Bus', filterOptionLabel(buses, _busId!)),
+      ],
+    );
+  }
+
   Future<void> _publishTrip(BuildContext context, ClientTripItem trip) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     final l10n = AbraLocalizations.of(context);
     try {
       final client = ref.read(appDependenciesProvider).apiClient;
       await client.post('client/trips/${trip.id}/publish');
       _refresh();
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Published. Customers can book it now.')),
-      );
+      messenger.success('Published.', message: 'Customers can book it now.');
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(failureText(l10n, e)), backgroundColor: AbraColors.danger),
-      );
+      messenger.error(failureText(l10n, e));
     }
+  }
+
+  void _editTrip(BuildContext context, ClientTripItem trip) {
+    final dateCtrl = TextEditingController(text: trip.travelDate);
+    final timeCtrl = TextEditingController(text: trip.departureTime);
+    final fareCtrl = TextEditingController(
+      text: (trip.startingFarePaise / 100).toStringAsFixed(
+        trip.startingFarePaise % 100 == 0 ? 0 : 2,
+      ),
+    );
+    final messenger = AbraToast.of(context);
+    final l10n = AbraLocalizations.of(context);
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Edit ${trip.code}'),
+        content: SizedBox(
+          width: 440,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AbraDatePickerField(
+                fieldKey: const Key('edit-trip-date'),
+                labelText: 'Travel Date (YYYY-MM-DD)',
+                controller: dateCtrl,
+              ),
+              const SizedBox(height: 12),
+              AbraTimePickerField(
+                fieldKey: const Key('edit-trip-time'),
+                labelText: 'Departure Time (HH:MM)',
+                controller: timeCtrl,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const Key('edit-trip-fare'),
+                controller: fareCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Starting Fare (₹)', suffixText: 'per seat'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            key: const Key('edit-trip-save'),
+            onPressed: () async {
+              final nav = Navigator.of(ctx);
+              final fare = (double.tryParse(fareCtrl.text.trim()) ?? 0) * 100;
+              try {
+                await ref.read(appDependenciesProvider).apiClient.put('client/trips/${trip.id}', body: {
+                  'travelDate': dateCtrl.text.trim(),
+                  'departureTime': timeCtrl.text.trim(),
+                  'startingFarePaise': fare.round(),
+                });
+                nav.pop();
+                _refresh();
+                messenger.success('Trip updated.');
+              } catch (e) {
+                messenger.error(failureText(l10n, e));
+              }
+            },
+            child: const Text('Save trip'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _showTripDetail(BuildContext context, ClientTripItem trip) {
@@ -675,6 +800,7 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
         trip: trip,
         onRefresh: _refresh,
         onAssignDriver: () => _assignDriver(context, trip),
+        onChangeBus: () => _changeBus(context, trip),
         onDelay: () => _delayTrip(context, trip),
         onCancel: () => _cancelTrip(context, trip),
         onPublish: () => _publishTrip(context, trip),
@@ -685,7 +811,7 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
   void _delayTrip(BuildContext context, ClientTripItem trip) {
     final minCtrl = TextEditingController();
     final reasonCtrl = TextEditingController();
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
 
     showDialog<void>(
       context: context,
@@ -713,8 +839,8 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
               final mins = int.tryParse(minCtrl.text.trim()) ?? 0;
               final reason = reasonCtrl.text.trim();
               if (mins < 5 || mins > 720 || reason.isEmpty) {
-                messenger.showSnackBar(
-                  const SnackBar(content: Text('Enter minutes between 5 and 720, and a reason.')),
+                messenger.warning(
+                  'Enter minutes between 5 and 720, and a reason.',
                 );
                 return;
               }
@@ -727,13 +853,12 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
                 });
                 nav.pop();
                 _refresh();
-                messenger.showSnackBar(
-                  const SnackBar(content: Text('Delayed. Passengers and Abra were notified.')),
+                messenger.success(
+                  'Delayed.',
+                  message: 'Passengers and Abra were notified.',
                 );
               } catch (e) {
-                messenger.showSnackBar(
-                  SnackBar(content: Text('Failed to delay: $e'), backgroundColor: AbraColors.danger),
-                );
+                messenger.error('Failed to delay: $e');
               }
             },
             child: const Text('Delay and notify'),
@@ -745,7 +870,7 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
 
   void _cancelTrip(BuildContext context, ClientTripItem trip) {
     final reasonCtrl = TextEditingController();
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
 
     showDialog<void>(
       context: context,
@@ -781,9 +906,7 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
             onPressed: () async {
               final reason = reasonCtrl.text.trim();
               if (reason.isEmpty) {
-                messenger.showSnackBar(
-                  const SnackBar(content: Text('Cancellation reason is required.')),
-                );
+                messenger.warning('Cancellation reason is required.');
                 return;
               }
               final nav = Navigator.of(ctx);
@@ -792,13 +915,12 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
                 await client.post('client/trips/${trip.id}/cancel', body: {'reason': reason});
                 nav.pop();
                 _refresh();
-                messenger.showSnackBar(
-                  const SnackBar(content: Text('Cancelled. Refunds started, passengers notified.')),
+                messenger.success(
+                  'Cancelled.',
+                  message: 'Refunds started, passengers notified.',
                 );
               } catch (e) {
-                messenger.showSnackBar(
-                  SnackBar(content: Text('Failed to cancel: $e'), backgroundColor: AbraColors.danger),
-                );
+                messenger.error('Failed to cancel: $e');
               }
             },
             child: const Text('Cancel trip and refund'),
@@ -809,7 +931,7 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
   }
 
   void _assignDriver(BuildContext context, ClientTripItem trip) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       final client = ref.read(appDependenciesProvider).apiClient;
       final res = await client.get('client/crew', query: {'role': 'DRIVER', 'status': 'ACTIVE', 'pageSize': 100});
@@ -829,25 +951,25 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('Driver for ${trip.code}'),
+          title: Text('Captain for ${trip.code}'),
           content: SizedBox(
             width: 400,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Select a driver for this departure:', style: TextStyle(fontSize: 13, color: AbraColors.textSecondary)),
+                const Text('Select a captain for this departure:', style: TextStyle(fontSize: 13, color: AbraColors.textSecondary)),
                 const SizedBox(height: 12),
                 if (drivers.isEmpty)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 16),
-                    child: Text('No active drivers found. Add drivers in Crew management first.'),
+                    child: Text('No active captains found. Add captains in Crew management first.'),
                   )
                 else
                   for (final d in drivers)
                     ListTile(
                       leading: const Icon(Icons.person, color: AbraColors.blue),
-                      title: Text(d['name'] as String? ?? 'Driver'),
+                      title: Text(d['name'] as String? ?? 'Captain'),
                       subtitle: Text('${d['phone'] ?? ''} • DL: ${d['licenseNumber'] ?? d['licence'] ?? 'N/A'}'),
                       trailing: (trip.driver == d['name'])
                           ? const Icon(Icons.check, color: AbraColors.teal)
@@ -855,18 +977,14 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
                       onTap: () async {
                         final nav = Navigator.of(ctx);
                         try {
-                          await client.post('client/trips/${trip.id}/driver', body: {
+                          await client.post('client/trips/${trip.id}/crew', body: {
                             'driverId': d['id'],
                           });
                           nav.pop();
                           _refresh();
-                          messenger.showSnackBar(
-                            SnackBar(content: Text('${d['name']} assigned')),
-                          );
+                          messenger.success('${d['name']} assigned');
                         } catch (err) {
-                          messenger.showSnackBar(
-                            SnackBar(content: Text('Failed: $err'), backgroundColor: AbraColors.danger),
-                          );
+                          messenger.error('Failed: $err');
                         }
                       },
                     ),
@@ -879,33 +997,140 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
                 onPressed: () async {
                   final nav = Navigator.of(ctx);
                   try {
-                    await client.post('client/trips/${trip.id}/driver', body: {'driverId': null});
+                    // No driverId in the body removes the driver.
+                    await client.post('client/trips/${trip.id}/crew', body: <String, Object?>{});
                     nav.pop();
                     _refresh();
-                    messenger.showSnackBar(
-                      const SnackBar(content: Text('Driver removed')),
-                    );
+                    messenger.success('Captain removed');
                   } catch (err) {
-                    messenger.showSnackBar(
-                      SnackBar(content: Text('Failed: $err'), backgroundColor: AbraColors.danger),
-                    );
+                    messenger.error('Failed: $err');
                   }
                 },
-                child: const Text('Remove driver', style: TextStyle(color: AbraColors.danger)),
+                child: const Text('Remove captain', style: TextStyle(color: AbraColors.danger)),
               ),
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           ],
         ),
       );
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(content: Text('Could not load drivers: $e'), backgroundColor: AbraColors.danger),
-      );
+      messenger.error('Could not load captains: $e');
     }
   }
 
+  /// Another bus for a trip that is on sale and has not left yet. The server
+  /// checks that every sold or blocked seat exists on it and tells passengers.
+  Future<void> _changeBus(BuildContext context, ClientTripItem trip) async {
+    final messenger = AbraToast.of(context);
+    final l10n = AbraLocalizations.of(context);
+    void fail(Object error) => messenger.error(failureText(l10n, error));
+
+    final client = ref.read(appDependenciesProvider).apiClient;
+    final List<Map<String, dynamic>> buses = [];
+    try {
+      final res = await client.get('client/buses', query: {'pageSize': 100, 'status': 'ACTIVE'});
+      final data = res.data;
+      final rows = data is List
+          ? data
+          : (data is Map && data['items'] is List ? data['items'] as List : const <Object?>[]);
+      for (final row in rows) {
+        if (row is Map<String, dynamic> && row['id'] != trip.busId) buses.add(row);
+      }
+    } catch (error) {
+      fail(error);
+      return;
+    }
+    if (!context.mounted) return;
+
+    final reasonCtrl = TextEditingController();
+    String? busId;
+    bool saving = false;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('Change bus for ${trip.code}'),
+          content: SizedBox(
+            width: 400,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (buses.isEmpty)
+                  const Text('No other active bus found.')
+                else ...[
+                  const Text(
+                    'The new bus must have the same sold and blocked seat numbers. Passengers get a message.',
+                    style: TextStyle(fontSize: 13, color: AbraColors.textSecondary),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    key: const Key('change-bus-bus'),
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'New bus'),
+                    items: [
+                      for (final bus in buses)
+                        DropdownMenuItem(
+                          value: bus['id'] as String,
+                          child: Text(
+                            '${bus['registrationNumber'] ?? ''} ${bus['name'] ?? ''}'.trim(),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (value) => busId = value,
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    key: const Key('change-bus-reason'),
+                    controller: reasonCtrl,
+                    maxLength: 300,
+                    decoration: const InputDecoration(labelText: 'Reason'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            if (buses.isNotEmpty)
+              FilledButton(
+                key: const Key('change-bus-save'),
+                onPressed: saving
+                    ? null
+                    : () async {
+                        final reason = reasonCtrl.text.trim();
+                        if (busId == null || reason.isEmpty) {
+                          messenger.warning('Pick a bus and enter a reason.');
+                          return;
+                        }
+                        final nav = Navigator.of(ctx);
+                        setDialogState(() => saving = true);
+                        try {
+                          await client.post('client/trips/${trip.id}/bus', body: {
+                            'busId': busId,
+                            'reason': reason,
+                          });
+                          nav.pop();
+                          _refresh();
+                          messenger.success(
+                            'Bus changed.',
+                            message: 'Passengers are being told.',
+                          );
+                        } catch (error) {
+                          if (ctx.mounted) setDialogState(() => saving = false);
+                          fail(error);
+                        }
+                      },
+                child: const Text('Change bus'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showAddTripDialog(BuildContext context) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       final client = ref.read(appDependenciesProvider).apiClient;
       final routesRes = await client.get('client/routes', query: {'pageSize': 100});
@@ -936,10 +1161,8 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
       if (!context.mounted) return;
 
       if (routes.isEmpty || buses.isEmpty) {
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text('Please ensure you have at least one route and one active bus before adding a trip.'),
-          ),
+        messenger.warning(
+          'Please ensure you have at least one route and one active bus before adding a trip.',
         );
         return;
       }
@@ -987,14 +1210,14 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
                       },
                     ),
                     const SizedBox(height: 12),
-                    TextField(
+                    AbraDatePickerField(
+                      labelText: 'Travel Date (YYYY-MM-DD)',
                       controller: dateCtrl,
-                      decoration: const InputDecoration(labelText: 'Travel Date (YYYY-MM-DD)'),
                     ),
                     const SizedBox(height: 12),
-                    TextField(
+                    AbraTimePickerField(
+                      labelText: 'Departure Time (HH:MM)',
                       controller: timeCtrl,
-                      decoration: const InputDecoration(labelText: 'Departure Time (HH:MM)'),
                     ),
                     const SizedBox(height: 12),
                     TextField(
@@ -1031,18 +1254,11 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
                     });
                     nav.pop();
                     _refresh();
-                    messenger.showSnackBar(
-                      SnackBar(
-                        content: Text(publishImmediately ? 'Published. Customers can book it now.' : 'Trip created as draft.'),
-                      ),
+                    messenger.success(
+                      publishImmediately ? 'Published. Customers can book it now.' : 'Trip created as draft.',
                     );
                   } catch (err) {
-                    messenger.showSnackBar(
-                      SnackBar(
-                        content: Text(failureText(l10n, err)),
-                        backgroundColor: AbraColors.danger,
-                      ),
-                    );
+                    messenger.error(failureText(l10n, err));
                   }
                 },
                 child: const Text('Create trip'),
@@ -1052,20 +1268,23 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
         ),
       );
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(content: Text('Failed to prepare trip form: $e'), backgroundColor: AbraColors.danger),
-      );
+      messenger.error('Failed to prepare trip form: $e');
     }
   }
 }
 
 // ===== 4. TRIP DETAILS & SEATS DIALOG =====
 
+/// A bus can be swapped only while the trip is on sale and has not left.
+bool _busCanChange(ClientTripItem trip) =>
+    const {'SCHEDULED', 'BOARDING', 'DELAYED'}.contains(trip.status);
+
 class _TripDetailDialog extends ConsumerStatefulWidget {
   const _TripDetailDialog({
     required this.trip,
     required this.onRefresh,
     required this.onAssignDriver,
+    required this.onChangeBus,
     required this.onDelay,
     required this.onCancel,
     required this.onPublish,
@@ -1074,6 +1293,7 @@ class _TripDetailDialog extends ConsumerStatefulWidget {
   final ClientTripItem trip;
   final VoidCallback onRefresh;
   final VoidCallback onAssignDriver;
+  final VoidCallback onChangeBus;
   final VoidCallback onDelay;
   final VoidCallback onCancel;
   final VoidCallback onPublish;
@@ -1109,6 +1329,8 @@ class _TripDetailDialogState extends ConsumerState<_TripDetailDialog> {
           }
         }
       }
+      // The server lists seats in stored order, which can be jumbled (17, 18, 28, 27, 8…)
+      seats.sort((a, b) => compareSeatNumbers(a.seatNumber, b.seatNumber));
       setState(() {
         _seats = seats;
         _loadingSeats = false;
@@ -1144,7 +1366,7 @@ class _TripDetailDialogState extends ConsumerState<_TripDetailDialog> {
 
     if (confirm != true || !mounted) return;
 
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       final client = ref.read(appDependenciesProvider).apiClient;
       await client.post('client/trips/${widget.trip.id}/seats/block', body: {
@@ -1153,18 +1375,14 @@ class _TripDetailDialogState extends ConsumerState<_TripDetailDialog> {
       });
       await _loadSeats();
       widget.onRefresh();
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Seat(s) blocked.')),
-      );
+      messenger.success('Seat(s) blocked.');
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(content: Text('Failed: $e'), backgroundColor: AbraColors.danger),
-      );
+      messenger.error('Failed: $e');
     }
   }
 
   Future<void> _unblockSeat(ClientSeatItem seat) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       final client = ref.read(appDependenciesProvider).apiClient;
       await client.post('client/trips/${widget.trip.id}/seats/unblock', body: {
@@ -1172,13 +1390,9 @@ class _TripDetailDialogState extends ConsumerState<_TripDetailDialog> {
       });
       await _loadSeats();
       widget.onRefresh();
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Seat(s) unblocked.')),
-      );
+      messenger.success('Seat(s) unblocked.');
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(content: Text('Failed: $e'), backgroundColor: AbraColors.danger),
-      );
+      messenger.error('Failed: $e');
     }
   }
 
@@ -1220,12 +1434,13 @@ class _TripDetailDialogState extends ConsumerState<_TripDetailDialog> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   PortalStatusChip(status: t.status),
-                  const SizedBox(width: 10),
                   Text(dep, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  const SizedBox(width: 8),
                   Text('• ${t.bus} • ${t.busType}', style: const TextStyle(color: AbraColors.textSecondary)),
                 ],
               ),
@@ -1341,23 +1556,38 @@ class _TripDetailDialogState extends ConsumerState<_TripDetailDialog> {
                   padding: const EdgeInsets.all(12),
                   child: Text(l10n.text(PortalStrings.noSeatLayoutGenerated), style: const TextStyle(color: AbraColors.textSecondary)),
                 )
-              else ...[
-                if (hasUpper) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Text(l10n.text(PortalStrings.deckLower), style: const TextStyle(fontWeight: FontWeight.bold, color: AbraColors.textSecondary, fontSize: 12)),
-                  ),
-                ],
-                _buildDeckGrid(lowerSeats, l10n),
-                if (hasUpper && upperSeats.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Text(l10n.text(PortalStrings.deckUpper), style: const TextStyle(fontWeight: FontWeight.bold, color: AbraColors.textSecondary, fontSize: 12)),
-                  ),
-                  _buildDeckGrid(upperSeats, l10n),
-                ],
-              ],
+              else if (hasUpper && upperSeats.isNotEmpty) ...[
+                Wrap(
+                  spacing: 16,
+                  runSpacing: 16,
+                  crossAxisAlignment: WrapCrossAlignment.start,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Text(l10n.text(PortalStrings.deckLower), style: const TextStyle(fontWeight: FontWeight.bold, color: AbraColors.textSecondary, fontSize: 12)),
+                        ),
+                        _buildDeckGrid(lowerSeats, l10n, isUpper: false),
+                      ],
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Text(l10n.text(PortalStrings.deckUpper), style: const TextStyle(fontWeight: FontWeight.bold, color: AbraColors.textSecondary, fontSize: 12)),
+                        ),
+                        _buildDeckGrid(upperSeats, l10n, isUpper: true),
+                      ],
+                    ),
+                  ],
+                ),
+              ] else
+                _buildDeckGrid(lowerSeats, l10n, isUpper: false),
             ],
           ),
         ),
@@ -1368,16 +1598,35 @@ class _TripDetailDialogState extends ConsumerState<_TripDetailDialog> {
           icon: const Icon(Icons.download, size: 16),
           label: Text(l10n.text(PortalStrings.downloadManifest)),
           onPressed: () async {
-            final messenger = ScaffoldMessenger.of(context);
+            final messenger = AbraToast.of(context);
             try {
               // The passenger list counted by the server (GET client/trips/:id/manifest.pdf)
-              final bytes = await ref.read(appDependenciesProvider).apiClient.getBytes('client/trips/${t.id}/manifest.pdf');
-              downloadBytesFile('manifest-${t.code}.pdf', bytes, 'application/pdf');
+              final file = await ref.read(appDependenciesProvider).apiClient.getBytesWithHeaders('client/trips/${t.id}/manifest.pdf');
+              final headerName = RegExp(r'''filename="?([^";]+)"?''', caseSensitive: false)
+                  .firstMatch(file.headers['content-disposition'] ?? '')
+                  ?.group(1)
+                  ?.trim();
+              final code = t.code.replaceAll(RegExp(r'[^A-Za-z0-9-]'), '');
+              final safeCode = code.isNotEmpty && !RegExp(r'^[0-9a-fA-F]{24}$').hasMatch(code) ? code : '';
+              final day = t.travelDate.replaceAll(RegExp(r'[^0-9-]'), '');
+              final parts = <String>['manifest', if (safeCode.isNotEmpty) safeCode, if (day.isNotEmpty) day];
+              final fallback = '${parts.length > 1 ? parts.join('-') : 'manifest-trip'}.pdf';
+              final fileName = headerName != null && headerName.isNotEmpty ? headerName : fallback;
+              downloadBytesFile(fileName, file.bytes, 'application/pdf');
             } on Object {
-              messenger.showSnackBar(SnackBar(content: Text(l10n.text(PortalStrings.manifestDownloadError))));
+              messenger.error(l10n.text(PortalStrings.manifestDownloadError));
             }
           },
         ),
+        if (_busCanChange(t))
+          TextButton.icon(
+            icon: const Icon(Icons.swap_horiz, size: 16),
+            label: const Text('Change bus'),
+            onPressed: () {
+              Navigator.pop(context);
+              widget.onChangeBus();
+            },
+          ),
         if (t.status == 'DRAFT')
           FilledButton(
             onPressed: () {
@@ -1391,7 +1640,12 @@ class _TripDetailDialogState extends ConsumerState<_TripDetailDialog> {
     );
   }
 
-  Widget _buildDeckGrid(List<ClientSeatItem> seats, AbraLocalizations l10n) {
+  Widget _buildDeckGrid(
+    List<ClientSeatItem> seats,
+    AbraLocalizations l10n, {
+    required bool isUpper,
+  }) {
+    final useRealLayout = seats.isNotEmpty && seats.every((s) => s.hasLayout);
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -1400,111 +1654,218 @@ class _TripDetailDialogState extends ConsumerState<_TripDetailDialog> {
         borderRadius: BorderRadius.circular(AbraRadius.md),
       ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: AbraColors.border),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.drive_eta, size: 16, color: AbraColors.navy),
-                    const SizedBox(width: 4),
-                    Text(l10n.text(PortalStrings.busFront), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AbraColors.navy, letterSpacing: 0.5)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: seats.map((s) {
-              Color bg = Colors.white;
-              Color textCol = AbraColors.textPrimary;
-              Color borderCol = AbraColors.border;
-
-              if (s.status == 'BOOKED' || s.status == 'LOCKED') {
-                bg = AbraColors.blue;
-                textCol = Colors.white;
-                borderCol = AbraColors.blue;
-              } else if (s.status == 'BLOCKED') {
-                bg = AbraColors.orangeDark;
-                textCol = Colors.white;
-                borderCol = AbraColors.orangeDark;
-              } else if (s.status == 'LADIES_ONLY' || s.status == 'LADIES') {
-                bg = const Color(0xFFFCE4EC);
-                textCol = const Color(0xFFE91E63);
-                borderCol = const Color(0xFFE91E63);
-              }
-
-              final isSleeper = s.isSleeper;
-              final width = isSleeper ? 46.0 : 44.0;
-              final height = isSleeper ? 72.0 : 44.0;
-
-              return InkWell(
-                onTap: () {
-                  if (s.status == 'AVAILABLE') {
-                    _blockSeat(s);
-                  } else if (s.status == 'BLOCKED') {
-                    _unblockSeat(s);
-                  }
-                },
-                borderRadius: BorderRadius.circular(6),
-                child: Container(
-                  width: width,
-                  height: height,
+          if (!isUpper) ...[
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
-                    color: bg,
-                    border: Border.all(color: borderCol, width: 1.5),
-                    borderRadius: BorderRadius.circular(isSleeper ? 6 : 8),
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: AbraColors.border),
                   ),
-                  child: Stack(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (isSleeper)
-                        Positioned(
-                          top: 0,
-                          left: 0,
-                          right: 0,
-                          child: Container(
-                            height: 14,
-                            decoration: BoxDecoration(
-                              color: borderCol.withValues(alpha: 0.15),
-                              borderRadius: const BorderRadius.only(
-                                topLeft: Radius.circular(4),
-                                topRight: Radius.circular(4),
-                              ),
-                              border: Border(bottom: BorderSide(color: borderCol.withValues(alpha: 0.5))),
-                            ),
-                            alignment: Alignment.center,
-                            child: Text(l10n.text(PortalStrings.berthLabel), style: const TextStyle(fontSize: 7, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
-                          ),
-                        ),
-                      Center(
-                        child: Padding(
-                          padding: EdgeInsets.only(top: isSleeper ? 10 : 0),
-                          child: Text(
-                            s.seatNumber,
-                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: textCol),
-                          ),
+                      const Icon(Icons.drive_eta, size: 16, color: AbraColors.navy),
+                      const SizedBox(width: 4),
+                      Text(
+                        l10n.text(PortalStrings.busFront),
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          color: AbraColors.navy,
+                          letterSpacing: 0.5,
                         ),
                       ),
                     ],
                   ),
                 ),
-              );
-            }).toList(),
-          ),
+              ],
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (useRealLayout)
+            _buildStructuredLayout(seats, l10n)
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: seats.map((s) => _buildSeatTile(s, l10n)).toList(),
+            ),
         ],
+      ),
+    );
+  }
+
+  /// Renders the operator's exact row/column layout with walkway aisles and
+  /// distinct SLEEPER / SEMI_SLEEPER / SEAT shapes.
+  Widget _buildStructuredLayout(List<ClientSeatItem> seats, AbraLocalizations l10n) {
+    final maxRow = seats.map((s) => s.layoutRow!).reduce((a, b) => a > b ? a : b);
+    final maxCol = seats.map((s) => s.layoutColumn!).reduce((a, b) => a > b ? a : b);
+    final declaredCols = seats.map((s) => s.layoutColumns ?? 0).reduce((a, b) => a > b ? a : b);
+    final colCount = (maxCol + 1) > declaredCols ? (maxCol + 1) : declaredCols;
+    final aisleSet = <int>{for (final s in seats) ...s.aisleColumns};
+    final cells = <(int, int), ClientSeatItem>{
+      for (final s in seats) (s.layoutRow!, s.layoutColumn!): s,
+    };
+
+    const seatCellWidth = 48.0;
+    const aisleWidth = 24.0;
+    const colGap = 6.0;
+    const rowGap = 8.0;
+
+    double heightOf(ClientSeatItem s) => s.isSleeper ? 72.0 : (s.isSemiSleeper ? 56.0 : 44.0);
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var row = 0; row <= maxRow; row++) ...[
+            if (row > 0) const SizedBox(height: rowGap),
+            Builder(
+              builder: (_) {
+                final rowSeats = [
+                  for (var col = 0; col < colCount; col++)
+                    if (cells[(row, col)] != null) cells[(row, col)]!,
+                ];
+                final rowHeight = rowSeats.isEmpty
+                    ? 24.0
+                    : rowSeats.map(heightOf).reduce((a, b) => a > b ? a : b);
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (var col = 0; col < colCount; col++) ...[
+                      if (col > 0) const SizedBox(width: colGap),
+                      if (aisleSet.contains(col))
+                        SizedBox(width: aisleWidth, height: rowHeight)
+                      else if (cells[(row, col)] != null)
+                        SizedBox(
+                          width: seatCellWidth,
+                          height: rowHeight,
+                          child: Align(
+                            alignment: Alignment.topCenter,
+                            child: _buildSeatTile(cells[(row, col)]!, l10n),
+                          ),
+                        )
+                      else
+                        SizedBox(width: seatCellWidth, height: rowHeight),
+                    ],
+                  ],
+                );
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSeatTile(ClientSeatItem s, AbraLocalizations l10n) {
+    Color bg = Colors.white;
+    Color textCol = AbraColors.textPrimary;
+    Color borderCol = AbraColors.border;
+
+    if (s.status == 'BOOKED' || s.status == 'LOCKED') {
+      bg = AbraColors.blue;
+      textCol = Colors.white;
+      borderCol = AbraColors.blue;
+    } else if (s.status == 'BLOCKED') {
+      bg = AbraColors.orangeDark;
+      textCol = Colors.white;
+      borderCol = AbraColors.orangeDark;
+    } else if (s.status == 'LADIES_ONLY' || s.status == 'LADIES' || s.reservedForLadies) {
+      bg = const Color(0xFFFCE4EC);
+      textCol = const Color(0xFFE91E63);
+      borderCol = const Color(0xFFE91E63);
+    }
+
+    final isSleeper = s.isSleeper;
+    final isSemi = s.isSemiSleeper;
+    final width = isSleeper ? 48.0 : 44.0;
+    final height = isSleeper ? 72.0 : (isSemi ? 56.0 : 44.0);
+    final typeHint = isSleeper ? 'Sleeper' : (isSemi ? 'Semi-sleeper' : 'Seat');
+
+    return Tooltip(
+      message: 'Seat ${s.seatNumber} · $typeHint · ${s.status}',
+      child: InkWell(
+        key: Key('trip-seat-${s.seatNumber}'),
+        onTap: () {
+          if (s.status == 'AVAILABLE') {
+            _blockSeat(s);
+          } else if (s.status == 'BLOCKED') {
+            _unblockSeat(s);
+          }
+        },
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          width: width,
+          height: height,
+          decoration: BoxDecoration(
+            color: bg,
+            border: Border.all(color: borderCol, width: 1.5),
+            borderRadius: BorderRadius.circular(isSleeper ? 6 : 8),
+          ),
+          child: Stack(
+            children: [
+              if (isSleeper)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: Container(
+                    height: 14,
+                    decoration: BoxDecoration(
+                      color: borderCol.withValues(alpha: 0.15),
+                      borderRadius: const BorderRadius.only(
+                        topLeft: Radius.circular(4),
+                        topRight: Radius.circular(4),
+                      ),
+                      border: Border(bottom: BorderSide(color: borderCol.withValues(alpha: 0.5))),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      l10n.text(PortalStrings.berthLabel),
+                      style: const TextStyle(fontSize: 7, fontWeight: FontWeight.w700, letterSpacing: 0.5),
+                    ),
+                  ),
+                ),
+              if (isSemi)
+                Positioned(
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  child: Container(
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: borderCol.withValues(alpha: 0.15),
+                      borderRadius: const BorderRadius.only(
+                        bottomLeft: Radius.circular(6),
+                        bottomRight: Radius.circular(6),
+                      ),
+                    ),
+                  ),
+                ),
+              Center(
+                child: Padding(
+                  padding: EdgeInsets.only(top: isSleeper ? 10 : 0, bottom: isSemi ? 4 : 0),
+                  child: Text(
+                    s.seatNumber,
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: textCol),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

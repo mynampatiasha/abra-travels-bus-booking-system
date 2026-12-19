@@ -106,14 +106,14 @@ export const MESSAGE_TEMPLATES: Partial<Record<MessageKind, TemplateDef>> = {
       ],
     }),
   },
-  TRIP_REMINDER: {
+  TRAVEL_REMINDER: {
     email: (vars) => ({
       subject: `Your trip is coming up: ${v(vars, 'pnr')}`,
       heading: 'Your trip is coming up',
       intro: `A reminder for your trip on ${v(vars, 'route')}.`,
       rows: [
         row('Booking reference (PNR)', v(vars, 'pnr')),
-        row('Departure', v(vars, 'departureText')),
+        row('Departure', v(vars, 'departureText', v(vars, 'departureTime'))),
         row('Boarding point', v(vars, 'boardingPoint')),
         row('Seats', v(vars, 'seatsText')),
       ],
@@ -121,7 +121,7 @@ export const MESSAGE_TEMPLATES: Partial<Record<MessageKind, TemplateDef>> = {
         'Please reach the boarding point 15 minutes early and keep your ticket and a photo ID with you.',
     }),
   },
-  FEEDBACK_REQUEST: {
+  TRIP_FEEDBACK: {
     email: (vars) => ({
       subject: 'How was your trip?',
       heading: 'How was your trip?',
@@ -131,13 +131,175 @@ export const MESSAGE_TEMPLATES: Partial<Record<MessageKind, TemplateDef>> = {
         'Open the Abra Travels app, go to My trips and rate this journey. It takes less than a minute.',
     }),
   },
-  SUPPORT_REPLY: {
+  SUPPORT_REPLIED: {
     email: (vars) => ({
-      subject: `Reply to your support request ${v(vars, 'ticketNumber', '')}`.trim(),
+      subject: `Reply to your support request ${v(vars, 'ticketRef', '')}`.trim(),
       heading: 'We have replied to your request',
       intro: v(vars, 'replyText', 'Our team has answered your support request.'),
-      rows: [row('Request', v(vars, 'ticketNumber'))],
+      rows: [row('Request', v(vars, 'ticketRef')), row('Subject', v(vars, 'subject'))],
       footnote: 'You can see the whole conversation and reply in the app, under Support.',
+    }),
+  },
+};
+
+
+/**
+ * Designs picked by the template's own key. They win over the kind's design, so a trip message to
+ * an operator or a driver does not read like the one a passenger gets (several templates share
+ * the kinds TRIP_CANCELLED, TRIP_DELAYED and SOS_ALERT).
+ */
+export const TEMPLATE_DESIGNS: Readonly<Record<string, TemplateDef>> = {
+  support_received: {
+    email: (vars) => ({
+      subject: `We have your request ${v(vars, 'ticketRef', '')}`.trim(),
+      heading: 'We have received your request',
+      intro: `Hello ${v(vars, 'contactName', 'there')}, our team will reply soon.`,
+      rows: [row('Request', v(vars, 'ticketRef')), row('Subject', v(vars, 'subject'))],
+      footnote: 'You can follow your ticket in the app, under Support.',
+    }),
+  },
+  trip_started: {
+    email: (vars) => ({
+      subject: `Your bus has started: ${v(vars, 'pnr')}`,
+      heading: 'Your bus has started',
+      intro: `Hello ${v(vars, 'contactName', 'there')}, your journey on ${v(vars, 'route')} has begun.`,
+      rows: [
+        row('Booking reference (PNR)', v(vars, 'pnr')),
+        row('Route', v(vars, 'route')),
+        row('Bus', v(vars, 'busRegistration')),
+      ],
+      footnote: 'You can follow the bus live in the Abra Travels app. Have a safe journey.',
+    }),
+  },
+  trip_cancelled: {
+    email: (vars) => ({
+      subject: `Trip cancelled: ${v(vars, 'pnr')}`,
+      heading: 'Your trip is cancelled',
+      intro: `We are sorry. The operator cancelled your trip on ${v(vars, 'route')}.`,
+      rows: [
+        row('Booking reference (PNR)', v(vars, 'pnr')),
+        row('Route', v(vars, 'route')),
+        row('Departure', v(vars, 'departureText')),
+        row('Refund started', v(vars, 'refundAmountText')),
+      ],
+      footnote: 'The refund goes back to the account you paid from. Contact support if you need help.',
+    }),
+  },
+  bus_changed: {
+    email: (vars) => ({
+      subject: `Bus changed for your trip: ${v(vars, 'pnr')}`,
+      heading: 'Your bus has changed',
+      intro: `Hello ${v(vars, 'contactName', 'there')}, there is a new bus for your trip. Your updated ticket is attached as a PDF.`,
+      rows: [
+        row('Booking reference (PNR)', v(vars, 'pnr')),
+        row('New bus', v(vars, 'busRegistration')),
+        row('Bus type', v(vars, 'busTypeLabel')),
+        row('Seats', v(vars, 'seatsText')),
+        row('Departure', v(vars, 'departureText')),
+      ],
+      footnote: 'Please check the new bus details before boarding.',
+    }),
+  },
+  trip_published_operator: {
+    email: (vars) => ({
+      subject: `Trip published: ${v(vars, 'route')}`,
+      heading: 'Your trip is published',
+      intro: `Hello ${v(vars, 'operatorName', 'there')}, your trip is open for bookings.`,
+      rows: [
+        row('Route', v(vars, 'route')),
+        row('Departure', v(vars, 'departureText')),
+        row('Bus', v(vars, 'busRegistration')),
+      ],
+    }),
+  },
+  driver_assigned_operator: {
+    email: (vars) => ({
+      subject: `Driver assigned: ${v(vars, 'driverName')}`,
+      heading: 'Driver assigned to a trip',
+      intro: `${v(vars, 'driverName')} is the driver for this trip.`,
+      rows: [
+        row('Route', v(vars, 'route')),
+        row('Departure', v(vars, 'departureText')),
+        row('Bus', v(vars, 'busRegistration')),
+      ],
+    }),
+  },
+  driver_assigned_driver: {
+    email: (vars) => ({
+      subject: `Trip assigned: ${v(vars, 'route')}`,
+      heading: 'You have a new trip',
+      intro: `Hello ${v(vars, 'driverName', 'there')}, you are assigned to a trip.`,
+      rows: [
+        row('Route', v(vars, 'route')),
+        row('Departure', v(vars, 'departureText')),
+        row('Bus', v(vars, 'busRegistration')),
+      ],
+      footnote: 'Please report 30 minutes early and complete the pre-trip checklist in the driver app.',
+    }),
+  },
+  trip_delayed_operator: {
+    email: (vars) => ({
+      subject: `Trip delayed: ${v(vars, 'route')}`,
+      heading: 'A trip is delayed',
+      intro: 'A delay was recorded for one of your trips. Passengers have been told.',
+      rows: [
+        row('Route', v(vars, 'route')),
+        row('Departure', v(vars, 'departureText')),
+        row('Delay', `${v(vars, 'minutes')} minutes`),
+        row('Reason', v(vars, 'reason')),
+      ],
+    }),
+  },
+  trip_delayed_driver: {
+    email: (vars) => ({
+      subject: `Delay recorded: ${v(vars, 'route')}`,
+      heading: 'Delay recorded for your trip',
+      intro: `Hello ${v(vars, 'driverName', 'there')}, a delay is recorded for your trip.`,
+      rows: [
+        row('Route', v(vars, 'route')),
+        row('Delay', `${v(vars, 'minutes')} minutes`),
+        row('Reason', v(vars, 'reason')),
+      ],
+      footnote: 'Drive safely and keep your status updated in the driver app.',
+    }),
+  },
+  trip_cancelled_operator: {
+    email: (vars) => ({
+      subject: `Trip cancelled: ${v(vars, 'route')}`,
+      heading: 'Trip cancelled',
+      intro: 'The trip below is cancelled. Passenger refunds start automatically.',
+      rows: [
+        row('Route', v(vars, 'route')),
+        row('Departure', v(vars, 'departureText')),
+        row('Reason', v(vars, 'reason')),
+      ],
+    }),
+  },
+  trip_cancelled_driver: {
+    email: (vars) => ({
+      subject: `Trip cancelled: ${v(vars, 'route')}`,
+      heading: 'Your trip is cancelled',
+      intro: `Hello ${v(vars, 'driverName', 'there')}, your assigned trip is cancelled.`,
+      rows: [
+        row('Route', v(vars, 'route')),
+        row('Departure', v(vars, 'departureText')),
+        row('Reason', v(vars, 'reason')),
+      ],
+      footnote: 'Please check your driver app for your updated schedule.',
+    }),
+  },
+  sos_safety_team: {
+    email: (vars) => ({
+      subject: `SOS alert ${v(vars, 'alertNumber')}`,
+      heading: 'SOS alert: act now',
+      intro: `${v(vars, 'customerName', 'A passenger')} raised an SOS alert.`,
+      rows: [
+        row('Alert', v(vars, 'alertNumber')),
+        row('Bus', v(vars, 'busRegistration')),
+        row('Route', v(vars, 'route')),
+        row('Live location', v(vars, 'trackingUrl')),
+      ],
+      footnote: 'Open the Abra admin app and respond now.',
     }),
   },
 };
@@ -191,8 +353,12 @@ export interface RenderedEmail {
 }
 
 /** The email for [kind] with its values, or null when the kind has no template (the plain words are used then). */
-export function renderEmail(kind: MessageKind, vars: MessageVars): RenderedEmail | null {
-  const def = MESSAGE_TEMPLATES[kind];
+export function renderEmail(
+  kind: MessageKind,
+  vars: MessageVars,
+  templateKey?: string,
+): RenderedEmail | null {
+  const def = (templateKey ? TEMPLATE_DESIGNS[templateKey] : undefined) ?? MESSAGE_TEMPLATES[kind];
   if (!def) return null;
   const parts = def.email(vars);
   const text = [

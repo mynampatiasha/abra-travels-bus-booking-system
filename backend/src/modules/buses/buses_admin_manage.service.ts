@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { OutboxService } from '../../events/outbox.service';
 import { InjectConnection } from '@nestjs/mongoose';
 import { type Connection, Types } from 'mongoose';
 import { ApiException } from '../../common/errors/api-exception';
@@ -55,6 +56,8 @@ export class BusesAdminManageService {
     private readonly documentsService: BusDocumentsClientManageService,
     private readonly changes: AuditedChangeRunner,
     @InjectConnection() private readonly connection: Connection,
+    /** Absent in unit tests: the change is then made without telling anyone. */
+    @Optional() private readonly outbox?: OutboxService,
   ) {}
 
   async list(query: BusListQueryDto): Promise<PaginatedResult<AdminBusView>> {
@@ -292,11 +295,27 @@ export class BusesAdminManageService {
         action: 'catalogue.status-changed',
         entityType: 'bus',
         before: { count: buses.length },
-        apply: async () => {
+        apply: async (session) => {
           await this.connection.collection('buses').updateMany(
             { _id: { $in: buses.map((b) => b._id) } },
             { $set: { status: 'MAINTENANCE', statusReason: input.reason ?? 'Bulk maintenance' } },
+            { session },
           );
+          for (const bus of buses) {
+            await this.outbox?.record(
+              {
+                type: 'bus.maintenance-started',
+                aggregateType: 'bus',
+                aggregateId: bus._id.toHexString(),
+                payload: {
+                  busId: bus._id.toHexString(),
+                  operatorId: bus.operatorId.toHexString(),
+                  busRegistration: bus.registrationNumber,
+                },
+              },
+              session,
+            );
+          }
           const first = buses[0];
           return { _id: first ? first._id : new Types.ObjectId() };
         },

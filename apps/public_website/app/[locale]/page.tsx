@@ -15,13 +15,15 @@ interface PageProps {
 
 export async function generateMetadata(props: PageProps): Promise<Metadata> {
   const params = await props.params;
-  return buildPageMetadata({
+  const metadata = buildPageMetadata({
     title: 'Book bus tickets the easy way',
     description:
       'Book bus tickets between cities in South India. Compare verified operators, timings and fares, and track your bus live.',
     path: '/',
     locale: params.locale,
   });
+  // The home page tab shows the company name only
+  return { ...metadata, title: 'Abra Travels' };
 }
 
 export default async function LocalizedHomePage(props: PageProps) {

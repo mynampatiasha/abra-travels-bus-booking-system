@@ -214,9 +214,7 @@ class _AdminBannersPageState extends ConsumerState<AdminBannersPage> {
     final api = ref.read(bannersApiProvider);
     final repository = ref.read(catalogueRepositoryProvider);
 
-    void toast(String text) => ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(text)));
+    void toast(String text) => AbraToast.success(context, text);
 
     void reload() => ref.invalidate(resourceListProvider);
 
@@ -310,29 +308,25 @@ class _AdminBannersPageState extends ConsumerState<AdminBannersPage> {
       String doneKey, {
       Future<void> Function(JsonMap banner)? undo,
     }) => RowAction(labelKey, icon, (context, banner) async {
-      final messenger = ScaffoldMessenger.of(context);
+      final messenger = AbraToast.of(context);
       try {
         await run(banner);
       } on Object catch (error) {
-        messenger.showSnackBar(
-          SnackBar(content: Text(failureText(l10n, error))),
-        );
+        messenger.error(failureText(l10n, error));
         return false;
       }
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(l10n.text(doneKey)),
-          duration: deleteUndoTime,
-          action: undo == null
-              ? null
-              : SnackBarAction(
-                  label: l10n.text(AdminStrings.deleteUndo),
-                  onPressed: () async {
-                    await undo(banner);
-                    reload();
-                  },
-                ),
-        ),
+      messenger.success(
+        l10n.text(doneKey),
+        action: undo == null
+            ? null
+            : AbraToastAction(
+                label: l10n.text(AdminStrings.deleteUndo),
+                onPressed: () async {
+                  await undo(banner);
+                  reload();
+                },
+              ),
+        duration: deleteUndoTime,
       );
       return true;
     });
@@ -1466,7 +1460,7 @@ class BannerPreview extends StatelessWidget {
                 fit: BoxFit.cover,
                 errorBuilder: (context, _, _) => const SizedBox.shrink(),
               ),
-            const DecoratedBox(
+            if (colourStyle != 'NONE') const DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.centerLeft,

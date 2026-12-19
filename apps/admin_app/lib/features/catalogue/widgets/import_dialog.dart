@@ -189,6 +189,11 @@ class _ImportDialogState extends State<_ImportDialog> {
             return (null, '${field.key} must be a date (YYYY-MM-DD)');
           }
           values[field.key] = raw;
+        case TimeSpec():
+          if (parseAbraTime24(raw) == null) {
+            return (null, '${field.key} must be a 24h time (HH:mm)');
+          }
+          values[field.key] = raw;
         case RefSpec() || RowsSpec():
           break;
       }

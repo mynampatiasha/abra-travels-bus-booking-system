@@ -15,6 +15,7 @@ import '../controllers/trip_search_controller.dart';
 import '../controllers/trip_selection_controller.dart';
 import '../models/discovery_models.dart';
 import '../widgets/discovery_text.dart';
+import '../widgets/shine_price.dart';
 
 /// One trip: bus, timings, fare, boarding and dropping points. Loaded from
 /// the backend every time it opens. Open to guests; the boarding and
@@ -110,7 +111,7 @@ class _TripDetails extends ConsumerWidget {
     final text = DiscoveryText(l10n);
     final textTheme = Theme.of(context).textTheme;
     final later = text.arrivesLater(trip);
-    final onBrand = textTheme.bodyMedium?.copyWith(color: AbraColors.white);
+    final onBrand = textTheme.bodySmall?.copyWith(color: AbraColors.white);
     final travelDate = DateTime.tryParse(trip.travelDate);
 
     return AbraPageContainer(
@@ -134,7 +135,7 @@ class _TripDetails extends ConsumerWidget {
                     children: <Widget>[
                       Text(
                         trip.operator.name,
-                        style: textTheme.titleLarge?.copyWith(
+                        style: textTheme.titleMedium?.copyWith(
                           color: AbraColors.white,
                         ),
                       ),
@@ -231,12 +232,7 @@ class _TripDetails extends ConsumerWidget {
                     spacing: AbraSpacing.md,
                     runSpacing: AbraSpacing.sm,
                     children: <Widget>[
-                      Text(
-                        text.fareFrom(trip),
-                        style: textTheme.headlineSmall?.copyWith(
-                          color: AbraColors.blueDark,
-                        ),
-                      ),
+                      ShinePrice(text.fareFrom(trip)),
                       AbraStatusBadge(
                         label: text.seats(trip),
                         icon: trip.isSoldOut
@@ -340,7 +336,7 @@ class _TimeAndPlace extends StatelessWidget {
           Text(
             time,
             textAlign: align,
-            style: textTheme.titleLarge?.copyWith(color: AbraColors.white),
+            style: textTheme.titleMedium?.copyWith(color: AbraColors.white),
           ),
           Text(
             place,

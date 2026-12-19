@@ -34,7 +34,7 @@ export class SosDriverController {
     @Body() body: RaiseDriverSosDto,
   ) {
     if (actor.userType !== 'DRIVER') {
-      throw new ApiException('PERMISSION_DENIED', 'Only drivers can raise driver SOS.');
+      throw new ApiException('PERMISSION_DENIED', 'Only captains can raise captain SOS.');
     }
     return this.sosService.raiseDriverSos(actor, body);
   }

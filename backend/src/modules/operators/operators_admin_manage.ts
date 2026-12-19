@@ -324,5 +324,6 @@ export class OperatorsAdminController {
   ],
   controllers: [OperatorsAdminExportController, OperatorsAdminController],
   providers: [OperatorsAdminService, OperatorNotificationHandler, BankAccountCheckService],
+  exports: [OperatorsAdminService],
 })
 export class OperatorsAdminModule {}

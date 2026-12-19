@@ -1,4 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { TicketsCustomerService } from '../tickets/tickets_customer.service';
 import { ABRA_LOGO_PNG_BASE64 } from '../tickets/ticket_logo';
 import { CUSTOMER_MESSAGE_TEMPLATES } from '../notification-templates/customer_message_templates';
 import { EMAIL_LOGO_CID, renderEmail } from './message_templates';
@@ -36,11 +38,13 @@ export const MESSAGE_KINDS = [
   'PAYMENT_FAILED',
   'TRIP_DELAYED',
   'BOARDING_STARTED',
+  'TRIP_STARTED',
   'TRAVEL_REMINDER',
   'TRIP_CANCELLED',
   'BUS_CHANGED',
   'TRIP_FEEDBACK',
   'SUPPORT_REPLIED',
+  'SUPPORT_RECEIVED',
   'SOS_ALERT',
   'TRIP_SHARED',
   'ANNOUNCEMENT',
@@ -65,6 +69,10 @@ export type MessageStatus = (typeof MESSAGE_STATUSES)[number];
 export const MESSAGE_DIRECTIONS = ['OUTBOUND', 'INBOUND'] as const;
 export type MessageDirection = (typeof MESSAGE_DIRECTIONS)[number];
 
+/** What WhatsApp reports after accepting a message (its webhook). */
+export const DELIVERY_STATUSES = ['SENT', 'DELIVERED', 'READ', 'FAILED'] as const;
+export type DeliveryStatus = (typeof DELIVERY_STATUSES)[number];
+
 export interface Message {
   channel: MessageChannel;
   /** Absent on rows written before inbound messages existed: those are OUTBOUND. */
@@ -84,8 +92,10 @@ export interface Message {
   templateButtonParameter?: string;
   /** A WhatsApp free-text reply (inside the 24-hour window), not a template. */
   freeText?: boolean;
-  /** Meta's id of an inbound WhatsApp message. */
+  /** Meta's id of a WhatsApp message, received or sent. */
   providerMessageId?: string;
+  /** The latest delivery report for a message we sent; empty until WhatsApp sends one. */
+  deliveryStatus?: DeliveryStatus | null;
   bookingId?: Types.ObjectId;
   /** The domain event behind the message; with channel and address it makes sending safe to repeat. */
   eventId?: string;
@@ -116,6 +126,7 @@ export const messageSchema = new Schema<Message>(
     templateButtonParameter: { type: String, maxlength: 200 },
     freeText: { type: Boolean },
     providerMessageId: { type: String, maxlength: 200 },
+    deliveryStatus: { type: String, enum: [...DELIVERY_STATUSES, null] },
     bookingId: { type: Schema.Types.ObjectId },
     eventId: { type: String, maxlength: 120 },
     status: { type: String, enum: MESSAGE_STATUSES, required: true, default: 'QUEUED' },
@@ -131,6 +142,10 @@ export const messageSchema = new Schema<Message>(
 messageSchema.index({ createdAt: -1 });
 messageSchema.index({ userId: 1, createdAt: -1 });
 messageSchema.index({ bookingId: 1 });
+messageSchema.index(
+  { providerMessageId: 1 },
+  { partialFilterExpression: { providerMessageId: { $type: 'string' } } },
+);
 messageSchema.index(
   { eventId: 1, channel: 1, address: 1 },
   { unique: true, partialFilterExpression: { eventId: { $type: 'string' } } },
@@ -149,17 +164,21 @@ export interface MessageView {
   subject: string;
   body: string;
   status: MessageStatus;
+  /** WhatsApp's own report: whether the message reached the phone. Null until reported. */
+  deliveryStatus: DeliveryStatus | null;
   /** Why it was not sent, in words for people. Empty when it was sent. */
   detail: string | null;
   attempts: number;
   bookingId: string | null;
+  /** The booking's PNR, which screens show in place of the booking id. */
+  pnr: string | null;
   sentAt: string | null;
   resendOfId: string | null;
 }
 
 type StoredMessage = Message & { _id: Types.ObjectId; createdAt: Date };
 
-export function toMessageView(message: StoredMessage): MessageView {
+export function toMessageView(message: StoredMessage, pnr: string | null = null): MessageView {
   return {
     id: message._id.toHexString(),
     at: message.createdAt.toISOString(),
@@ -171,9 +190,11 @@ export function toMessageView(message: StoredMessage): MessageView {
     subject: message.subject,
     body: message.body,
     status: message.status,
+    deliveryStatus: message.deliveryStatus ?? null,
     detail: message.detail ?? null,
     attempts: message.attempts,
     bookingId: message.bookingId ? message.bookingId.toHexString() : null,
+    pnr,
     sentAt: message.sentAt ? message.sentAt.toISOString() : null,
     resendOfId: message.resendOf ? message.resendOf.toHexString() : null,
   };
@@ -230,6 +251,12 @@ interface DeliveryExtras {
 
 const escapeHtml = (text: string): string =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+/** Whether the template carries the ticket PDF (its WhatsApp header). */
+const needsTicketPdf = (templateKey: string | undefined): boolean =>
+  CUSTOMER_MESSAGE_TEMPLATES.some(
+    (template) => template.key === templateKey && 'document' in template && template.document,
+  );
 
 /** WhatsApp template parameters cannot hold line breaks, tabs or long runs of spaces. */
 const forTemplate = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 900);
@@ -380,6 +407,10 @@ export class MessageSenderService {
             status: outcome.status,
             detail: outcome.detail ?? null,
             lastAttemptAt: now,
+            // A new attempt has a new id; the old report no longer describes it
+            ...(outcome.providerMessageId
+              ? { providerMessageId: outcome.providerMessageId, deliveryStatus: null }
+              : {}),
             ...(outcome.status === 'SENT' ? { sentAt: now } : {}),
           },
           $inc: { attempts: 1 },
@@ -391,16 +422,66 @@ export class MessageSenderService {
     return toMessageView(updated ?? { ...record, status: outcome.status });
   }
 
+  /**
+   * Records WhatsApp's delivery report for a message we sent. Reports can arrive out of order, so
+   * a later stage is never replaced by an earlier one. A failure marks the message FAILED with
+   * Meta's error code, so it shows in the message log and can be resent.
+   */
+  async applyDeliveryReport(report: {
+    providerMessageId: string;
+    status: DeliveryStatus;
+    errorCode?: number | undefined;
+  }): Promise<boolean> {
+    const replaceable: Record<DeliveryStatus, Array<DeliveryStatus | null>> = {
+      SENT: [null],
+      DELIVERED: [null, 'SENT'],
+      READ: [null, 'SENT', 'DELIVERED'],
+      FAILED: [null, 'SENT'],
+    };
+    const failed = report.status === 'FAILED';
+    const detail = failed
+      ? `WhatsApp could not deliver it (error ${report.errorCode ?? 'unknown'}).`
+      : null;
+    const updated = await this.model
+      .findOneAndUpdate(
+        {
+          providerMessageId: report.providerMessageId.slice(0, 200),
+          channel: 'WHATSAPP',
+          direction: { $ne: 'INBOUND' },
+          deliveryStatus: { $in: replaceable[report.status] },
+        },
+        {
+          $set: {
+            deliveryStatus: report.status,
+            ...(failed ? { status: 'FAILED', detail } : {}),
+          },
+        },
+        { new: true },
+      )
+      .lean<StoredMessage>()
+      .exec();
+    if (updated && failed) {
+      this.logger.warn({ messageId: updated._id.toHexString() }, detail);
+    }
+    return updated !== null;
+  }
+
   private async deliver(
     record: StoredMessage,
     extras: DeliveryExtras,
-  ): Promise<{ status: Exclude<MessageStatus, 'QUEUED'>; detail?: string }> {
+  ): Promise<{
+    status: Exclude<MessageStatus, 'QUEUED'>;
+    detail?: string;
+    providerMessageId?: string | undefined;
+  }> {
     try {
       if (record.channel === 'PUSH') {
         return { status: 'SENT' };
       }
       if (record.channel === 'EMAIL') {
-        const branded = extras.variables ? renderEmail(record.kind, extras.variables) : null;
+        const branded = extras.variables
+          ? renderEmail(record.kind, extras.variables, record.templateKey)
+          : null;
         const text = extras.privateBody ?? record.body;
         await this.email.send({
           to: record.address,
@@ -442,8 +523,8 @@ export class MessageSenderService {
         if (!this.whatsApp.sendText) {
           return { status: 'SKIPPED', detail: 'This WhatsApp provider cannot send replies.' };
         }
-        await this.whatsApp.sendText({ to: record.address, text: record.body });
-        return { status: 'SENT' };
+        const reply = await this.whatsApp.sendText({ to: record.address, text: record.body });
+        return { status: 'SENT', providerMessageId: reply?.providerMessageId };
       }
       // The template's own version once Meta approved it; the general template until then
       if (record.templateKey && settings.approvedTemplateKeys.includes(record.templateKey)) {
@@ -456,17 +537,14 @@ export class MessageSenderService {
             detail: `No language code is set for the template ${record.templateKey}.`,
           };
         }
-        const withDocument = CUSTOMER_MESSAGE_TEMPLATES.some(
-          (template) =>
-            template.key === record.templateKey && 'document' in template && template.document,
-        );
+        const withDocument = needsTicketPdf(record.templateKey);
         if (withDocument && !extras.attachment) {
           return {
             status: 'FAILED',
             detail: 'The ticket PDF for the document header could not be made.',
           };
         }
-        await this.whatsApp.sendTemplate({
+        const sent = await this.whatsApp.sendTemplate({
           to: record.address,
           templateName: record.templateKey,
           languageCode,
@@ -477,19 +555,19 @@ export class MessageSenderService {
             : {}),
           purpose: 'NOTIFICATION',
         });
-        return { status: 'SENT' };
+        return { status: 'SENT', providerMessageId: sent?.providerMessageId };
       }
       if (!settings.notificationTemplateName || !settings.notificationTemplateLanguage) {
         return { status: 'SKIPPED', detail: 'No WhatsApp notification template is set up.' };
       }
-      await this.whatsApp.sendTemplate({
+      const general = await this.whatsApp.sendTemplate({
         to: record.address,
         templateName: settings.notificationTemplateName,
         languageCode: settings.notificationTemplateLanguage,
         bodyParameters: [forTemplate(record.subject), forTemplate(record.body)],
         purpose: 'NOTIFICATION',
       });
-      return { status: 'SENT' };
+      return { status: 'SENT', providerMessageId: general?.providerMessageId };
     } catch (error) {
       if (
         error instanceof EmailDeliveryError &&
@@ -517,18 +595,33 @@ export interface MessageListQuery {
   status?: MessageStatus | undefined;
   from?: string | undefined;
   to?: string | undefined;
+  /** Only messages made today in India (the page's "Sent today" card). */
+  today?: boolean | undefined;
   bookingId?: string | undefined;
   page: number;
   pageSize: number;
 }
 
+const IST_OFFSET_MS = 330 * 60 * 1000;
+
+/** Today in India, from midnight to the next midnight, as instants. */
+export function indiaToday(now: Date = new Date()): { $gte: Date; $lt: Date } {
+  const shifted = new Date(now.getTime() + IST_OFFSET_MS);
+  const midnight = Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate()) - IST_OFFSET_MS;
+  return { $gte: new Date(midnight), $lt: new Date(midnight + 24 * 60 * 60 * 1000) };
+}
+
 /** The admin "Messages sent" page: every WhatsApp message, SMS and email, newest first. */
 @Injectable()
 export class MessagesAdminManageService {
+  private readonly logger = new Logger(MessagesAdminManageService.name);
+
   constructor(
     @InjectModel(MESSAGE_MODEL) private readonly model: Model<Message>,
     private readonly sender: MessageSenderService,
     private readonly changes: AuditedChangeRunner,
+    // The tickets module is looked up when needed, so messages does not depend on it to start
+    private readonly modules: ModuleRef,
   ) {}
 
   async list(query: MessageListQuery): Promise<PaginatedResult<MessageView>> {
@@ -536,7 +629,7 @@ export class MessagesAdminManageService {
     if (query.channel) filter.channel = query.channel;
     if (query.kind) filter.kind = query.kind;
     if (query.status) filter.status = query.status;
-    const range = dayRange(query);
+    const range = query.today ? indiaToday() : dayRange(query);
     if (range) filter.createdAt = range;
     if (query.bookingId && isValidObjectId(query.bookingId)) {
       filter.bookingId = new Types.ObjectId(query.bookingId);
@@ -555,11 +648,30 @@ export class MessagesAdminManageService {
         .exec(),
       this.model.countDocuments(filter).exec(),
     ]);
-    return new PaginatedResult(items.map(toMessageView), query.page, query.pageSize, total);
+    const pnrs = await this.pnrsOf(items);
+    return new PaginatedResult(
+      items.map((m) => toMessageView(m, m.bookingId ? (pnrs.get(m.bookingId.toHexString()) ?? null) : null)),
+      query.page,
+      query.pageSize,
+      total,
+    );
   }
 
   async get(id: string): Promise<MessageView> {
-    return toMessageView(await this.find(id));
+    const message = await this.find(id);
+    const pnrs = await this.pnrsOf([message]);
+    return toMessageView(message, message.bookingId ? (pnrs.get(message.bookingId.toHexString()) ?? null) : null);
+  }
+
+  /** PNRs of the bookings these messages are about, by booking id text. */
+  private async pnrsOf(messages: Array<{ bookingId?: Types.ObjectId }>): Promise<Map<string, string>> {
+    const ids = messages.map((m) => m.bookingId).filter((id): id is Types.ObjectId => !!id);
+    if (ids.length === 0) return new Map();
+    const rows = await this.model.db
+      .collection<{ _id: Types.ObjectId; pnr?: string }>('bookings')
+      .find({ _id: { $in: ids } }, { projection: { pnr: 1 } })
+      .toArray();
+    return new Map(rows.filter((r) => r.pnr).map((r) => [r._id.toHexString(), r.pnr!]));
   }
 
   /** Sends the same message again and writes who did it to the audit trail. */
@@ -580,7 +692,7 @@ export class MessagesAdminManageService {
       );
     }
     // The channel is tried first, outside any database transaction; the audit entry follows
-    const result = await this.sender.attempt(message);
+    const result = await this.sender.attempt(message, await this.ticketFor(message));
     await this.changes.run<StoredMessage>({
       actor,
       client,
@@ -591,6 +703,29 @@ export class MessagesAdminManageService {
       describe: () => ({ status: result.status, attempts: result.attempts }),
     });
     return result;
+  }
+
+  /** The ticket PDF is not stored with the message, so a resend makes it again. */
+  private async ticketFor(message: StoredMessage): Promise<DeliveryExtras> {
+    if (!message.bookingId || !needsTicketPdf(message.templateKey)) return {};
+    try {
+      const tickets = this.modules.get(TicketsCustomerService, { strict: false });
+      const file = await tickets.pdfForBooking(message.bookingId.toHexString());
+      return {
+        attachment: {
+          filename: file.fileName,
+          content: file.body,
+          contentType: 'application/pdf',
+        },
+      };
+    } catch (error) {
+      // For example a cancelled booking has no ticket; the attempt records what is missing
+      this.logger.warn(
+        { messageId: message._id.toHexString() },
+        error instanceof Error ? error.message : 'The ticket PDF could not be made',
+      );
+      return {};
+    }
   }
 
   private async find(id: string): Promise<StoredMessage> {

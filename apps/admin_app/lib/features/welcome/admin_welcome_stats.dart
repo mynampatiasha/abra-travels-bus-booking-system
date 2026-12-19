@@ -47,18 +47,21 @@ Future<List<AbraWelcomeStat>> adminWelcomeStats(
   return <AbraWelcomeStat>[
     if (bookings != null)
       AbraWelcomeStat(
+        id: 'bookings',
         label: l10n.text(AdminStrings.welcomeStatBookingsToday),
         value: bookings,
         icon: Icons.confirmation_number_rounded,
       ),
     if (kyc != null)
       AbraWelcomeStat(
+        id: 'kyc',
         label: l10n.text(AdminStrings.welcomeStatKyc),
         value: kyc,
         icon: Icons.fact_check_rounded,
       ),
     if (sos != null)
       AbraWelcomeStat(
+        id: 'sos',
         label: l10n.text(AdminStrings.welcomeStatSos),
         value: sos,
         icon: Icons.sos_rounded,

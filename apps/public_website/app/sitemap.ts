@@ -2,7 +2,7 @@ import { MetadataRoute } from 'next';
 import { getPublicApiClient } from '../lib/abra-public-api-client';
 import { LOCALES } from '../lib/i18n';
 
-const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://abratravels.in';
+const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://booking.abra-travels.com';
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const api = getPublicApiClient();

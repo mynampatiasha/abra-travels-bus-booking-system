@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { OutboxService } from '../../../events/outbox.service';
 import { Types } from 'mongoose';
 import { ApiException } from '../../../common/errors/api-exception';
 import { isDuplicateKeyError } from '../../../common/errors/duplicate-key';
@@ -23,6 +24,7 @@ import {
 import { InvitationRepository, type StoredInvitation } from '../repositories/invitation.repository';
 import { SubmissionRepository } from '../repositories/submission.repository';
 import { OnboardingAuditor } from './onboarding-auditor';
+import { LOOKS_LIKE_LINK, WEBSITE_INVITER_ID, type WebsiteInviteResult } from './website-invitation';
 
 const INVITATION_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -86,6 +88,8 @@ export class InvitationsService {
     private readonly config: AppConfigService,
     private readonly transactions: TransactionRunner,
     private readonly auditor: OnboardingAuditor,
+    /** Absent in unit tests: the change is then made without telling anyone. */
+    @Optional() private readonly outbox?: OutboxService,
   ) {}
 
   async invite(
@@ -97,6 +101,49 @@ export class InvitationsService {
     if (await this.users.findByLoginIdentifier(email)) {
       throw new ApiException('ALREADY_REGISTERED', 'An account already exists for this email.');
     }
+    return this.createAndSend(actor, input, client, (entry, session) =>
+      this.auditor.record(entry, session),
+    );
+  }
+
+  /**
+   * The invitation sent by itself after the public "Partner with us" form. Only a new address is
+   * invited: one with an account or any earlier invitation is left to staff. The link is emailed
+   * and never returned to the visitor.
+   */
+  async inviteFromWebsite(
+    input: InviteClientDto,
+    client: ClientRequestInfo,
+  ): Promise<WebsiteInviteResult> {
+    const email = input.email.toLowerCase();
+    if ([input.companyName, input.ownerName].some((name) => LOOKS_LIKE_LINK.test(name))) {
+      return { outcome: 'SKIPPED', problem: 'The company or owner name looks like a link.' };
+    }
+    if (await this.users.findByLoginIdentifier(email)) {
+      return { outcome: 'SKIPPED', problem: 'An account already exists for this email.' };
+    }
+    if (await this.invitations.existsForEmail(email)) {
+      return { outcome: 'SKIPPED', problem: 'This email was invited before.' };
+    }
+    const actor = { userId: WEBSITE_INVITER_ID, userType: 'STAFF' } as AuthenticatedUserActor;
+    const view = await this.createAndSend(actor, input, client, (entry, session) =>
+      this.auditor.recordFromWebsite(entry, session),
+    );
+    return view.emailStatus === 'SENT'
+      ? { outcome: 'SENT' }
+      : { outcome: 'EMAIL_FAILED', problem: view.emailProblem ?? 'The email could not be sent.' };
+  }
+
+  private async createAndSend(
+    actor: AuthenticatedUserActor,
+    input: InviteClientDto,
+    client: ClientRequestInfo,
+    audit: (
+      entry: Parameters<OnboardingAuditor['record']>[0],
+      session: Parameters<OnboardingAuditor['record']>[1],
+    ) => Promise<void>,
+  ): Promise<InvitationView> {
+    const email = input.email.toLowerCase();
     const token = newToken();
     const actorId = new Types.ObjectId(actor.userId);
 
@@ -137,7 +184,7 @@ export class InvitationsService {
           },
           session,
         );
-        await this.auditor.record(
+        await audit(
           {
             actor,
             action: 'onboarding.invited',
@@ -303,6 +350,19 @@ export class InvitationsService {
         invitation._id,
         'ACCEPTED',
         { acceptedUserId: user._id },
+        session,
+      );
+      // Abra staff are told that the invited operator has signed up
+      await this.outbox?.record(
+        {
+          type: 'operator.signed-up',
+          aggregateType: 'operator',
+          aggregateId: invitation.operatorId.toHexString(),
+          payload: {
+            operatorId: invitation.operatorId.toHexString(),
+            companyName: invitation.companyName,
+          },
+        },
         session,
       );
     });

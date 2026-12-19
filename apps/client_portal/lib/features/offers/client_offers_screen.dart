@@ -4,12 +4,15 @@ import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/async_value_view.dart';
 import '../../core/failure_text.dart';
-import '../../core/widgets/portal_section_title.dart';
+import '../../core/widgets/pinned_actions_table.dart';
+import '../../core/widgets/portal_filter_bar.dart';
 import '../../core/widgets/portal_status_chip.dart';
+import '../../core/widgets/portal_table_style.dart';
 import '../bookings/client_bookings_screen.dart' show dayTime, money, readable;
 
 /// One offer this company asked Abra for, with the coupon once Abra approved it.
@@ -81,8 +84,70 @@ final offerRequestsProvider = FutureProvider.autoDispose<List<OfferRequest>>((re
 
 /// Offers this company pays for. It asks, Abra approves; an approved offer is a coupon that works on
 /// this company's trips only.
-class ClientOffersScreen extends ConsumerWidget {
+class ClientOffersScreen extends ConsumerStatefulWidget {
   const ClientOffersScreen({super.key});
+
+  @override
+  ConsumerState<ClientOffersScreen> createState() => _ClientOffersScreenState();
+}
+
+class _ClientOffersScreenState extends ConsumerState<ClientOffersScreen> {
+  final _searchCtrl = TextEditingController();
+  String _statusFilter = 'ALL';
+  String _discountTypeFilter = 'ALL';
+  DateTime? _validFrom;
+  DateTime? _validTo;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  bool get _hasFilters =>
+      _searchCtrl.text.trim().isNotEmpty ||
+      _statusFilter != 'ALL' ||
+      _discountTypeFilter != 'ALL' ||
+      _validFrom != null ||
+      _validTo != null;
+
+  void _clearFilters() {
+    setState(() {
+      _searchCtrl.clear();
+      _statusFilter = 'ALL';
+      _discountTypeFilter = 'ALL';
+      _validFrom = null;
+      _validTo = null;
+    });
+  }
+
+  List<OfferRequest> _applyFilters(List<OfferRequest> items) {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final fromDay = _validFrom == null
+        ? null
+        : DateTime(_validFrom!.year, _validFrom!.month, _validFrom!.day);
+    final toDay = _validTo == null
+        ? null
+        : DateTime(_validTo!.year, _validTo!.month, _validTo!.day);
+    return items.where((o) {
+      if (_statusFilter != 'ALL' && o.status != _statusFilter) return false;
+      if (_discountTypeFilter != 'ALL' && o.discountType != _discountTypeFilter) {
+        return false;
+      }
+      if (fromDay != null || toDay != null) {
+        final end = DateTime.tryParse(o.endsAt)?.toLocal();
+        if (end == null) return false;
+        final endDay = DateTime(end.year, end.month, end.day);
+        if (fromDay != null && endDay.isBefore(fromDay)) return false;
+        if (toDay != null && endDay.isAfter(toDay)) return false;
+      }
+      if (q.isNotEmpty) {
+        final hay = '${o.code} ${o.title} ${o.description ?? ''}'.toLowerCase();
+        if (!hay.contains(q)) return false;
+      }
+      return true;
+    }).toList();
+  }
 
   Future<void> _request(BuildContext context, WidgetRef ref) async {
     final sent = await showDialog<bool>(context: context, builder: (_) => const _RequestDialog());
@@ -91,7 +156,7 @@ class ClientOffersScreen extends ConsumerWidget {
 
   Future<void> _cancel(BuildContext context, WidgetRef ref, OfferRequest request) async {
     final l10n = AbraLocalizations.of(context);
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     final sure = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -108,106 +173,194 @@ class ClientOffersScreen extends ConsumerWidget {
       await ref.read(appDependenciesProvider).apiClient.delete('client/offer-requests/${Uri.encodeComponent(request.id)}');
       ref.invalidate(offerRequestsProvider);
     } on Object catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(failureText(l10n, error))));
+      messenger.error(failureText(l10n, error));
     }
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final requests = ref.watch(offerRequestsProvider);
+    final search = _searchCtrl.text.trim();
+    const statusLabels = <String, String>{
+      'PENDING': 'Pending',
+      'APPROVED': 'Approved',
+      'REJECTED': 'Rejected',
+    };
+    const typeLabels = <String, String>{
+      'FLAT': 'Flat (₹)',
+      'PERCENT': 'Percent (%)',
+    };
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(AbraSpacing.xxl),
+      padding: PortalListLayout.padding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          PortalSectionTitle(
-            title: 'Offers',
-            subtitle: 'Discounts you pay for, shown to customers on your buses. Abra approves each one.',
-            breadcrumbs: const <String>['Sales', 'Offers'],
+          // The API returns the full unpaged list of offer requests, so
+          // search, status and discount type filter the whole set here.
+          PortalFilterBar(
+            search: TextField(
+              controller: _searchCtrl,
+              decoration: portalSearchDecoration(
+                hint: 'Search code or title',
+                onClear: search.isEmpty
+                    ? null
+                    : () => setState(() => _searchCtrl.clear()),
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            filters: <PortalFilter>[
+              ...portalDateRangeFilters(
+                context: context,
+                from: _validFrom,
+                to: _validTo,
+                fromLabel: 'Valid from',
+                toLabel: 'Valid to',
+                onChanged: (range) => setState(() {
+                  _validFrom = range.start;
+                  _validTo = range.end;
+                }),
+              ),
+              PortalFilter(
+                width: 160,
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey('offers-status-$_statusFilter'),
+                  isExpanded: true,
+                  initialValue: _statusFilter,
+                  decoration: portalFilterDecoration(label: 'Status'),
+                  items: const <DropdownMenuItem<String>>[
+                    DropdownMenuItem<String>(value: 'ALL', child: Text('All')),
+                    DropdownMenuItem<String>(value: 'PENDING', child: Text('Pending')),
+                    DropdownMenuItem<String>(value: 'APPROVED', child: Text('Approved')),
+                    DropdownMenuItem<String>(value: 'REJECTED', child: Text('Rejected')),
+                  ],
+                  onChanged: (v) => setState(() => _statusFilter = v ?? 'ALL'),
+                ),
+              ),
+              PortalFilter(
+                width: 170,
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey('offers-type-$_discountTypeFilter'),
+                  isExpanded: true,
+                  initialValue: _discountTypeFilter,
+                  decoration: portalFilterDecoration(label: 'Discount type'),
+                  items: const <DropdownMenuItem<String>>[
+                    DropdownMenuItem<String>(value: 'ALL', child: Text('All')),
+                    DropdownMenuItem<String>(value: 'FLAT', child: Text('Flat (₹)')),
+                    DropdownMenuItem<String>(value: 'PERCENT', child: Text('Percent (%)')),
+                  ],
+                  onChanged: (v) => setState(() => _discountTypeFilter = v ?? 'ALL'),
+                ),
+              ),
+            ],
+            onClear: _hasFilters ? _clearFilters : null,
             actions: <Widget>[
               FilledButton.icon(
                 icon: const Icon(Icons.add, size: 16),
                 label: const Text('Request an offer'),
-                style: FilledButton.styleFrom(backgroundColor: AbraColors.blue),
+                style: FilledButton.styleFrom(
+                  backgroundColor: AbraColors.blue,
+                  minimumSize: const Size(0, 44),
+                ),
                 onPressed: () => _request(context, ref),
               ),
             ],
+            chips: <PortalFilterChipData>[
+              if (search.isNotEmpty) PortalFilterChipData('Search', search),
+              if (_validFrom != null)
+                PortalFilterChipData('Valid from', PortalDateField.show(_validFrom!)),
+              if (_validTo != null)
+                PortalFilterChipData('Valid to', PortalDateField.show(_validTo!)),
+              if (_statusFilter != 'ALL')
+                PortalFilterChipData('Status', statusLabels[_statusFilter] ?? _statusFilter),
+              if (_discountTypeFilter != 'ALL')
+                PortalFilterChipData('Type', typeLabels[_discountTypeFilter] ?? _discountTypeFilter),
+            ],
           ),
-          const SizedBox(height: AbraSpacing.xl),
+          const SizedBox(height: PortalListLayout.gap),
           Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(AbraRadius.lg),
-              border: Border.all(color: AbraColors.border),
-              boxShadow: AbraShadows.soft,
-            ),
+            width: double.infinity,
+            decoration: PortalTableStyle.frame(context),
             child: AsyncValueView<List<OfferRequest>>(
               value: requests,
               onRetry: () => ref.invalidate(offerRequestsProvider),
-              data: (context, items) => items.isEmpty
-                  ? const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 48, horizontal: 24),
-                      child: Center(
-                        child: Column(
-                          children: <Widget>[
-                            Icon(Icons.discount_outlined, size: 48, color: AbraColors.textDisabled),
-                            SizedBox(height: 12),
-                            Text('No offers yet', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AbraColors.textPrimary)),
-                            SizedBox(height: 4),
-                            Text('Press "Request an offer" to ask Abra for a discount on your buses.', style: TextStyle(fontSize: 13, color: AbraColors.textSecondary)),
-                          ],
-                        ),
-                      ),
-                    )
-                  : SizedBox(
-                      width: double.infinity,
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: DataTable(
-                          headingTextStyle: const TextStyle(fontWeight: FontWeight.w700, color: AbraColors.textPrimary, fontSize: 13),
-                          dataTextStyle: const TextStyle(color: AbraColors.textPrimary, fontSize: 13),
-                          columns: const <DataColumn>[
-                            DataColumn(label: Text('Code')),
-                            DataColumn(label: Text('Discount')),
-                            DataColumn(label: Text('Valid till')),
-                            DataColumn(label: Text('Used')),
-                            DataColumn(label: Text('Status')),
-                            DataColumn(label: Text('')),
-                          ],
-                          rows: <DataRow>[
-                            for (final o in items)
-                              DataRow(
-                                cells: <DataCell>[
-                                  DataCell(
-                                    Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: <Widget>[
-                                        Text(o.code, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                                        Text(o.title, style: const TextStyle(fontSize: 11, color: AbraColors.textSecondary)),
-                                      ],
-                                    ),
-                                  ),
-                                  DataCell(Text(o.discountText, style: const TextStyle(fontWeight: FontWeight.w700, color: AbraColors.tealDark))),
-                                  DataCell(Text(dayTime(o.endsAt).split(',').first)),
-                                  DataCell(Text(o.usedCount == null ? '-' : (o.usageLimit > 0 ? '${o.usedCount} / ${o.usageLimit}' : '${o.usedCount}'))),
-                                  DataCell(
-                                    Tooltip(
-                                      message: o.decisionNote ?? '',
-                                      child: PortalStatusChip(status: o.status, label: readable(o.status)),
-                                    ),
-                                  ),
-                                  DataCell(
-                                    o.status == 'PENDING'
-                                        ? TextButton(onPressed: () => _cancel(context, ref, o), child: const Text('Take back'))
-                                        : Text(o.status == 'REJECTED' ? (o.decisionNote ?? '') : '', style: const TextStyle(fontSize: 12, color: AbraColors.textSecondary)),
-                                  ),
-                                ],
-                              ),
-                          ],
-                        ),
+              data: (context, items) {
+                final filtered = _applyFilters(items);
+                if (items.isEmpty) {
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 48, horizontal: 24),
+                    child: Center(
+                      child: Column(
+                        children: <Widget>[
+                          Icon(Icons.discount_outlined, size: 48, color: AbraColors.textDisabled),
+                          SizedBox(height: 12),
+                          Text('No offers yet', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AbraColors.textPrimary)),
+                          SizedBox(height: 4),
+                          Text('Press "Request an offer" to ask Abra for a discount on your buses.', style: TextStyle(fontSize: 13, color: AbraColors.textSecondary)),
+                        ],
                       ),
                     ),
+                  );
+                }
+                if (filtered.isEmpty) {
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 48, horizontal: 24),
+                    child: Center(
+                      child: Text(
+                        'No offers match these filters.',
+                        style: TextStyle(fontSize: 14, color: AbraColors.textSecondary),
+                      ),
+                    ),
+                  );
+                }
+                return SizedBox(
+                  width: double.infinity,
+                  child: PinnedActionsTable(
+                    table: DataTable(
+                      headingTextStyle: const TextStyle(fontWeight: FontWeight.w700, color: AbraColors.textPrimary, fontSize: 13),
+                      dataTextStyle: const TextStyle(color: AbraColors.textPrimary, fontSize: 13),
+                      columns: const <DataColumn>[
+                        DataColumn(label: Text('Code')),
+                        DataColumn(label: Text('Discount')),
+                        DataColumn(label: Text('Valid till')),
+                        DataColumn(label: Text('Used')),
+                        DataColumn(label: Text('Status')),
+                        DataColumn(label: Text('')),
+                      ],
+                      rows: <DataRow>[
+                        for (final o in filtered)
+                          DataRow(
+                            cells: <DataCell>[
+                              DataCell(
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: <Widget>[
+                                    Text(o.code, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                                    Text(o.title, style: const TextStyle(fontSize: 11, color: AbraColors.textSecondary)),
+                                  ],
+                                ),
+                              ),
+                              DataCell(Text(o.discountText, style: const TextStyle(fontWeight: FontWeight.w700, color: AbraColors.tealDark))),
+                              DataCell(Text(dayTime(o.endsAt).split(',').first)),
+                              DataCell(Text(o.usedCount == null ? '-' : (o.usageLimit > 0 ? '${o.usedCount} / ${o.usageLimit}' : '${o.usedCount}'))),
+                              DataCell(
+                                Tooltip(
+                                  message: o.decisionNote ?? '',
+                                  child: PortalStatusChip(status: o.status, label: readable(o.status)),
+                                ),
+                              ),
+                              DataCell(
+                                o.status == 'PENDING'
+                                    ? TextButton(onPressed: () => _cancel(context, ref, o), child: const Text('Take back'))
+                                    : Text(o.status == 'REJECTED' ? (o.decisionNote ?? '') : '', style: const TextStyle(fontSize: 12, color: AbraColors.textSecondary)),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         ],
@@ -249,7 +402,7 @@ class _RequestDialogState extends ConsumerState<_RequestDialog> {
   }
 
   Future<void> _pickDate() async {
-    final picked = await showDatePicker(
+    final picked = await showAbraDatePicker(
       context: context,
       initialDate: _till,
       firstDate: DateTime.now(),

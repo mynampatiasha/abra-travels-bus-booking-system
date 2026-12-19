@@ -21,7 +21,7 @@ export async function generateMetadata(props: PageProps): Promise<Metadata> {
 
   return buildPageMetadata({
     title: `${opName} Bus Tickets & Schedules`,
-    description: `Book ${opName} bus tickets on Abra Travels. Check passenger ratings, routes, bus amenities, and live GPS tracking status.`,
+    description: `Book ${opName} bus tickets on Abra Travels. See its buses, active routes and amenities.`,
     path: `/operators/${params.operatorSlug}`,
     locale: 'en',
   });

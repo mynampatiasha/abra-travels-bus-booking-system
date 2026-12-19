@@ -145,8 +145,14 @@ export function percentOf(paise: number, percent: number): number {
   return Math.floor((paise * Math.round(percent * 100) + 5_000) / 10_000);
 }
 
-/** The slab for this many hours before departure: the biggest "at least X hours" the time meets. None: 0 percent. */
+/**
+ * The slab for this many hours before departure: the biggest "at least X hours" the time meets;
+ * too late for every slab: 0 percent. No slabs at all: a full (100 percent) refund, the rule the
+ * admin Payout and fees page states ("No slabs. Every cancellation gets a full (100%) refund.") and
+ * the same as `refundPercent` in settlements/payout_cfg_admin_manage.service.ts.
+ */
 export function refundPercentFor(policy: readonly PolicyStep[], hoursBefore: number): number {
+  if (policy.length === 0) return 100;
   const steps = [...policy].sort((a, b) => b.hoursBefore - a.hoursBefore);
   return steps.find((step) => hoursBefore >= step.hoursBefore)?.refundPct ?? 0;
 }
@@ -285,6 +291,8 @@ export interface RefundView {
   cancelledBy: CancelledBy;
   bearer: RefundBearer;
   reference: string | null;
+  /** Recorded by hand by Abra (bank transfer etc.), not sent through the payment gateway. */
+  paidManually: boolean;
   requestedAt: string;
   processingAt: string | null;
   completedAt: string | null;
@@ -331,6 +339,7 @@ export function refundView(row: RefundDoc): RefundView {
     cancelledBy: row.cancelledBy,
     bearer: row.bearer,
     reference: row.reference ?? null,
+    paidManually: row.paidManually === true,
     requestedAt: requested.toISOString(),
     processingAt: row.processingAt?.toISOString() ?? null,
     completedAt: row.completedAt?.toISOString() ?? null,
@@ -348,6 +357,17 @@ export interface CancelInput {
   /** Admin override of the slab (0 to 100). */
   refundPercent?: number | undefined;
   proofFileIds?: string[] | undefined;
+  /**
+   * Who pays the refund, chosen by the admin. Only used for an admin cancel; none: Abra (PLATFORM)
+   * for an admin cancel, the operator for every other cancel.
+   */
+  bearer?: RefundBearer | undefined;
+}
+
+/** Who pays the refund of a cancel: the admin's choice (default Abra) or, for any other cancel, the operator. */
+export function bearerOf(input: Pick<CancelInput, 'cancelledBy' | 'bearer'>): RefundBearer {
+  if (input.cancelledBy === 'ADMIN') return input.bearer ?? 'PLATFORM';
+  return 'OPERATOR';
 }
 
 /** Booking statuses whose seats can still be cancelled. */
@@ -554,7 +574,7 @@ export class RefundsCoreService {
       (p) => p.status === 'CANCELLED' || seats.includes(p.seatId),
     );
     const reason = input.reason.trim();
-    const isAdmin = input.cancelledBy === 'ADMIN';
+    const bearer = bearerOf(input);
 
     const apply = async (session: ClientSession): Promise<BookingDoc> => {
       let refundId: Types.ObjectId | undefined;
@@ -579,7 +599,7 @@ export class RefundsCoreService {
               pnr: before.pnr,
               seatIds: seats,
               cancelledBy: input.cancelledBy,
-              bearer: isAdmin ? 'PLATFORM' : 'OPERATOR',
+              bearer,
               reason: refundReason,
               refundPercent: percent,
               farePaise: sums.farePaise,
@@ -713,7 +733,7 @@ export class RefundsCoreService {
             refundPaise: amountPaise,
             refundPercent: percent,
             cancelledBy: input.cancelledBy,
-            bearer: isAdmin ? 'PLATFORM' : 'OPERATOR',
+            bearer,
           }),
           operatorIdOf: (record) => record.operatorId,
         })

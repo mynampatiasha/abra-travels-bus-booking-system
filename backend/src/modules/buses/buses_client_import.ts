@@ -173,7 +173,7 @@ export function clientBusImportSpec(
       const crewOf = (text: string | undefined, role: 'DRIVER' | 'CONDUCTOR', header: string): string | undefined => {
         const value = (text ?? '').trim();
         if (!value) return undefined;
-        const roleName = role === 'DRIVER' ? 'driver' : 'conductor';
+        const roleName = role === 'DRIVER' ? 'captain' : 'conductor';
         const phone = normalizePhoneNumber(value);
         const person = crewRows.find(
           (row) =>

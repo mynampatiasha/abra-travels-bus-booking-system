@@ -311,15 +311,56 @@ describe('event router: trip-day and reminder messages', () => {
       ...extra,
     });
 
-  it('picks the 24-hour or the 2-hour reminder, by WhatsApp only', async () => {
+  it('picks the 24-hour or the 2-hour reminder, by WhatsApp and email', async () => {
     const { router, sent } = setup();
     await router.handle(booking('booking.reminder', { reminder: '24H', departureTime: '10:30 pm' }));
     await router.handle(booking('booking.reminder', { reminder: '2H', driverName: 'Ravi' }));
     expect(sent().map(([input]) => [input.channel, input.template?.key])).toEqual([
       ['WHATSAPP', 'travel_reminder_24h'],
+      ['EMAIL', 'travel_reminder_24h'],
       ['WHATSAPP', 'travel_reminder_2h'],
+      ['EMAIL', 'travel_reminder_2h'],
     ]);
-    expect(sent()[1]![0].body).toContain('👤 *Driver:* Ravi');
+    expect(sent()[2]![0].body).toContain('👤 *Driver:* Ravi');
+  });
+
+  it('tells each booking when the bus has started, by WhatsApp and email', async () => {
+    const { router, sent } = setup();
+    await router.handle(booking('booking.trip-started', { busRegistration: 'TS09AB1234', route: 'A to B' }));
+    expect(sent().map(([input]) => [input.channel, input.template?.key])).toEqual([
+      ['WHATSAPP', 'trip_started'],
+      ['EMAIL', 'trip_started'],
+    ]);
+    expect(sent()[0]![0]).toMatchObject({ kind: 'TRIP_STARTED', subject: 'Your bus has started: ABR123' });
+    expect(sent()[0]![0].template?.parameters).toEqual(['Asha', 'ABR123', 'A to B', 'TS09AB1234']);
+  });
+
+  it('tells one safety-team member on their own phone and email', async () => {
+    const { router, sent } = setup();
+    await router.handle(
+      event('sos.team-alert', {
+        sosId: 's1',
+        alertNumber: 'SOS-1',
+        customerName: 'Asha',
+        busRegistration: 'TS09AB1234',
+        route: 'A to B',
+        trackingUrl: 'https://maps.google.com/?q=1,2',
+        safetyMemberName: 'Ravi',
+        safetyMemberPhone: '+919800000001',
+        safetyMemberEmail: 'ravi@example.com',
+      }),
+    );
+    expect(sent().map(([input]) => [input.channel, input.template?.key, input.address])).toEqual([
+      ['WHATSAPP', 'sos_safety_team', '+919800000001'],
+      ['EMAIL', 'sos_safety_team', 'ravi@example.com'],
+    ]);
+    expect(sent()[0]![0].template?.parameters).toEqual([
+      'SOS-1',
+      'Asha',
+      'TS09AB1234',
+      'A to B',
+      'https://maps.google.com/?q=1,2',
+    ]);
   });
 
   it('tells each booking of a cancelled trip by WhatsApp and email, with an apology', async () => {

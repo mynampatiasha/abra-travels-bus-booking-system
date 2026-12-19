@@ -4,7 +4,9 @@
 library;
 
 export 'src/abra_responsive.dart';
+export 'src/abra_sidebar.dart';
 export 'src/abra_status_colors.dart';
+export 'src/abra_table_style.dart';
 export 'src/abra_theme.dart';
 export 'src/abra_tokens.dart';
 export 'src/abra_typography.dart';

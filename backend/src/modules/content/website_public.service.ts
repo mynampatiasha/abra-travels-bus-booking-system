@@ -1,11 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { type Connection, type Model, Schema, Types } from 'mongoose';
 import { ApiException } from '../../common/errors/api-exception';
 import { type ClientRequestInfo } from '../../common/http/client-request-info';
 import { PaginatedResult } from '../../common/interceptors/response-envelope.interceptor';
 import { RateLimiterService } from '../../common/rate-limit/rate-limiter.service';
-import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
+import { systemActor, type AuthenticatedUserActor } from '../../common/request-context/request-actor';
+import { RequestContextService } from '../../common/request-context/request-context.service';
+import { InvitationsService } from '../onboarding/services/invitations.service';
 import { OutboxService } from '../../events/outbox.service';
 import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
 import { routeEndsOf } from '../trips/route_ends';
@@ -105,7 +108,8 @@ export interface EnquiryView {
 /** The same answer for every accepted enquiry (and for a bot caught by the honeypot). */
 export const ENQUIRY_THANKS: Record<EnquiryType, string> = {
   contact: 'Message sent. We usually reply within a few hours.',
-  partner: 'Thank you. Our team will contact you within 2 working days.',
+  partner:
+    'Thank you. If your email is new to us, an invitation link will reach it shortly. Our team will also contact you within 2 working days.',
 };
 
 function tenDigits(mobile: string): string {
@@ -189,12 +193,15 @@ export function slugOf(text: string): string {
 
 @Injectable()
 export class WebsitePublicService {
+  private readonly logger = new Logger(WebsitePublicService.name);
+
   constructor(
     @InjectModel(WEBSITE_ENQUIRY_MODEL) private readonly enquiries: Model<WebsiteEnquiry>,
     @InjectConnection() private readonly connection: Connection,
     private readonly rateLimiter: RateLimiterService,
     private readonly outbox: OutboxService,
     private readonly changes: AuditedChangeRunner,
+    private readonly invitations: InvitationsService,
   ) {}
 
   private async limit(scope: string, ipHash: string, max: number, seconds: number): Promise<void> {
@@ -250,6 +257,7 @@ export class WebsitePublicService {
     }
 
     const enquiryNo = `EQ-${new Types.ObjectId().toHexString().slice(-8).toUpperCase()}`;
+    let enquiryId: Types.ObjectId | undefined;
     const session = await this.connection.startSession();
     try {
       await session.withTransaction(async () => {
@@ -275,6 +283,7 @@ export class WebsitePublicService {
           { session },
         );
         if (!doc) throw new Error('Enquiry was not stored');
+        enquiryId = doc._id;
         await this.outbox.record(
           {
             type: 'enquiry.received',
@@ -295,7 +304,63 @@ export class WebsitePublicService {
     } finally {
       await session.endSession();
     }
+    // Not awaited: the visitor gets the same answer, equally fast, whether or not a mail goes out
+    if (input.type === 'partner' && enquiryId) {
+      void this.sendInvitation(enquiryId, ipHash, {
+        companyName: (input.companyName ?? '').trim().slice(0, 160),
+        ownerName: name.slice(0, 120),
+        email,
+        phone: `+91${mobile}`,
+      });
+    }
     return thanks;
+  }
+
+  /**
+   * Invites a new partner and writes what happened on the enquiry for staff. Limited to 3 a day
+   * from one place and 30 a day in all, so the public form cannot be used to flood mailboxes or
+   * to fill the system with companies. A failure never loses the enquiry.
+   */
+  private async sendInvitation(
+    enquiryId: Types.ObjectId,
+    ipHash: string,
+    input: { companyName: string; ownerName: string; email: string; phone: string },
+  ): Promise<void> {
+    try {
+      const day = 24 * 60 * 60;
+      const mine = await this.rateLimiter.hit(
+        this.rateLimiter.key('website', 'invite', ipHash),
+        3,
+        day,
+      );
+      const all = mine.allowed
+        ? await this.rateLimiter.hit(this.rateLimiter.key('website', 'invite', 'all'), 30, day)
+        : mine;
+      const result = all.allowed
+        ? await RequestContextService.runWithActor(
+            systemActor('website partner invitation'),
+            () => this.invitations.inviteFromWebsite(input, {} as ClientRequestInfo),
+            RequestContextService.requestId() ?? randomUUID(),
+          )
+        : { outcome: 'SKIPPED' as const, problem: 'The daily limit was reached.' };
+      const note =
+        result.outcome === 'SENT'
+          ? 'Invitation emailed automatically.'
+          : `Automatic invitation not sent. ${result.problem}`;
+      await this.enquiries.updateOne({ _id: enquiryId }, { $set: { note } }).exec();
+    } catch (error) {
+      this.logger.error(
+        { enquiryId: enquiryId.toHexString(), error: (error as Error).message },
+        'Automatic partner invitation failed',
+      );
+      await this.enquiries
+        .updateOne(
+          { _id: enquiryId },
+          { $set: { note: 'Automatic invitation failed. Please invite from Onboarding.' } },
+        )
+        .exec()
+        .catch(() => undefined);
+    }
   }
 
   async listEnquiries(query: {

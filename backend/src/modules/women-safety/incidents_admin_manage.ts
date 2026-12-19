@@ -20,6 +20,7 @@ import { type AuthenticatedUserActor } from '../../common/request-context/reques
 import { RequirePermission } from '../rbac/decorators/require-permission.decorator';
 import { IncidentsAdminManageService } from './incidents_admin_manage.service';
 import { TripSharingCoreService } from './trip_sharing_core.service';
+import { INCIDENT_ABOUT } from './schemas/incident.schema';
 
 export const CreateIncidentSchema = z.object({
   tripId: z.string().optional(),
@@ -27,7 +28,8 @@ export const CreateIncidentSchema = z.object({
   busRegistration: z.string().optional(),
   reporterType: z.enum(['CUSTOMER', 'DRIVER', 'STAFF']),
   reporterName: z.string().min(1),
-  reporterPhone: z.string().min(10),
+  reporterPhone: z.string().min(10).optional(),
+  about: z.enum(INCIDENT_ABOUT).optional(),
   category: z.enum([
     'HARASSMENT',
     'THEFT',

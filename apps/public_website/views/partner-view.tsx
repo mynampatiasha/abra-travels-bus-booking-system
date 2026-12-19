@@ -1,5 +1,6 @@
 'use client';
 
+import { textFor } from '../lib/text';
 import { useState } from 'react';
 import { Icon } from '../components/icon';
 import { getPublicApiClient } from '../lib/abra-public-api-client';
@@ -7,9 +8,11 @@ import type { CityView } from '../lib/types';
 
 interface PartnerViewProps {
   cities: CityView[];
+  locale?: string;
 }
 
-export function PartnerView({ cities }: PartnerViewProps) {
+export function PartnerView({ cities, locale = 'en' }: PartnerViewProps) {
+  const tx = textFor(locale);
   const [companyName, setCompanyName] = useState('');
   const [ownerName, setOwnerName] = useState('');
   const [email, setEmail] = useState('');
@@ -30,19 +33,19 @@ export function PartnerView({ cities }: PartnerViewProps) {
     const numBuses = parseInt(fleetSize, 10) || 1;
 
     if (cleanCompany.length < 3) {
-      setFeedback({ type: 'error', text: 'Enter the company name' });
+      setFeedback({ type: 'error', text: tx('Enter the company name') });
       return;
     }
     if (cleanOwner.length < 2) {
-      setFeedback({ type: 'error', text: 'Enter the owner name' });
+      setFeedback({ type: 'error', text: tx('Enter the owner name') });
       return;
     }
     if (!/^\S+@\S+\.\S+$/.test(cleanEmail)) {
-      setFeedback({ type: 'error', text: 'Enter a valid email' });
+      setFeedback({ type: 'error', text: tx('Enter a valid email') });
       return;
     }
     if (cleanMobile.length < 10) {
-      setFeedback({ type: 'error', text: 'Enter a 10-digit mobile number' });
+      setFeedback({ type: 'error', text: tx('Enter a 10-digit mobile number') });
       return;
     }
 
@@ -80,9 +83,9 @@ export function PartnerView({ cities }: PartnerViewProps) {
     <section>
       <div className="w g2">
         <div>
-          <h2>Partner with Abra Travels</h2>
+          <h2>{tx('Partner with Abra Travels')}</h2>
           <p className="lead">
-            Sell your seats to thousands of travellers, get paid every week and manage everything from the Abra partner portal.
+            {tx('Sell your seats to thousands of travellers, get paid every week and manage everything from the Abra partner portal.')}
           </p>
 
           <div className="col" style={{ gap: '16px' }}>
@@ -91,8 +94,8 @@ export function PartnerView({ cities }: PartnerViewProps) {
                 <Icon name="check" size={20} />
               </span>
               <div>
-                <b>Approved in 1 to 2 days</b>
-                <p className="sm m">Upload your documents online; our team verifies them.</p>
+                <b>{tx('Approved in 1 to 2 days')}</b>
+                <p className="sm m">{tx('Upload your documents online; our team verifies them.')}</p>
               </div>
             </div>
 
@@ -101,8 +104,8 @@ export function PartnerView({ cities }: PartnerViewProps) {
                 <Icon name="check" size={20} />
               </span>
               <div>
-                <b>Your fares, your schedule</b>
-                <p className="sm m">You set fares and timings. Abra keeps an agreed commission.</p>
+                <b>{tx('Your fares, your schedule')}</b>
+                <p className="sm m">{tx('You set fares and timings. Abra keeps an agreed commission.')}</p>
               </div>
             </div>
 
@@ -111,8 +114,8 @@ export function PartnerView({ cities }: PartnerViewProps) {
                 <Icon name="check" size={20} />
               </span>
               <div>
-                <b>Weekly payouts</b>
-                <p className="sm m">Clear statements for every trip and booking.</p>
+                <b>{tx('Weekly payouts')}</b>
+                <p className="sm m">{tx('Clear statements for every trip and booking.')}</p>
               </div>
             </div>
 
@@ -121,19 +124,19 @@ export function PartnerView({ cities }: PartnerViewProps) {
                 <Icon name="check" size={20} />
               </span>
               <div>
-                <b>Free operational tools</b>
-                <p className="sm m">Seat layouts, trips, drivers, bookings and live tracking.</p>
+                <b>{tx('Free operational tools')}</b>
+                <p className="sm m">{tx('Seat layouts, trips, drivers, bookings and live tracking.')}</p>
               </div>
             </div>
           </div>
         </div>
 
         <div className="c col">
-          <h3>Tell us about your company</h3>
+          <h3>{tx('Tell us about your company')}</h3>
 
           <form onSubmit={handleSubmit} className="col" noValidate>
             <div className="form-group">
-              <label htmlFor="partner-company">Company name</label>
+              <label htmlFor="partner-company">{tx('Company name')}</label>
               <input
                 id="partner-company"
                 type="text"
@@ -145,19 +148,19 @@ export function PartnerView({ cities }: PartnerViewProps) {
             </div>
 
             <div className="form-group">
-              <label htmlFor="partner-owner">Owner name</label>
+              <label htmlFor="partner-owner">{tx('Owner name')}</label>
               <input
                 id="partner-owner"
                 type="text"
                 value={ownerName}
                 onChange={(e) => setOwnerName(e.target.value)}
-                placeholder="Full name"
+                placeholder={tx('Full name')}
                 required
               />
             </div>
 
             <div className="form-group">
-              <label htmlFor="partner-email">Email</label>
+              <label htmlFor="partner-email">{tx('Email')}</label>
               <input
                 id="partner-email"
                 type="email"
@@ -169,19 +172,22 @@ export function PartnerView({ cities }: PartnerViewProps) {
             </div>
 
             <div className="form-group">
-              <label htmlFor="partner-mobile">Mobile number</label>
+              <label htmlFor="partner-mobile">{tx('Mobile number')}</label>
               <input
                 id="partner-mobile"
                 type="tel"
                 value={mobile}
                 onChange={(e) => setMobile(e.target.value)}
-                placeholder="10-digit mobile number"
+                placeholder={tx('10-digit mobile number')}
                 required
               />
             </div>
 
             <div className="form-group">
-              <label htmlFor="partner-city">City</label>
+              <label htmlFor="partner-city">{tx('City')}</label>
+              {cities.length === 0 ? (
+                <input id="partner-city" type="text" value={city} onChange={(e) => setCity(e.target.value)} maxLength={80} />
+              ) : (
               <select
                 id="partner-city"
                 value={city}
@@ -193,10 +199,11 @@ export function PartnerView({ cities }: PartnerViewProps) {
                   </option>
                 ))}
               </select>
+              )}
             </div>
 
             <div className="form-group">
-              <label htmlFor="partner-fleet">Number of buses</label>
+              <label htmlFor="partner-fleet">{tx('Number of buses')}</label>
               <input
                 id="partner-fleet"
                 type="number"
@@ -208,11 +215,11 @@ export function PartnerView({ cities }: PartnerViewProps) {
             </div>
 
             <button type="submit" className="cta" disabled={submitting}>
-              {submitting ? 'Submitting...' : 'Send'}
+              {submitting ? tx('Submitting...') : tx('Send')}
             </button>
 
             <p className="sm m" style={{ marginTop: '4px' }}>
-              The Abra team contacts you and sends an invitation to the partner portal.
+              {tx('An invitation link for the partner portal is emailed to you after you send this form.')}
             </p>
 
             {feedback && (

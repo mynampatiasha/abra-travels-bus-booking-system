@@ -89,7 +89,8 @@ describe('Notification Destinations & Payloads', () => {
       };
       const notice = onboardingNotice(event);
       expect(notice).toBeDefined();
-      expect(notice?.data.route).toBe('/onboarding/sub_123');
+      // The owner's link has no database id: the company file is the KYC page
+      expect(notice?.data.route).toBe('/kyc');
     });
   });
 
@@ -104,28 +105,28 @@ describe('Notification Destinations & Payloads', () => {
       expect(renderText(notice!.goTo, payload)).toBe('/operators/op_777');
     });
 
-    it('support.ticket.assigned navigates to specific ticket', () => {
+    it('support.ticket.assigned navigates to the ticket by its number, not its id', () => {
       const rule = rulesMap.get('support.ticket.assigned');
       expect(rule).toBeDefined();
       const notice = rule?.notices?.[0];
       const payload = { ticketId: 'tkt_333', ticketNumber: 'T-100', categoryLabel: 'Payment' };
-      expect(renderText(notice!.goTo, payload)).toBe('/tickets/tkt_333');
+      expect(renderText(notice!.goTo, payload)).toBe('/tickets/T-100');
     });
 
-    it('ticket.created navigates staff to specific ticket', () => {
+    it('ticket.created navigates staff to the ticket by its number, not its id', () => {
       const rule = rulesMap.get('ticket.created');
       expect(rule).toBeDefined();
       const notice = rule?.notices?.[0];
       const payload = { ticketId: 'tkt_444', ticketRef: 'T-444', subject: 'Refund issue' };
-      expect(renderText(notice!.goTo, payload)).toBe('/tickets/tkt_444');
+      expect(renderText(notice!.goTo, payload)).toBe('/tickets/T-444');
     });
 
-    it('settlement.query-raised navigates staff to specific settlement', () => {
+    it('settlement.query-raised navigates staff to the settlement by its number, not its id', () => {
       const rule = rulesMap.get('settlement.query-raised');
       expect(rule).toBeDefined();
       const notice = rule?.notices?.[0];
-      const payload = { settlementId: 'stl_555', operatorName: 'Delta', query: 'Tax mismatch' };
-      expect(renderText(notice!.goTo, payload)).toBe('/settlements/stl_555');
+      const payload = { settlementId: 'stl_555', settlementRef: 'ST-6002', operatorName: 'Delta', query: 'Tax mismatch' };
+      expect(renderText(notice!.goTo, payload)).toBe('/settlements/ST-6002');
     });
 
     it('settlement.status-changed navigates owner to earnings', () => {

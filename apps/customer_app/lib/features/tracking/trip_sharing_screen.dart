@@ -10,6 +10,7 @@ import '../../core/ui/tonal_button.dart';
 import '../../l10n/customer_strings.dart';
 import '../booking/controllers/ticket_actions.dart';
 import '../booking/controllers/url_launcher_provider.dart';
+import '../booking/models/ticket_models.dart';
 import '../booking/repositories/booking_repository.dart';
 import 'controllers/safety_controllers.dart';
 import 'models/tracking_models.dart';
@@ -256,7 +257,9 @@ class _TripSharingScreenState extends ConsumerState<TripSharingScreen> {
     // Loaded with the screen, so "Share live trip" can offer them at once
     ref.watch(emergencyContactsProvider);
     // The ticket gives the route for the shared message (optional)
-    ref.watch(ticketProvider(widget.bookingId));
+    final ticket = ref.watch(ticketProvider(widget.bookingId)).value;
+    // The bus has arrived: there is nothing left for family to follow
+    final ended = tripHasEnded(ticket);
     final state = value.value;
     final gutter = AbraResponsive.gutter(context);
     final now = ref.read(bookingClockProvider)();
@@ -267,7 +270,7 @@ class _TripSharingScreenState extends ConsumerState<TripSharingScreen> {
         title: l10n.text(CustomerStrings.shareTitle),
         subtitle: l10n.text(CustomerStrings.shareSubtitle),
       ),
-      bottomNavigationBar: state == null
+      bottomNavigationBar: state == null || (ended && !state.isActive)
           ? null
           : DecoratedBox(
               decoration: const BoxDecoration(
@@ -317,7 +320,7 @@ class _TripSharingScreenState extends ConsumerState<TripSharingScreen> {
               child: ListView(
                 padding: AbraResponsive.pagePadding(context),
                 children: <Widget>[
-                  _Banner(state: state),
+                  _Banner(state: state, ended: ended),
                   const SizedBox(height: AbraSpacing.md),
                   _LinkCard(
                     state: state,
@@ -356,9 +359,10 @@ class _TripSharingScreenState extends ConsumerState<TripSharingScreen> {
 }
 
 class _Banner extends StatelessWidget {
-  const _Banner({required this.state});
+  const _Banner({required this.state, this.ended = false});
 
   final ShareState state;
+  final bool ended;
 
   @override
   Widget build(BuildContext context) {
@@ -376,7 +380,7 @@ class _Banner extends StatelessWidget {
                   'count': state.people.length,
                   'time': time,
                 })
-        : l10n.text(CustomerStrings.shareOffBanner);
+        : l10n.text(ended ? CustomerStrings.shareTripEnded : CustomerStrings.shareOffBanner);
     final foreground = on ? AbraColors.tealDark : const Color(0xFF7A4B00);
     return Semantics(
       liveRegion: true,
@@ -451,7 +455,8 @@ class _LinkCard extends StatelessWidget {
               children: <Widget>[
                 Expanded(
                   child: Text(
-                    state.url ?? 'abra.in/t/…',
+                    // The same form as the real link the server makes
+                    state.url ?? 'booking.abra-travels.com/track/share/…',
                     style: textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
@@ -576,3 +581,7 @@ class _PeopleCard extends StatelessWidget {
     );
   }
 }
+
+/// True once the bus has arrived (the driver ended the trip). Sharing and SOS
+/// are then no longer offered for this trip.
+bool tripHasEnded(Ticket? ticket) => ticket?.arrivedAt != null;

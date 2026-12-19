@@ -12,7 +12,7 @@ export async function generateMetadata(props: PageProps): Promise<Metadata> {
   const to = searchParams.to || 'Destination';
 
   return buildPageMetadata({
-    title: `${from} to ${to} bus search`,
+    title: searchParams.from && searchParams.to ? `${from} to ${to} bus search` : 'Bus search',
     description: `Search bus tickets between ${from} and ${to}. Compare operators, timings, and fares with live booking handover.`,
     path: '/search',
     locale: 'en',

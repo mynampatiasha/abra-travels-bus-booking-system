@@ -239,7 +239,7 @@ describe('Client bus import e2e (abra_bus_import_test)', () => {
     expect(errorsOf(6)).toMatch(/Layout: "3\+3 Double decker" is not a seat arrangement/);
     expect(errorsOf(7)).toMatch(/Amenities: "Jacuzzi" is not an amenity/);
     expect(errorsOf(8)).toMatch(/Insurance Expiry/);
-    expect(errorsOf(9)).toMatch(/Default Driver: Suresh Conductor is not a driver/);
+    expect(errorsOf(9)).toMatch(/Default Driver: Suresh Conductor is not a captain/);
     expect(errorsOf(10)).toMatch(/Seats: "forty" is not a number/);
     expect((await busesOf(network.operator.id)).length).toBe(before + 1);
   });

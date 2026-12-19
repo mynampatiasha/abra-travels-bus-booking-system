@@ -29,13 +29,13 @@ import {
 } from '../catalogue-shared/catalogue_export_manage.service';
 import { RequirePermission } from '../rbac/decorators/require-permission.decorator';
 import {
+  type ClientSeatInventoryView,
   type ClientTripKpis,
   type ClientTripView,
   type TripManifestView,
   TripsClientManageService,
 } from './trips_client_manage.service';
 import { renderManifestPdf } from './trip_manifest_pdf';
-import { type SeatInventoryItem } from './schemas/seat-inventory.schema';
 
 export const ClientCreateTripSchema = z.object({
   routeId: objectIdString,
@@ -78,6 +78,11 @@ export const ClientTripCrewSchema = z.object({
   conductorId: objectIdString.optional(),
 });
 
+export const ClientTripBusSchema = z.object({
+  busId: objectIdString,
+  reason: z.string().trim().min(1, 'Reason is required').max(300),
+});
+
 export const ClientTripBlockSeatsSchema = z.object({
   seatNumbers: z.array(z.string().min(1)).min(1, 'Pick at least one seat'),
   reason: z.string().min(1, 'Reason is required').max(300),
@@ -105,6 +110,7 @@ export class ClientUpdateTripDto extends createZodDto(ClientUpdateTripSchema) {}
 export class ClientTripCancelDto extends createZodDto(ClientTripCancelSchema) {}
 export class ClientTripDelayDto extends createZodDto(ClientTripDelaySchema) {}
 export class ClientTripCrewDto extends createZodDto(ClientTripCrewSchema) {}
+export class ClientTripBusDto extends createZodDto(ClientTripBusSchema) {}
 export class ClientTripBlockSeatsDto extends createZodDto(ClientTripBlockSeatsSchema) {}
 export class ClientTripUnblockSeatsDto extends createZodDto(ClientTripUnblockSeatsSchema) {}
 export class ClientTripListQueryDto extends createZodDto(ClientTripListQuerySchema) {}
@@ -117,7 +123,7 @@ export const CLIENT_TRIPS_EXPORT_KIND: ExportKind<ClientTripView> = {
     { header: 'Route', value: (t) => t.route },
     { header: 'Bus', value: (t) => t.bus },
     { header: 'Departs', value: (t) => timeOf(t.departureAt) },
-    { header: 'Driver', value: (t) => t.driver ?? 'Not assigned' },
+    { header: 'Captain', value: (t) => t.driver ?? 'Not assigned' },
     { header: 'Booked', value: (t) => `${t.bookedSeats}/${t.totalSeats}` },
     { header: 'Fare', value: (t) => `₹${(t.startingFarePaise / 100).toFixed(2)}` },
     { header: 'Status', value: (t) => readable(t.status) },
@@ -240,6 +246,24 @@ export class TripsClientController {
     return this.service.assignCrew(actor, params.id, body, clientRequestInfo(request));
   }
 
+  @Post(':id/bus')
+  @RequirePermission('trips.update')
+  @ZodApiBody(ClientTripBusDto)
+  @ApiOperation({
+    summary: 'Put another bus on a trip that is on sale',
+    description:
+      'Sold and blocked seats keep their numbers, so the new bus must have them. Every passenger ' +
+      'is sent the new bus details and an updated ticket.',
+  })
+  changeBus(
+    @CurrentActor() actor: AuthenticatedUserActor,
+    @Param() params: ClientTripIdParamDto,
+    @Body() body: ClientTripBusDto,
+    @Req() request: Request,
+  ): Promise<ClientTripView> {
+    return this.service.changeBus(actor, params.id, body, clientRequestInfo(request));
+  }
+
   @Get(':id/manifest')
   @RequirePermission('trips.read')
   @ApiOperation({
@@ -263,7 +287,7 @@ export class TripsClientController {
     const view = await this.service.manifest(actor, params.id);
     response.setHeader(
       'Content-Disposition',
-      `attachment; filename="manifest-${view.trip.code || params.id}.pdf"`,
+      `attachment; filename="${manifestFileName(view.trip)}"`,
     );
     response.setHeader('Cache-Control', 'no-store');
     return new StreamableFile(await renderManifestPdf(view), { type: 'application/pdf' });
@@ -275,7 +299,7 @@ export class TripsClientController {
   listSeats(
     @CurrentActor() actor: AuthenticatedUserActor,
     @Param() params: ClientTripIdParamDto,
-  ): Promise<SeatInventoryItem[]> {
+  ): Promise<ClientSeatInventoryView[]> {
     return this.service.listSeats(actor, params.id);
   }
 
@@ -315,4 +339,19 @@ export class TripsClientController {
       clientRequestInfo(request),
     );
   }
+}
+
+/**
+ * The manifest file name: trip code and departure day, e.g. `manifest-TRP-1001-2026-12-07.pdf`.
+ * Never the trip's database id.
+ */
+export function manifestFileName(trip: { code?: string | null; departureAt?: Date | string | null }): string {
+  const code = (trip.code ?? '').replace(/[^A-Za-z0-9-]/g, '');
+  const departure = trip.departureAt ? new Date(trip.departureAt) : null;
+  const day =
+    departure && !Number.isNaN(departure.getTime())
+      ? new Date(departure.getTime() + 330 * 60_000).toISOString().slice(0, 10)
+      : '';
+  const parts = ['manifest', code, day].filter((p) => p.length > 0);
+  return `${parts.length > 1 ? parts.join('-') : 'manifest-trip'}.pdf`;
 }

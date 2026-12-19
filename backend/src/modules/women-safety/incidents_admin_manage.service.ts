@@ -6,9 +6,12 @@ import { type ClientRequestInfo } from '../../common/http/client-request-info';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
 import { ProofFilesService } from '../files/files_core.service';
 import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
+import { TRIP_MODEL, type Trip } from '../trips/schemas/trip.schema';
+import { findTripIdByCodeOrId, tripLabels } from '../trips/trip_labels';
 import {
   INCIDENT_MODEL,
   type Incident,
+  type IncidentAbout,
   type IncidentCategory,
   type IncidentReporterType,
   type IncidentSeverity,
@@ -21,7 +24,8 @@ export interface CreateIncidentInput {
   busRegistration?: string;
   reporterType: IncidentReporterType;
   reporterName: string;
-  reporterPhone: string;
+  reporterPhone?: string;
+  about?: IncidentAbout;
   category: IncidentCategory;
   severity?: IncidentSeverity;
   title: string;
@@ -45,7 +49,14 @@ export class IncidentsAdminManageService {
     @InjectModel(INCIDENT_MODEL) private readonly incidents: Model<Incident>,
     private readonly auditedChanges: AuditedChangeRunner,
     private readonly proofFiles: ProofFilesService,
+    @InjectModel(TRIP_MODEL) private readonly trips: Model<Trip>,
   ) {}
+
+  /** Adds the trip code and route people read, so screens never fall back to the trip id. */
+  private async withTripLabels<T extends { tripId?: unknown }>(rows: T[]): Promise<Array<T & { tripLabel: string | null }>> {
+    const labels = await tripLabels(this.trips, rows.map((r) => (r.tripId ? String(r.tripId) : null)));
+    return rows.map((r) => ({ ...r, tripLabel: r.tripId ? (labels.get(String(r.tripId))?.label ?? null) : null }));
+  }
 
   private generateIncidentNumber(): string {
     const year = new Date().getFullYear();
@@ -65,7 +76,8 @@ export class IncidentsAdminManageService {
         { busRegistration: { $regex: filters.search, $options: 'i' } },
       ];
     }
-    return this.incidents.find(query).sort({ createdAt: -1 }).limit(100).lean<Incident[]>().exec();
+    const rows = await this.incidents.find(query).sort({ createdAt: -1 }).limit(100).lean<Incident[]>().exec();
+    return this.withTripLabels(rows);
   }
 
   async getById(id: string): Promise<Incident> {
@@ -76,7 +88,8 @@ export class IncidentsAdminManageService {
     if (!doc) {
       throw new ApiException('RESOURCE_NOT_FOUND', 'Incident not found.');
     }
-    return doc;
+    const [labelled] = await this.withTripLabels([doc]);
+    return labelled ?? doc;
   }
 
   async create(
@@ -85,6 +98,12 @@ export class IncidentsAdminManageService {
     client: ClientRequestInfo,
   ): Promise<Incident> {
     const incidentNumber = this.generateIncidentNumber();
+    // People type the trip code they see (TRP-1001); an id still works. A code that matches no trip
+    // is refused instead of being dropped without a word.
+    const tripId = await findTripIdByCodeOrId(this.trips, input.tripId);
+    if (input.tripId?.trim() && !tripId) {
+      throw new ApiException('VALIDATION_FAILED', `No trip found with the code ${input.tripId.trim()}.`);
+    }
 
     return this.auditedChanges.run<Incident & { _id: Types.ObjectId }>({
       actor,
@@ -95,12 +114,13 @@ export class IncidentsAdminManageService {
       apply: async (session) => {
         const created = await this.incidents.create({
           incidentNumber,
-          tripId: input.tripId && Types.ObjectId.isValid(input.tripId) ? new Types.ObjectId(input.tripId) : undefined,
+          tripId: tripId ?? undefined,
           bookingId: input.bookingId && Types.ObjectId.isValid(input.bookingId) ? new Types.ObjectId(input.bookingId) : undefined,
           busRegistration: input.busRegistration?.trim(),
           reporterType: input.reporterType,
           reporterName: input.reporterName.trim(),
-          reporterPhone: input.reporterPhone.trim(),
+          reporterPhone: input.reporterPhone?.trim() || undefined,
+          about: input.about,
           category: input.category,
           severity: input.severity ?? 'MEDIUM',
           status: 'OPEN',

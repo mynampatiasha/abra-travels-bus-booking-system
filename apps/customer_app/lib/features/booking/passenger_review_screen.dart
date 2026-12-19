@@ -197,7 +197,11 @@ class _BookingReviewScreenState extends ConsumerState<BookingReviewScreen> {
                 code: result.code,
                 discountPaise: result.discountPaise,
               )
-            : CouponState(status: CouponStatus.invalid, code: result.code),
+            : CouponState(
+                status: CouponStatus.invalid,
+                code: result.code,
+                message: result.reason,
+              ),
       );
     } on Object {
       if (!mounted) return;
@@ -229,8 +233,16 @@ class _BookingReviewScreenState extends ConsumerState<BookingReviewScreen> {
     final textTheme = Theme.of(context).textTheme;
     final draft = ref.watch(bookingDraftProvider(_tripId));
     final notifier = ref.read(bookingDraftProvider(_tripId).notifier);
-    final suggestions =
-        ref.watch(couponSuggestionsProvider(_tripId)).value ?? const <String>[];
+    final eligibleCoupons =
+        ref
+            .watch(
+              eligibleCouponsProvider((
+                tripId: _tripId,
+                basePaise: booking.basePaise,
+              )),
+            )
+            .value ??
+        const <EligibleCoupon>[];
     final rules = ref.watch(cancellationPolicyProvider(_tripId)).value;
     final fare = FareCalculator.compute(
       basePaise: booking.basePaise,
@@ -281,12 +293,16 @@ class _BookingReviewScreenState extends ConsumerState<BookingReviewScreen> {
           dropping: booking.dropping,
         ),
         CouponCard(
-          key: ValueKey<CouponStatus>(draft.coupon.status),
           coupon: draft.coupon,
-          suggestions: suggestions,
+          eligibleCoupons: eligibleCoupons,
           isChecking: _checkingCoupon,
           currencyCode: currency,
           onApply: (code) => _applyCoupon(booking, code),
+          onClearError: () {
+            if (draft.coupon.status == CouponStatus.invalid) {
+              notifier.setCoupon(const CouponState());
+            }
+          },
           onRemove: () => notifier.setCoupon(const CouponState()),
         ),
         AbraCard(

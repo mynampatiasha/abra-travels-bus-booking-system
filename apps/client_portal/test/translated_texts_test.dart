@@ -74,17 +74,17 @@ void main() {
     }
   });
 
-  testWidgets('Driver reports and Driver rules show their subtitle in Hindi', (
+  testWidgets('Driver reports and Driver rules omit page description line', (
     tester,
   ) async {
     await _startInHindi(tester);
     await open(tester, PortalRoutes.driverReports);
-    expect(find.text(_hindi['crewReportsPageSubtitle']!), findsOneWidget);
-    expect(find.textContaining('Reports from your drivers'), findsNothing);
+    expect(find.text(_hindi['crewReportsPageSubtitle']!), findsNothing);
+    expect(find.textContaining('Reports from your captains'), findsNothing);
 
     await open(tester, PortalRoutes.driverRules);
-    expect(find.text(_hindi['crewRulesPageSubtitle']!), findsOneWidget);
-    expect(find.textContaining('The checklists your drivers'), findsNothing);
+    expect(find.text(_hindi['crewRulesPageSubtitle']!), findsNothing);
+    expect(find.textContaining('The checklists your captains'), findsNothing);
   });
 
   testWidgets('the top-bar tooltips are in Hindi', (tester) async {
@@ -99,7 +99,8 @@ void main() {
     expect(
       find.byTooltip(_hindi['commonSwitchToDarkMode']!).evaluate().length +
           find.byTooltip(_hindi['commonSwitchToLightMode']!).evaluate().length,
-      1,
+      // The light/dark switch is hidden for now (commented out in the shell).
+      0,
     );
     for (final english in <String>[
       'Abra assistant',

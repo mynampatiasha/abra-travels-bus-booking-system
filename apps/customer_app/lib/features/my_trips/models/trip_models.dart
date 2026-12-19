@@ -23,6 +23,7 @@ final class RefundInfo {
     this.utr,
     this.failed = false,
     this.rejectReason,
+    this.paidManually = false,
   });
 
   final int amountPaise;
@@ -45,6 +46,9 @@ final class RefundInfo {
 
   /// Set when Abra rejected the refund; the customer reads why.
   final String? rejectReason;
+
+  /// Abra paid it outside the payment gateway (for example a bank transfer) and recorded it by hand.
+  final bool paidManually;
 }
 
 /// One booking of the signed-in customer, as My trips lists it.

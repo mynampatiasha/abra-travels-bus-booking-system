@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart' show FormData, MultipartFile;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -254,7 +256,21 @@ final settlementOperatorsProvider = FutureProvider.autoDispose<List<(String, Str
   }
 });
 
-String _cycleText(String key) => key.replaceFirst('..', ' to ');
+/// A cycle key (`2026-12-09..2026-12-09`) for people: "9 Dec 2026", or "2 Dec 2026 to 8 Dec 2026".
+String _cycleText(String key) {
+  final parts = key.split('..');
+  if (parts.length != 2) return key;
+  final from = formatIndiaDate(parts[0]);
+  final to = formatIndiaDate(parts[1]);
+  return from == to ? from : '$from to $to';
+}
+
+/// "1 settlement", "2 settlements".
+/// A deduction: "- ₹160", but just "₹0" when there is nothing taken off.
+String _minus(int paise) => paise == 0 ? money(0) : '- ${money(paise)}';
+
+/// Who paid a refund, in the same words as the Refunds page.
+String _paidByWord(String bearer) => bearer == 'OPERATOR' ? 'Operator' : 'Abra';
 
 class AdminSettlementsPage extends ConsumerStatefulWidget {
   const AdminSettlementsPage({
@@ -290,20 +306,20 @@ class _AdminSettlementsPageState extends ConsumerState<AdminSettlementsPage> {
       if (!mounted) return;
       await showDialog<void>(
         context: context,
+        // Belongs to this page (not the whole app): it closes when the admin goes to another page
+        useRootNavigator: false,
         builder: (_) => _SettlementDetailDialog(
-          id: id,
+          // The address may hold the number people read; the buttons need the real id.
+          id: '${res['id'] ?? id}',
           title: '${res['settlementNo'] ?? id}',
           onChanged: _reload,
         ),
       );
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              AbraLocalizations.of(context).text(AbraStrings.stateNoLongerAvailable),
-            ),
-          ),
+        AbraToast.info(
+          context,
+          AbraLocalizations.of(context).text(AbraStrings.stateNoLongerAvailable),
         );
       }
     }
@@ -324,43 +340,52 @@ class _AdminSettlementsPageState extends ConsumerState<AdminSettlementsPage> {
   }
 
   Future<void> _run(Future<void> Function() action, String done) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     final l10n = AbraLocalizations.of(context);
     setState(() => _busy = true);
     try {
       await action();
-      messenger.showSnackBar(SnackBar(content: Text(done)));
+      messenger.success(done);
       _reload();
     } on Object catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(failureText(l10n, error))));
+      messenger.error(failureText(l10n, error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _download(Future<Uint8List> Function() make, String name, String mime, String done) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       final bytes = await make();
       downloadBytesFile(name, bytes, mimeType: mime);
-      messenger.showSnackBar(SnackBar(content: Text(done)));
+      messenger.success(done);
     } on Object {
-      messenger.showSnackBar(const SnackBar(content: Text('The file could not be made. Please try again.')));
+      messenger.error(
+        'The file could not be made.',
+        message: 'Please try again.',
+      );
     }
   }
 
   /// The payout file, telling the admin when settlements were left out of it (unverified bank).
   Future<void> _downloadPayoutFile() async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       final file = await ref.read(settlementsApiProvider).payoutFileWithSkipped();
       downloadBytesFile('payout-file-${DateTime.now().toIso8601String().substring(0, 10)}.csv', file.bytes, mimeType: 'text/csv');
       final left = file.skipped == 0
           ? ''
           : ' ${file.skipped} approved settlement${file.skipped == 1 ? ' was' : 's were'} left out: bank account not verified.';
-      messenger.showSnackBar(SnackBar(content: Text('Payout file downloaded. It holds bank account numbers: keep it safe.$left')));
+      messenger.success(
+        'Payout file downloaded.',
+        message: 'It holds bank account numbers: keep it safe.$left',
+      );
     } on Object {
-      messenger.showSnackBar(const SnackBar(content: Text('The file could not be made. Please try again.')));
+      messenger.error(
+        'The file could not be made.',
+        message: 'Please try again.',
+      );
     }
   }
 
@@ -374,7 +399,11 @@ class _AdminSettlementsPageState extends ConsumerState<AdminSettlementsPage> {
       final result = await api.generate(cycle: choice.cycle, from: choice.from, to: choice.to, operatorId: choice.operatorId);
       final made = (result['operators'] as List<Object?>? ?? const <Object?>[]).where((o) => o is Map && (o['outcome'] == 'CREATED' || o['outcome'] == 'REFRESHED')).length;
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(made == 0 ? 'Nothing new to settle for this cycle.' : '$made settlement${made == 1 ? '' : 's'} generated or refreshed.')));
+      AbraToast.show(
+        context,
+        made == 0 ? AbraToastKind.info : AbraToastKind.success,
+        made == 0 ? 'Nothing new to settle for this cycle.' : '$made settlement${made == 1 ? '' : 's'} generated or refreshed.',
+      );
     }, 'Done');
   }
 
@@ -393,6 +422,7 @@ class _AdminSettlementsPageState extends ConsumerState<AdminSettlementsPage> {
 
   Future<void> _view(SettlementRow row) => showDialog<void>(
     context: context,
+    useRootNavigator: false,
     builder: (_) => _SettlementDetailDialog(id: row.id, title: row.settlementNo, onChanged: _reload),
   );
 
@@ -434,77 +464,150 @@ class _AdminSettlementsPageState extends ConsumerState<AdminSettlementsPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            SalesHeader(
-              section: 'Sales',
-              title: 'Settlements',
-              help: 'What each operator is paid: payments, less commission, less the refunds it bore.',
-              actions: <Widget>[
-                if (canManage) FilledButton.icon(onPressed: _busy ? null : _generate, icon: const Icon(Icons.add, size: 16), label: const Text('Generate')),
-                if (canPay) ...<Widget>[
-                  const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    onPressed: _downloadPayoutFile,
-                    icon: const Icon(Icons.account_balance, size: 16),
-                    label: const Text('Payout file'),
-                  ),
-                ],
-                if (canGst) ...<Widget>[
-                  const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    onPressed: () => _download(api.gstStatement, 'gst-statement-DRAFT-${DateTime.now().toIso8601String().substring(0, 10)}.csv', 'text/csv', 'GST statement downloaded. $gstDraftNotice: do not file from it.'),
-                    icon: const Icon(Icons.receipt_long, size: 16),
-                    label: const Text('GST statement (draft)'),
-                  ),
-                ],
-                if (canExport) ...<Widget>[
-                  const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    onPressed: () => _download(() => api.export(_query), 'settlements-${DateTime.now().toIso8601String().substring(0, 10)}.csv', 'text/csv', 'Export downloaded.'),
-                    icon: const Icon(Icons.download, size: 16),
-                    label: const Text('Export CSV'),
-                  ),
-                ],
-              ],
-            ),
-            const SizedBox(height: AbraSpacing.lg),
-            Wrap(
-              spacing: AbraSpacing.md,
-              runSpacing: AbraSpacing.md,
-              children: <Widget>[
-                _NumberCard(icon: Icons.hourglass_bottom, value: summary == null ? null : money(summary.stillToPay.paise), sub: summary == null ? null : '${summary.stillToPay.count} settlements', label: 'Still to pay', onTap: () => _set(_query.copyWith(card: 'STILL_TO_PAY', status: '', page: 1))),
-                _NumberCard(icon: Icons.check_circle_outline, value: summary == null ? null : money(summary.paidThisCycle.paise), sub: summary == null ? null : '${summary.paidThisCycle.count} settlements', label: 'Paid this cycle', onTap: () => _set(_query.copyWith(card: 'PAID', status: '', page: 1))),
-                _NumberCard(icon: Icons.rule, value: summary == null ? null : money(summary.waiting.paise), sub: summary == null ? null : '${summary.waiting.count} settlements', label: 'Waiting for approval', onTap: () => _set(_query.copyWith(card: 'WAITING', status: '', page: 1))),
-                _NumberCard(icon: Icons.pause_circle_outline, value: summary == null ? null : money(summary.onHold.paise), sub: summary == null ? null : '${summary.onHold.count} settlements', label: 'On hold', onTap: () => _set(_query.copyWith(card: 'ON_HOLD', status: '', page: 1))),
-              ],
-            ),
-            const SizedBox(height: AbraSpacing.lg),
-            Wrap(
-              spacing: AbraSpacing.md,
-              runSpacing: AbraSpacing.md,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: <Widget>[
-                SizedBox(
-                  width: 260,
-                  child: TextField(
-                    controller: _search,
-                    decoration: const InputDecoration(labelText: 'Search', prefixIcon: Icon(Icons.search), isDense: true),
-                    onSubmitted: (text) => _set(_query.copyWith(search: text, page: 1)),
-                  ),
+            AbraFilterBar(
+              filters: <Widget>[
+                AbraFilterSearch(
+                  controller: _search,
+                  hint: 'Search settlement, operator',
+                  onSubmitted: (text) => _set(_query.copyWith(search: text, page: 1)),
+                  onChanged: (_) {},
                 ),
-                _Choice(label: 'Status', value: _query.status, options: <(String, String)>[for (final s in settlementStatuses) (s, readable(s))], onChanged: (v) => _set(_query.copyWith(status: v, card: '', page: 1))),
-                _Choice(label: 'Operator', value: _query.operatorId, options: operators, onChanged: (v) => _set(_query.copyWith(operatorId: v, page: 1))),
-                _Choice(label: 'Mode', value: _query.mode, options: const <(String, String)>[('AUTO_SPLIT', 'Automatic'), ('MANUAL', 'Manual')], onChanged: (v) => _set(_query.copyWith(mode: v, page: 1))),
-                TextButton(
-                  onPressed: () {
-                    _search.clear();
-                    _set(const SettlementQuery());
+                AbraFilterDropdown<String>(
+                  label: 'Status',
+                  value: _query.status,
+                  width: 190,
+                  items: <String?, String>{
+                    '': 'All statuses',
+                    for (final s in settlementStatuses) s: readable(s),
                   },
-                  child: const Text('Clear'),
+                  onChanged: (v) => _set(_query.copyWith(status: v ?? '', card: '', page: 1)),
                 ),
+                AbraFilterDropdown<String>(
+                  label: 'Operator',
+                  value: _query.operatorId,
+                  width: 200,
+                  items: <String?, String>{
+                    '': 'All operators',
+                    for (final o in operators) o.$1: o.$2,
+                  },
+                  onChanged: (v) => _set(_query.copyWith(operatorId: v ?? '', page: 1)),
+                ),
+                AbraFilterDropdown<String>(
+                  label: 'Mode',
+                  value: _query.mode,
+                  width: 170,
+                  items: const <String?, String>{
+                    '': 'All modes',
+                    'AUTO_SPLIT': 'Automatic',
+                    'MANUAL': 'Manual',
+                  },
+                  onChanged: (v) => _set(_query.copyWith(mode: v ?? '', page: 1)),
+                ),
+              ],
+              onClear: () {
+                _search.clear();
+                _set(const SettlementQuery());
+              },
+              actions: <Widget>[
+                if (canPay)
+                  AbraBarButton(
+                    label: 'Payout file',
+                    icon: Icons.account_balance,
+                    onPressed: _downloadPayoutFile,
+                  ),
+                if (canGst)
+                  AbraBarButton(
+                    label: 'GST statement (draft)',
+                    icon: Icons.receipt_long,
+                    onPressed: () => _download(
+                      api.gstStatement,
+                      'gst-statement-DRAFT-${DateTime.now().toIso8601String().substring(0, 10)}.csv',
+                      'text/csv',
+                      'GST statement downloaded. $gstDraftNotice: do not file from it.',
+                    ),
+                  ),
+                if (canExport)
+                  AbraBarButton.export(
+                    key: const Key('settlementsExportExcel'),
+                    onPressed: () => _download(
+                      () async => AbraExcel.fromCsv(
+                        utf8.decode(await api.export(_query), allowMalformed: true),
+                      ),
+                      AbraExcel.fileName('settlements'),
+                      AbraExcel.mimeType,
+                      'Export downloaded.',
+                    ),
+                  ),
+                if (canManage)
+                  AbraBarButton.create(
+                    label: 'Generate',
+                    onPressed: _busy ? null : _generate,
+                  ),
                 AbraViewSwitch(
                   key: const Key('settlementsViewSwitch'),
                   view: AbraViewSwitch.resolveFor(context, _shown),
                   onChanged: (v) => setState(() => _shown = v),
+                ),
+              ],
+              chips: AbraFilterChips(
+                chips: <AbraFilterChipData>[
+                  if (_query.search.trim().isNotEmpty)
+                    AbraFilterChipData('Search', _query.search.trim()),
+                  if (_query.status.isNotEmpty)
+                    AbraFilterChipData('Status', readable(_query.status)),
+                  if (_query.operatorId.isNotEmpty)
+                    AbraFilterChipData(
+                      'Operator',
+                      operators
+                              .where((o) => o.$1 == _query.operatorId)
+                              .map((o) => o.$2)
+                              .firstOrNull ??
+                          _query.operatorId,
+                    ),
+                  if (_query.mode.isNotEmpty)
+                    AbraFilterChipData(
+                      'Mode',
+                      _query.mode == 'AUTO_SPLIT' ? 'Automatic' : 'Manual',
+                    ),
+                  if (_query.card.isNotEmpty)
+                    AbraFilterChipData('Card', readable(_query.card)),
+                ],
+              ),
+            ),
+            const SizedBox(height: AbraSpacing.lg),
+            AbraSummaryCards(
+              cards: <Widget>[
+                AbraSummaryCard(
+                  icon: Icons.hourglass_bottom,
+                  value: summary == null ? '-' : money(summary.stillToPay.paise),
+                  label: 'Still to pay',
+                  tone: AbraCardTone.blue,
+                  selected: _query.card == 'STILL_TO_PAY',
+                  onTap: () => _set(_query.copyWith(card: 'STILL_TO_PAY', status: '', page: 1)),
+                ),
+                AbraSummaryCard(
+                  icon: Icons.check_circle_outline,
+                  value: summary == null ? '-' : money(summary.paidThisCycle.paise),
+                  label: 'Paid this cycle',
+                  tone: AbraCardTone.green,
+                  selected: _query.card == 'PAID',
+                  onTap: () => _set(_query.copyWith(card: 'PAID', status: '', page: 1)),
+                ),
+                AbraSummaryCard(
+                  icon: Icons.rule,
+                  value: summary == null ? '-' : money(summary.waiting.paise),
+                  label: 'Waiting for approval',
+                  tone: AbraCardTone.amber,
+                  selected: _query.card == 'WAITING',
+                  onTap: () => _set(_query.copyWith(card: 'WAITING', status: '', page: 1)),
+                ),
+                AbraSummaryCard(
+                  icon: Icons.pause_circle_outline,
+                  value: summary == null ? '-' : money(summary.onHold.paise),
+                  label: 'On hold',
+                  tone: AbraCardTone.violet,
+                  selected: _query.card == 'ON_HOLD',
+                  onTap: () => _set(_query.copyWith(card: 'ON_HOLD', status: '', page: 1)),
                 ),
               ],
             ),
@@ -586,71 +689,6 @@ class _AdminSettlementsPageState extends ConsumerState<AdminSettlementsPage> {
   }
 }
 
-class _NumberCard extends StatelessWidget {
-  const _NumberCard({required this.icon, required this.value, required this.sub, required this.label, required this.onTap});
-
-  final IconData icon;
-  final String? value;
-  final String? sub;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 240,
-    child: Card(
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: AbraRadius.large,
-        child: Padding(
-          padding: const EdgeInsets.all(AbraSpacing.lg),
-          child: Row(
-            children: <Widget>[
-              CircleAvatar(backgroundColor: AbraColors.lightBlue, child: Icon(icon, color: AbraColors.blue)),
-              const SizedBox(width: AbraSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(value ?? '-', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-                    Text(label, style: const TextStyle(fontSize: 13)),
-                    if (sub != null) Text(sub!, style: const TextStyle(fontSize: 11)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-class _Choice extends StatelessWidget {
-  const _Choice({required this.label, required this.value, required this.options, required this.onChanged});
-
-  final String label;
-  final String value;
-  final List<(String, String)> options;
-  final ValueChanged<String> onChanged;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 220,
-    child: DropdownButtonFormField<String>(
-      initialValue: options.any((o) => o.$1 == value) ? value : '',
-      isDense: true,
-      isExpanded: true,
-      decoration: InputDecoration(labelText: label, isDense: true),
-      items: <DropdownMenuItem<String>>[
-        const DropdownMenuItem<String>(value: '', child: Text('All')),
-        for (final option in options) DropdownMenuItem<String>(value: option.$1, child: Text(option.$2)),
-      ],
-      onChanged: (v) => onChanged(v ?? ''),
-    ),
-  );
-}
-
 // ===== dialogs =====
 
 @immutable
@@ -707,8 +745,15 @@ class _GenerateDialogState extends State<_GenerateDialog> {
             onChanged: (v) => setState(() => _cycle = v ?? 'LAST_7_DAYS'),
           ),
           if (_cycle == 'CUSTOM') ...<Widget>[
-            TextField(controller: _from, decoration: const InputDecoration(labelText: 'From (YYYY-MM-DD)')),
-            TextField(controller: _to, decoration: const InputDecoration(labelText: 'To (YYYY-MM-DD)')),
+            AbraDatePickerField(
+              labelText: 'From (YYYY-MM-DD)',
+              controller: _from,
+            ),
+            const SizedBox(height: 12),
+            AbraDatePickerField(
+              labelText: 'To (YYYY-MM-DD)',
+              controller: _to,
+            ),
           ],
           DropdownButtonFormField<String>(
             initialValue: _operator,
@@ -884,28 +929,28 @@ class _SettlementDetailDialogState extends ConsumerState<_SettlementDetailDialog
     final api = ref.read(settlementsApiProvider);
     final result = await showDialog<(int, String)>(context: context, builder: (_) => const _AdjustDialog());
     if (result == null || !mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     final l10n = AbraLocalizations.of(context);
     try {
       await api.adjust(widget.id, result.$1, result.$2);
       widget.onChanged();
       _refresh();
     } on Object catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(failureText(l10n, error))));
+      messenger.error(failureText(l10n, error));
     }
   }
 
   Future<void> _reply(String queryId) async {
     final text = await showDialog<String>(context: context, builder: (_) => const _ReplyDialog());
     if (text == null || !mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     final l10n = AbraLocalizations.of(context);
     try {
       await ref.read(settlementsApiProvider).reply(widget.id, queryId, text);
       widget.onChanged();
       _refresh();
     } on Object catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(failureText(l10n, error))));
+      messenger.error(failureText(l10n, error));
     }
   }
 
@@ -928,16 +973,18 @@ class _SettlementDetailDialogState extends ConsumerState<_SettlementDetailDialog
             final lines = (s['lines'] as List<Object?>? ?? const <Object?>[]).whereType<Map<String, Object?>>().toList();
             final queries = (s['queries'] as List<Object?>? ?? const <Object?>[]).whereType<Map<String, Object?>>().toList();
             final hold = s['hold'] as Map<String, Object?>?;
+            final abraRefunds = (s['platformRefunds'] as List<Object?>? ?? const <Object?>[]).whereType<Map<String, Object?>>().toList();
             final summary = <(String, String)>[
               ('Operator', '${s['operator']}'),
               ('Cycle', _cycleText('${s['cycleKey']}')),
               ('Status', readable('${s['status']}')),
-              ('Gross (fare paid by customers)', money(paise('grossPaise'))),
-              ('Commission', '- ${money(paise('commissionPaise'))}'),
-              ('Refunds the operator bore', '- ${money(paise('refundsPaise'))}'),
+              ('Gross (fare of these bookings, before refunds)', money(paise('grossPaise'))),
+              ('Commission', _minus(paise('commissionPaise'))),
+              ('Refunds paid by the operator', _minus(paise('refundsPaise'))),
               ('Adjustments', money(paise('adjustmentsPaise'))),
               ('Carried forward', money(paise('carriedForwardPaise'))),
               ('Net payable', money(paise('netPaise'))),
+              if (s['paidAt'] != null) ('Paid on', dayTime('${s['paidAt']}')),
               if (s['paymentReference'] != null) ('Paid, reference', '${s['paymentReference']}'),
               if (hold != null) ('On hold because', '${hold['reason']}'),
             ];
@@ -952,6 +999,26 @@ class _SettlementDetailDialogState extends ConsumerState<_SettlementDetailDialog
                     ),
                   const SizedBox(height: 4),
                   const Text('net = gross - commission - refunds + adjustments + carried forward', style: TextStyle(fontSize: 11)),
+                  // Refunds Abra paid itself: not in the money above, shown so the cancelled seats are visible
+                  for (final r in abraRefunds)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          const Icon(Icons.info_outline, size: 16, color: AbraColors.blue),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Refunded by ${_paidByWord('PLATFORM')} ${money((r['amountPaise'] as num?)?.toInt() ?? 0)}'
+                              '${r['status'] == 'COMPLETED' ? '' : ' (not paid out yet)'} – not charged to the operator. '
+                              '${r['pnr']}, seat no. ${(r['seatIds'] as List<Object?>? ?? const <Object?>[]).join(', ')}, ${r['refundNo']}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   const SizedBox(height: AbraSpacing.md),
                   const Text('Booking lines', style: TextStyle(fontWeight: FontWeight.w700)),
                   SingleChildScrollView(
@@ -968,7 +1035,7 @@ class _SettlementDetailDialogState extends ConsumerState<_SettlementDetailDialog
                       rows: <DataRow>[
                         for (final l in lines)
                           DataRow(cells: <DataCell>[
-                            DataCell(Text('${l['kind'] == 'REFUND' ? 'Refund · ' : ''}${l['pnr']}')),
+                            DataCell(Text('${l['kind'] == 'REFUND' ? 'Refund paid by ${_paidByWord('OPERATOR').toLowerCase()} · ' : ''}${l['pnr']}')),
                             DataCell(Text('${l['route'] ?? ''}')),
                             DataCell(Text(money((l['farePaise'] as num?)?.toInt() ?? 0))),
                             DataCell(Text(money((l['commissionPaise'] as num?)?.toInt() ?? 0))),
@@ -1006,8 +1073,17 @@ class _SettlementDetailDialogState extends ConsumerState<_SettlementDetailDialog
         if (canExport)
           TextButton.icon(
             onPressed: () async {
-              final bytes = await ref.read(settlementsApiProvider).statementPdf(widget.id);
-              downloadBytesFile('${widget.title}-statement.pdf', bytes, mimeType: 'application/pdf');
+              final file = await ref.read(appDependenciesProvider).apiClient.getBytesWithHeaders(
+                'admin/settlements/${Uri.encodeComponent(widget.id)}/statement.pdf',
+              );
+              final headerName = RegExp(r'''filename="?([^";]+)"?''', caseSensitive: false)
+                  .firstMatch(file.headers['content-disposition'] ?? '')
+                  ?.group(1)
+                  ?.trim();
+              final title = widget.title.trim();
+              final safeTitle = title.isNotEmpty && !RegExp(r'^[0-9a-fA-F]{24}$').hasMatch(title) ? title : 'settlement';
+              final fileName = headerName != null && headerName.isNotEmpty ? headerName : '$safeTitle-statement.pdf';
+              downloadBytesFile(fileName, file.bytes, mimeType: 'application/pdf');
             },
             icon: const Icon(Icons.picture_as_pdf, size: 16),
             label: const Text('Download statement'),

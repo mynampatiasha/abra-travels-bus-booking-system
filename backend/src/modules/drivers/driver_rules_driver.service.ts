@@ -228,7 +228,7 @@ export class DriverRulesDriverService {
         .findOne({ userId: oid, isDeleted: { $ne: true } } as object, { projection: { name: 1 } });
       if (crew?.name) return crew.name;
     }
-    return trip.driverName ?? 'Driver';
+    return trip.driverName ?? 'Captain';
   }
 
   private async assertAssigned(trip: Trip, driverId: string): Promise<void> {

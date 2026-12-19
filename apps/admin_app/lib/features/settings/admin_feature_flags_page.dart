@@ -4,8 +4,10 @@ import 'package:shared_models/shared_models.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_permissions/shared_permissions.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
+import '../../shell/admin_refresh_provider.dart';
 
 /// One feature switch as returned by GET /admin/feature-flags.
 class FeatureFlag {
@@ -123,9 +125,10 @@ class _AdminFeatureFlagsPageState extends ConsumerState<AdminFeatureFlagsPage> {
     super.dispose();
   }
 
-  Future<void> _loadData() async {
+  /// [quiet]: the page stays on screen and typed text is kept.
+  Future<void> _loadData({bool quiet = false}) async {
     setState(() {
-      _loading = true;
+      _loading = !quiet;
       _error = null;
     });
     try {
@@ -141,12 +144,19 @@ class _AdminFeatureFlagsPageState extends ConsumerState<AdminFeatureFlagsPage> {
       );
 
       if (mounted) {
+        final before = _maintenance;
         setState(() {
           _flags = flags;
           _maintenance = maint;
-          _maintMsgCtrl.text = maint.message;
-          _startsCtrl.text = maint.from ?? '';
-          _endsCtrl.text = maint.to ?? '';
+          if (quiet && before != null) {
+            followServerValue(_maintMsgCtrl, before.message, maint.message);
+            followServerValue(_startsCtrl, before.from, maint.from);
+            followServerValue(_endsCtrl, before.to, maint.to);
+          } else {
+            _maintMsgCtrl.text = maint.message;
+            _startsCtrl.text = maint.from ?? '';
+            _endsCtrl.text = maint.to ?? '';
+          }
           _loading = false;
         });
       }
@@ -177,22 +187,14 @@ class _AdminFeatureFlagsPageState extends ConsumerState<AdminFeatureFlagsPage> {
               if (f.key == flag.key) updated else f,
           ];
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              '${flag.name} is now ${newVal ? 'enabled.' : 'disabled.'}',
-            ),
-          ),
+        AbraToast.success(
+          context,
+          '${flag.name} is now ${newVal ? 'enabled.' : 'disabled.'}',
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Could not update ${flag.name}: $e'),
-            backgroundColor: AbraColors.danger,
-          ),
-        );
+        AbraToast.error(context, 'Could not update ${flag.name}: $e');
       }
     }
   }
@@ -226,25 +228,23 @@ class _AdminFeatureFlagsPageState extends ConsumerState<AdminFeatureFlagsPage> {
           if (to != null) _endsCtrl.text = updated.to ?? '';
         });
         if (successMessage != null) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(successMessage)));
+          AbraToast.success(context, successMessage);
         }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Could not update maintenance: $e'),
-            backgroundColor: AbraColors.danger,
-          ),
-        );
+        AbraToast.error(context, 'Could not update maintenance: $e');
       }
     }
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AdminPageRefreshHook(
+    onRefresh: () => _loadData(quiet: true),
+    child: _refreshable(context),
+  );
+
+  Widget _refreshable(BuildContext context) {
     final access = ref.watch(accessProvider);
     final canEdit = access.can(PermissionKeys.settingsUpdate);
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -261,7 +261,7 @@ class _AdminFeatureFlagsPageState extends ConsumerState<AdminFeatureFlagsPage> {
             Text('Could not load feature flags: $_error'),
             const SizedBox(height: AbraSpacing.md),
             FilledButton.icon(
-              onPressed: _loadData,
+              onPressed: () => _loadData(),
               icon: const Icon(Icons.refresh),
               label: const Text('Retry'),
             ),
@@ -502,10 +502,27 @@ class _AdminFeatureFlagsPageState extends ConsumerState<AdminFeatureFlagsPage> {
                         Expanded(
                           child: TextField(
                             controller: _startsCtrl,
-                            readOnly: !canEdit,
-                            decoration: const InputDecoration(
+                            readOnly: true,
+                            onTap: canEdit
+                                ? () => _pickDateTime(_startsCtrl, 'Starts')
+                                : null,
+                            decoration: InputDecoration(
                               labelText: 'Starts',
-                              border: OutlineInputBorder(),
+                              hintText: 'YYYY-MM-DD HH:mm',
+                              border: const OutlineInputBorder(),
+                              suffixIcon: !canEdit
+                                  ? null
+                                  : _startsCtrl.text.trim().isNotEmpty
+                                  ? IconButton(
+                                      tooltip: 'Clear Starts',
+                                      icon: const Icon(Icons.close, size: 18),
+                                      onPressed: () =>
+                                          setState(() => _startsCtrl.clear()),
+                                    )
+                                  : const Icon(
+                                      Icons.calendar_today_outlined,
+                                      size: 18,
+                                    ),
                             ),
                           ),
                         ),
@@ -513,10 +530,27 @@ class _AdminFeatureFlagsPageState extends ConsumerState<AdminFeatureFlagsPage> {
                         Expanded(
                           child: TextField(
                             controller: _endsCtrl,
-                            readOnly: !canEdit,
-                            decoration: const InputDecoration(
+                            readOnly: true,
+                            onTap: canEdit
+                                ? () => _pickDateTime(_endsCtrl, 'Ends')
+                                : null,
+                            decoration: InputDecoration(
                               labelText: 'Ends',
-                              border: OutlineInputBorder(),
+                              hintText: 'YYYY-MM-DD HH:mm',
+                              border: const OutlineInputBorder(),
+                              suffixIcon: !canEdit
+                                  ? null
+                                  : _endsCtrl.text.trim().isNotEmpty
+                                  ? IconButton(
+                                      tooltip: 'Clear Ends',
+                                      icon: const Icon(Icons.close, size: 18),
+                                      onPressed: () =>
+                                          setState(() => _endsCtrl.clear()),
+                                    )
+                                  : const Icon(
+                                      Icons.calendar_today_outlined,
+                                      size: 18,
+                                    ),
                             ),
                           ),
                         ),
@@ -703,6 +737,38 @@ class _AdminFeatureFlagsPageState extends ConsumerState<AdminFeatureFlagsPage> {
     }
   }
 
+  Future<void> _pickDateTime(
+    TextEditingController controller,
+    String label,
+  ) async {
+    final now = DateTime.now();
+    final existing = DateTime.tryParse(controller.text.trim());
+    final initialDate = existing != null
+        ? DateTime(existing.year, existing.month, existing.day)
+        : DateTime(now.year, now.month, now.day);
+    final pickedDate = await showAbraDatePicker(
+      context: context,
+      initialDate: initialDate,
+      firstDate: DateTime(now.year - 1),
+      lastDate: DateTime(now.year + 5, 12, 31),
+      helpText: '$label date',
+    );
+    if (pickedDate == null || !mounted) return;
+    final initialTime = existing != null
+        ? TimeOfDay(hour: existing.hour, minute: existing.minute)
+        : TimeOfDay.fromDateTime(now);
+    final pickedTime = await showAbraTimePicker(
+      context: context,
+      initialTime: initialTime,
+      helpText: '$label time (24h)',
+    );
+    if (pickedTime == null || !mounted) return;
+    setState(() {
+      controller.text =
+          '${formatAbraIsoDate(pickedDate)} ${formatAbraTime24(pickedTime)}';
+    });
+  }
+
   void _saveMessageAndSchedule() {
     final starts = _startsCtrl.text.trim();
     final ends = _endsCtrl.text.trim();
@@ -712,22 +778,12 @@ class _AdminFeatureFlagsPageState extends ConsumerState<AdminFeatureFlagsPage> {
         final startDt = DateTime.parse(starts);
         final endDt = DateTime.parse(ends);
         if (endDt.isBefore(startDt) || endDt.isAtSameMomentAs(startDt)) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('End must be after start'),
-              backgroundColor: AbraColors.danger,
-            ),
-          );
+          AbraToast.error(context, 'End must be after start');
           return;
         }
       } catch (_) {
         if (ends.compareTo(starts) <= 0) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('End must be after start'),
-              backgroundColor: AbraColors.danger,
-            ),
-          );
+          AbraToast.error(context, 'End must be after start');
           return;
         }
       }

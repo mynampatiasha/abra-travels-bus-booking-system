@@ -137,6 +137,92 @@ void main() {
     expect(find.text('Log incident'), findsOneWidget);
   });
 
+  testWidgets('Log incident sends who it is about and no made-up phone', (WidgetTester tester) async {
+    final backend = FakeBackend(Persona.superAdmin);
+    backend.overrides['GET admin/incidents'] = (req) => FakeResponse.ok(<String, dynamic>{
+      'incidents': <Map<String, dynamic>>[],
+    });
+    Object? sent;
+    backend.overrides['POST admin/incidents'] = (req) {
+      sent = req.body;
+      return FakeResponse.ok(<String, dynamic>{});
+    };
+
+    final app = TestAdmin.signedIn(backend);
+    await app.pump(tester);
+    await open(tester, AdminRoutes.incidents);
+    await tester.tap(find.text('Log incident'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('incident-title')), 'Rude behaviour');
+    await tester.ensureVisible(find.byKey(const Key('incident-about')));
+    await tester.tap(find.byKey(const Key('incident-about')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Co-passenger').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('incident-log')));
+    await tester.pumpAndSettle();
+
+    final body = sent! as Map;
+    expect(body['about'], 'CO_PASSENGER');
+    expect(body.containsKey('reporterPhone'), isFalse);
+  });
+
+  testWidgets('Incident list and details show who it is about; old records show a dash', (WidgetTester tester) async {
+    final backend = FakeBackend(Persona.superAdmin);
+    backend.overrides['GET admin/incidents'] = (req) => FakeResponse.ok(<String, dynamic>{
+      'incidents': [
+        {'id': 'inc-1', 'title': 'New record', 'about': 'CONDUCTOR', 'category': 'OTHER'},
+        {'id': 'inc-2', 'title': 'Old record', 'category': 'OTHER'},
+      ],
+    });
+
+    final app = TestAdmin.signedIn(backend);
+    await app.pump(tester);
+    await open(tester, AdminRoutes.incidents);
+
+    expect(find.text('Conductor'), findsOneWidget);
+    expect(find.text('Driver'), findsNothing);
+    await tester.tap(find.text('New record'));
+    await tester.pumpAndSettle();
+    expect(find.text('Conductor'), findsNWidgets(2));
+  });
+
+  testWidgets('Revoke link calls the server address and the link then shows as revoked', (WidgetTester tester) async {
+    final backend = FakeBackend(Persona.superAdmin);
+    var revoked = false;
+    backend.overrides['GET admin/incidents'] = (req) => FakeResponse.ok(<String, dynamic>{
+      'incidents': <Map<String, dynamic>>[],
+    });
+    // The fields the server really sends: no "status".
+    backend.overrides['GET admin/trip-shares'] = (req) => FakeResponse.ok(<String, dynamic>{
+      'shares': [
+        {'_id': 's1', 'isRevoked': revoked, 'expiresAt': '2099-01-01T00:00:00.000Z'},
+        {'_id': 's2', 'isRevoked': false, 'expiresAt': '2020-01-01T00:00:00.000Z'},
+      ],
+    });
+    backend.overrides['DELETE admin/trip-shares/s1'] = (req) {
+      revoked = true;
+      return FakeResponse.ok(<String, dynamic>{'success': true});
+    };
+
+    final app = TestAdmin.signedIn(backend);
+    await app.pump(tester);
+    await open(tester, AdminRoutes.incidents);
+    await tester.tap(find.textContaining('Trip sharing audit'));
+    await tester.pumpAndSettle();
+
+    // Only the link that is still open can be revoked.
+    expect(find.text('Revoke link'), findsOneWidget);
+    expect(find.text('Expired'), findsOneWidget);
+    await tester.ensureVisible(find.text('Revoke link'));
+    await tester.tap(find.text('Revoke link'));
+    await tester.pumpAndSettle();
+
+    expect(revoked, isTrue);
+    expect(find.text('Revoked'), findsOneWidget);
+    expect(find.text('Revoke link'), findsNothing);
+  });
+
   testWidgets('Safety settings page loads settings and saves changes', (WidgetTester tester) async {
     final backend = FakeBackend(Persona.superAdmin);
     backend.overrides['GET admin/safety/settings'] = (req) => FakeResponse.ok(<String, dynamic>{

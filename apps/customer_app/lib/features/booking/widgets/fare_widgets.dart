@@ -7,8 +7,12 @@ import '../../../core/format/rupees.dart';
 import '../../../l10n/customer_strings.dart';
 import '../models/booking_models.dart';
 
-/// The fare breakup: base fare, GST, convenience fee, discount and the
-/// total. Amounts are right-aligned and the labels wrap.
+/// The fare breakup: seat fare, GST, convenience fee, discount and the
+/// total. Amounts are right-aligned and the labels wrap. The seat fare is the
+/// price of the seats as sold (it already holds Abra's commission). GST,
+/// the fee and the discount show only when there is some, and the GST
+/// percent is the one really charged (worked out from the amounts), so the
+/// lines always match the money.
 class FareTable extends StatelessWidget {
   const FareTable({
     required this.fare,
@@ -67,22 +71,30 @@ class FareTable extends StatelessWidget {
           money(fare.basePaise),
         ),
         const Divider(height: 1),
-        line(
-          l10n.text(CustomerStrings.fareGst, <String, Object?>{'percent': 5}),
-          money(fare.gstPaise),
-        ),
-        const Divider(height: 1),
-        line(
-          l10n.text(CustomerStrings.fareConvenienceFee),
-          money(fare.convenienceFeePaise),
-        ),
-        const Divider(height: 1),
-        line(
-          l10n.text(CustomerStrings.fareDiscount),
-          fare.discountPaise == 0 ? money(0) : '−${money(fare.discountPaise)}',
-          color: AbraColors.tealDark,
-        ),
-        const Divider(height: 1),
+        if (fare.gstPaise > 0) ...<Widget>[
+          line(
+            l10n.text(CustomerStrings.fareGst, <String, Object?>{
+              'percent': gstPercentOf(fare),
+            }),
+            money(fare.gstPaise),
+          ),
+          const Divider(height: 1),
+        ],
+        if (fare.convenienceFeePaise > 0) ...<Widget>[
+          line(
+            l10n.text(CustomerStrings.fareConvenienceFee),
+            money(fare.convenienceFeePaise),
+          ),
+          const Divider(height: 1),
+        ],
+        if (fare.discountPaise > 0) ...<Widget>[
+          line(
+            l10n.text(CustomerStrings.fareDiscount),
+            '−${money(fare.discountPaise)}',
+            color: AbraColors.tealDark,
+          ),
+          const Divider(height: 1),
+        ],
         line(
           l10n.text(CustomerStrings.seatTotal),
           money(fare.totalPaise),
@@ -92,6 +104,14 @@ class FareTable extends StatelessWidget {
       ],
     );
   }
+}
+
+/// The GST percent really charged on the seat fare ("5", "12", "2.5"), from
+/// the amounts themselves.
+String gstPercentOf(FareBreakup fare) {
+  if (fare.basePaise <= 0 || fare.gstPaise <= 0) return '0';
+  final tenths = (fare.gstPaise * 1000 / fare.basePaise).round();
+  return tenths % 10 == 0 ? '${tenths ~/ 10}' : (tenths / 10).toStringAsFixed(1);
 }
 
 /// The total and the main action beside the form on wider screens: the

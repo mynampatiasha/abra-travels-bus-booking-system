@@ -227,8 +227,8 @@ export class TripsAssistantTools implements OnModuleInit {
           trips,
           summary:
             trips.length === 0
-              ? 'Every trip in the next 48 hours has a driver.'
-              : `${trips.length} trip${trips.length === 1 ? '' : 's'} in the next 48 hours ha${trips.length === 1 ? 's' : 've'} no driver: ` +
+              ? 'Every trip in the next 48 hours has a captain.'
+              : `${trips.length} trip${trips.length === 1 ? '' : 's'} in the next 48 hours ha${trips.length === 1 ? 's' : 've'} no captain: ` +
                 trips.map((t) => `${t.code} ${t.route} at ${t.departs}`).join('; ') +
                 '.',
         };
@@ -252,12 +252,12 @@ export class TripsAssistantTools implements OnModuleInit {
         const code = textArg(args, 'trip', 20)?.toUpperCase();
         const driverName = textArg(args, 'driver', 80);
         if (!code || !driverName)
-          return toolMessage("Tell me the trip code (like TRP-1042) and the driver's name.");
+          return toolMessage("Tell me the trip code (like TRP-1042) and the captain's name.");
         const trip = await this.ownTripByCode(actor, code);
         if (!trip) return toolMessage(`You have no trip ${code}.`);
         if (!['SCHEDULED', 'DRAFT'].includes(trip.status))
           return toolMessage(
-            `Trip ${trip.code} is ${trip.status.toLowerCase()}; its driver cannot be changed here.`,
+            `Trip ${trip.code} is ${trip.status.toLowerCase()}; its captain cannot be changed here.`,
           );
         // The operator's own active drivers, as the "Assign crew" button lists them
         const matches = await this.connection
@@ -280,9 +280,9 @@ export class TripsAssistantTools implements OnModuleInit {
           exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : undefined;
         if (!chosen) {
           return matches.length === 0
-            ? toolMessage(`No active driver called ${driverName} was found in your crew.`)
+            ? toolMessage(`No active captain called ${driverName} was found in your crew.`)
             : {
-                message: 'More than one driver matches. Which one?',
+                message: 'More than one captain matches. Which one?',
                 choices: matches.map((crew) => crew.name),
               };
         }
@@ -295,7 +295,7 @@ export class TripsAssistantTools implements OnModuleInit {
           );
         return {
           description:
-            `Assign driver ${chosen.name} to trip ${trip.code} (${trip.route}, ${indiaDateTime(trip.departureAt) ?? ''})` +
+            `Assign captain ${chosen.name} to trip ${trip.code} (${trip.route}, ${indiaDateTime(trip.departureAt) ?? ''})` +
             (trip.driver ? `, instead of ${trip.driver}` : ''),
           params: { tripId: trip.id, driverId: chosen._id.toHexString() },
         };
@@ -308,7 +308,7 @@ export class TripsAssistantTools implements OnModuleInit {
           { driverId: String(params.driverId) },
           client ?? { ip: 'unknown' },
         );
-        return `${updated.driver ?? 'The driver'} is now the driver of trip ${updated.code}.`;
+        return `${updated.driver ?? 'The captain'} is now the captain of trip ${updated.code}.`;
       },
     });
   }

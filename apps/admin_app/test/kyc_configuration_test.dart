@@ -72,7 +72,12 @@ FakeBackend backend([Persona persona = Persona.superAdmin]) {
 
 Finder textField(String label) => find.widgetWithText(TextField, label);
 Finder formField(String label) => find.widgetWithText(TextFormField, label);
-Finder button(String label) => find.widgetWithText(AbraButton, label);
+Finder button(String label) {
+  final abra = find.widgetWithText(AbraButton, label);
+  return abra.evaluate().isNotEmpty
+      ? abra
+      : find.widgetWithText(AbraBarButton, label);
+}
 void pickSpreadsheet(Uint8List bytes, [String name = 'configuration.xlsx']) {
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(
@@ -242,7 +247,7 @@ void main() {
     expect(find.text('Preview checklist'), findsOneWidget);
     expect(find.text('Do you own or lease buses?'), findsOneWidget);
     expect(button('Add question'), findsOneWidget);
-    expect(button('Export CSV'), findsOneWidget);
+    expect(button('Export Excel'), findsOneWidget);
     expect(button('Export config'), findsOneWidget);
     expect(button('Import'), findsOneWidget);
     await tap(tester, find.text('Document rules').last);
@@ -353,9 +358,9 @@ void main() {
         textField('Search questions or document rules'),
         'hidden',
       );
-      await tap(tester, button('Export CSV'));
-      await tap(tester, find.text('Download Excel (.xlsx)'));
-      expect(lastDownloadName, 'abra-kyc-configuration.xlsx');
+      await tap(tester, button('Export Excel'));
+      expect(lastDownloadName, startsWith('abra-kyc-configuration-'));
+      expect(lastDownloadName, endsWith('.xlsx'));
       final data = kycParseSpreadsheet(
         kycReadSpreadsheet(lastDownloadBytes!, 'xlsx'),
         source.kycConfiguration,
@@ -473,7 +478,7 @@ void main() {
     expect(find.byTooltip('Edit'), findsNothing);
     expect(find.byTooltip('Delete'), findsNothing);
     expect(button('Import'), findsNothing);
-    expect(button('Export CSV'), findsOneWidget);
+    expect(button('Export Excel'), findsOneWidget);
     expect(find.byType(Switch), findsOneWidget);
     expect(tester.widget<Switch>(find.byType(Switch)).onChanged, isNull);
   });

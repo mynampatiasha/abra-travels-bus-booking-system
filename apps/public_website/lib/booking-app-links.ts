@@ -1,5 +1,10 @@
 export function getBookingAppBaseUrl(): string {
-  return process.env.NEXT_PUBLIC_BOOKING_APP_URL || 'https://app.abratravels.in';
+  return process.env.NEXT_PUBLIC_BOOKING_APP_URL || '';
+}
+
+/** False until the booking app's address is configured: its buttons are then left out. */
+export function hasBookingApp(): boolean {
+  return getBookingAppBaseUrl() !== '';
 }
 
 export function buildSearchHandoverUrl(from: string, to: string, date: string): string {

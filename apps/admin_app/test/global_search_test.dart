@@ -55,7 +55,7 @@ void main() {
       await open(tester, AdminRoutes.dashboard);
 
       // Tap global search bar in top app bar
-      final searchButton = find.widgetWithText(InkWell, 'Search PNR, operator, bus...');
+      final searchButton = find.widgetWithText(InkWell, 'Search pages, PNR, operator, bus...');
       expect(searchButton, findsOneWidget);
       await tester.tap(searchButton);
       await settle(tester);
@@ -86,7 +86,7 @@ void main() {
       await open(tester, AdminRoutes.dashboard);
 
       // Open dialog
-      await tester.tap(find.widgetWithText(InkWell, 'Search PNR, operator, bus...'));
+      await tester.tap(find.widgetWithText(InkWell, 'Search pages, PNR, operator, bus...'));
       await settle(tester);
 
       // Enter search query
@@ -116,7 +116,7 @@ void main() {
       await app.pump(tester, size: const Size(1600, 1000));
       await open(tester, AdminRoutes.dashboard);
 
-      await tester.tap(find.widgetWithText(InkWell, 'Search PNR, operator, bus...'));
+      await tester.tap(find.widgetWithText(InkWell, 'Search pages, PNR, operator, bus...'));
       await settle(tester);
 
       await tester.enterText(find.byType(TextField), 'Unknown');

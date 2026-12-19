@@ -14,9 +14,12 @@ import 'package:shared_ui/shared_ui.dart';
 import '../app/providers.dart';
 import '../features/assistant/assistant_admin.dart';
 import '../features/notifications/admin_notification_opener.dart';
+import '../features/portal/portal_choice.dart';
 import '../l10n/admin_strings.dart';
 import '../routing/admin_route_guard.dart';
 import '../routing/admin_routes.dart';
+import 'shell_back_to_top.dart';
+import 'shell_page_search.dart';
 
 /// One navigation section with route, title, subtitle, icon, and optional badge.
 class AdminSection {
@@ -29,7 +32,11 @@ class AdminSection {
     this.hintKey,
     this.badgeKey,
     this.isUrgentBadge = false,
+    this.keywords = const <String>[],
   });
+
+  /// Other words people search for this page with (top search, Ctrl K).
+  final List<String> keywords;
 
   final String path;
   final String title;
@@ -75,6 +82,7 @@ abstract final class AdminNavigationRegistry {
       sections: <AdminSection>[
         AdminSection(
           path: AdminRoutes.dashboard,
+          keywords: <String>['home', 'overview', 'attention'],
           title: 'Dashboard',
           hint: 'Everything that needs attention, and how sales are going',
           icon: Icons.dashboard_outlined,
@@ -89,12 +97,14 @@ abstract final class AdminNavigationRegistry {
       sections: <AdminSection>[
         AdminSection(
           path: AdminRoutes.invitations,
+          keywords: <String>['invite', 'onboard', 'new operator'],
           title: 'Invitations',
           hint: 'Invite bus operators by email',
           icon: Icons.forward_to_inbox_outlined,
         ),
         AdminSection(
           path: AdminRoutes.reviews,
+          keywords: <String>['kyc', 'documents', 'verify', 'approval'],
           title: 'KYC reviews',
           hint: 'Check every document before operators or buses go live',
           icon: Icons.verified_user_outlined,
@@ -102,19 +112,23 @@ abstract final class AdminNavigationRegistry {
         ),
         AdminSection(
           path: AdminRoutes.operators,
+          keywords: <String>['bus operator', 'company', 'companies'],
           title: 'Operators',
           hint: 'Every bus operator on the platform',
           icon: Icons.business_center_outlined,
         ),
         AdminSection(
           path: AdminRoutes.driverReports,
+          keywords: <String>['captain', 'driver', 'daily report'],
           title: 'Driver reports',
-          hint: 'Daily, weekly and event reports from every operator\'s drivers',
+          hint:
+              'Daily, weekly and event reports from every operator\'s drivers',
           hintKey: AdminStrings.navHintDriverReports,
           icon: Icons.assignment_outlined,
         ),
         AdminSection(
           path: AdminRoutes.driverRules,
+          keywords: <String>['captain', 'driver', 'checklist'],
           title: 'Driver rules',
           hint: 'Abra default checklists and the locked minimum',
           hintKey: AdminStrings.navHintDriverRules,
@@ -130,12 +144,15 @@ abstract final class AdminNavigationRegistry {
       sections: <AdminSection>[
         AdminSection(
           path: AdminRoutes.commission,
+          keywords: <String>['fee', 'margin', 'earnings', 'rate'],
           title: 'Commission',
-          hint: 'Set what Abra earns on each booking. Operators can see it but not change it.',
+          hint:
+              'Set what Abra earns on each booking. Operators can see it but not change it.',
           icon: Icons.percent_outlined,
         ),
         AdminSection(
           path: AdminRoutes.payout,
+          keywords: <String>['payout', 'refund rules', 'cancellation fee', 'charges'],
           title: 'Payout and fees',
           hint: 'Payout cycles, platform fees and refund slabs',
           icon: Icons.account_balance_wallet_outlined,
@@ -150,6 +167,7 @@ abstract final class AdminNavigationRegistry {
       sections: <AdminSection>[
         AdminSection(
           path: AdminRoutes.places,
+          keywords: <String>['city', 'location', 'stop', 'boarding point'],
           title: 'Cities and places',
           hint: 'Cities, boarding points and operator requested stops',
           icon: Icons.place_outlined,
@@ -157,18 +175,21 @@ abstract final class AdminNavigationRegistry {
         ),
         AdminSection(
           path: AdminRoutes.busTypes,
+          keywords: <String>['seating', 'amenities', 'category', 'sleeper'],
           title: 'Bus types',
           hint: 'Bus categories, seating types and amenities',
           icon: Icons.directions_bus_filled_outlined,
         ),
         AdminSection(
           path: AdminRoutes.documentTypes,
+          keywords: <String>['kyc documents', 'paperwork'],
           title: 'Required documents',
           hint: 'Documents required for company and bus KYC',
           icon: Icons.description_outlined,
         ),
         AdminSection(
           path: AdminRoutes.kycConfiguration,
+          keywords: <String>['questions', 'onboarding'],
           title: 'KYC questionnaire',
           hint: 'Onboarding questions and rule triggers',
           icon: Icons.quiz_outlined,
@@ -183,24 +204,28 @@ abstract final class AdminNavigationRegistry {
       sections: <AdminSection>[
         AdminSection(
           path: AdminRoutes.buses,
+          keywords: <String>['fleet', 'vehicle', 'coach', 'insurance'],
           title: 'Buses',
           hint: 'Every bus on the platform and insurance tracking',
           icon: Icons.directions_bus_outlined,
         ),
         AdminSection(
           path: AdminRoutes.trips,
+          keywords: <String>['schedule', 'journey', 'departure'],
           title: 'Trips',
           hint: 'Trips, schedules and seat management',
           icon: Icons.event_note_outlined,
         ),
         AdminSection(
           path: AdminRoutes.inventory,
+          keywords: <String>['seats', 'held', 'blocked', 'availability'],
           title: 'Seat inventory',
           hint: 'Real-time occupied, held and blocked seats monitor',
           icon: Icons.event_seat_outlined,
         ),
         AdminSection(
           path: AdminRoutes.tracking,
+          keywords: <String>['gps', 'map', 'location', 'live bus'],
           title: 'Live tracking',
           hint: 'Live GPS locations and route tracking',
           icon: Icons.navigation_outlined,
@@ -215,12 +240,14 @@ abstract final class AdminNavigationRegistry {
       sections: <AdminSection>[
         AdminSection(
           path: AdminRoutes.bookings,
+          keywords: <String>['pnr', 'ticket', 'reservation', 'passenger'],
           title: 'Bookings',
           hint: 'Search passenger reservations by PNR, name or phone',
           icon: Icons.confirmation_number_outlined,
         ),
         AdminSection(
           path: AdminRoutes.payments,
+          keywords: <String>['transactions', 'gateway', 'reconciliation'],
           title: 'Payments',
           hint: 'Every payment through the gateway and reconciliation',
           icon: Icons.payment_outlined,
@@ -228,6 +255,7 @@ abstract final class AdminNavigationRegistry {
         ),
         AdminSection(
           path: AdminRoutes.refunds,
+          keywords: <String>['money back', 'cancellation'],
           title: 'Refunds',
           hint: 'Approve, track and retry passenger refunds',
           icon: Icons.currency_exchange_outlined,
@@ -235,14 +263,17 @@ abstract final class AdminNavigationRegistry {
         ),
         AdminSection(
           path: AdminRoutes.settlements,
+          keywords: <String>['payout', 'operator payments'],
           title: 'Settlements',
           hint: 'Periodic operator payments, gross and net breakdown',
           icon: Icons.account_balance_outlined,
         ),
         AdminSection(
           path: AdminRoutes.partners,
+          keywords: <String>['agents', 'api', 'b2b', 'webhooks'],
           title: 'Partners',
-          hint: 'Agents booking through the partner API: wallet, keys, webhooks',
+          hint:
+              'Agents booking through the partner API: wallet, keys, webhooks',
           icon: Icons.handshake_outlined,
         ),
       ],
@@ -255,12 +286,14 @@ abstract final class AdminNavigationRegistry {
       sections: <AdminSection>[
         AdminSection(
           path: AdminRoutes.customers,
+          keywords: <String>['passengers', 'travellers', 'users'],
           title: 'Customers',
           hint: 'Travellers who use the app',
           icon: Icons.people_outline,
         ),
         AdminSection(
           path: AdminRoutes.tickets,
+          keywords: <String>['help desk', 'complaints', 'support'],
           title: 'Support tickets',
           hint: 'Questions and problems from customers',
           icon: Icons.support_agent_outlined,
@@ -268,12 +301,15 @@ abstract final class AdminNavigationRegistry {
         ),
         AdminSection(
           path: AdminRoutes.messages,
+          keywords: <String>['whatsapp', 'email', 'sms'],
           title: 'Messages sent',
-          hint: 'Every WhatsApp message and email Abra sends to customers: booking, payment, cancellation, refund and delay.',
+          hint:
+              'Every WhatsApp message and email Abra sends to customers: booking, payment, cancellation, refund and delay.',
           icon: Icons.send_outlined,
         ),
         AdminSection(
           path: AdminRoutes.content,
+          keywords: <String>['faq', 'policy', 'help'],
           title: 'Help content',
           hint: 'FAQs, policy pages and support contacts',
           icon: Icons.menu_book_outlined,
@@ -288,24 +324,28 @@ abstract final class AdminNavigationRegistry {
       sections: <AdminSection>[
         AdminSection(
           path: AdminRoutes.banners,
+          keywords: <String>['promo', 'carousel', 'graphics'],
           title: 'Banners',
           hint: 'Promotional graphics at the top of customer app',
           icon: Icons.view_carousel_outlined,
         ),
         AdminSection(
           path: AdminRoutes.offers,
+          keywords: <String>['discount', 'promo', 'coupon', 'campaign'],
           title: 'Offers & coupons',
           hint: 'Promotional discount coupons and campaign limits',
           icon: Icons.local_offer_outlined,
         ),
         AdminSection(
           path: AdminRoutes.announcements,
+          keywords: <String>['broadcast', 'push', 'alert'],
           title: 'Announcements',
           hint: 'Broadcast alerts and push messages to passengers',
           icon: Icons.campaign_outlined,
         ),
         AdminSection(
           path: AdminRoutes.popularRoutes,
+          keywords: <String>['featured', 'top routes'],
           title: 'Popular routes',
           hint: 'Featured high-demand routes shown on search home',
           icon: Icons.star_outline,
@@ -320,6 +360,7 @@ abstract final class AdminNavigationRegistry {
       sections: <AdminSection>[
         AdminSection(
           path: AdminRoutes.sos,
+          keywords: <String>['emergency', 'panic', 'safety'],
           title: 'SOS alerts',
           hint: 'Live emergency alerts from traveling passengers',
           icon: Icons.warning_amber_rounded,
@@ -328,12 +369,14 @@ abstract final class AdminNavigationRegistry {
         ),
         AdminSection(
           path: AdminRoutes.incidents,
+          keywords: <String>['accidents', 'complaints', 'investigation'],
           title: 'Incidents',
           hint: 'Passenger and crew incident investigation records',
           icon: Icons.report_problem_outlined,
         ),
         AdminSection(
           path: AdminRoutes.safetySettings,
+          keywords: <String>['police', 'escalation'],
           title: 'Safety settings',
           hint: 'Escalation time limits, police contacts and SOS config',
           icon: Icons.security_outlined,
@@ -348,12 +391,14 @@ abstract final class AdminNavigationRegistry {
       sections: <AdminSection>[
         AdminSection(
           path: AdminRoutes.reports,
+          keywords: <String>['revenue', 'analytics', 'charts', 'occupancy'],
           title: 'Reports & analytics',
           hint: 'Revenue, occupancy and cancellation analytics',
           icon: Icons.bar_chart_outlined,
         ),
         AdminSection(
           path: AdminRoutes.assistantInsights,
+          keywords: <String>['ai', 'assistant'],
           title: 'Assistant insights',
           hint: 'Questions per app, failures, thumbs and top tools',
           icon: Icons.auto_awesome_outlined,
@@ -368,33 +413,46 @@ abstract final class AdminNavigationRegistry {
       sections: <AdminSection>[
         AdminSection(
           path: AdminRoutes.settings,
+          keywords: <String>['configuration', 'company info', 'gateway', 'booking rules'],
           title: 'Settings',
           hint: 'Company info, booking rules and payment gateways',
           hintKey: AdminStrings.settingsPageSubtitle,
           icon: Icons.settings_outlined,
         ),
         AdminSection(
+          path: AdminRoutes.approvers,
+          keywords: <String>['notify', 'who is told'],
+          title: 'Approvers',
+          hint: 'Who is told about KYC, bank accounts and SOS',
+          icon: Icons.how_to_reg_outlined,
+        ),
+        AdminSection(
           path: AdminRoutes.staff,
+          keywords: <String>['users', 'team', 'permissions', 'roles', 'admins'],
           title: 'Staff & roles',
           hint: 'Platform staff accounts and permission levels',
           icon: Icons.admin_panel_settings_outlined,
         ),
         AdminSection(
           path: AdminRoutes.featureFlags,
+          keywords: <String>['maintenance', 'toggle', 'switch'],
           title: 'Feature flags',
           hint: 'Runtime feature flags and maintenance mode',
           icon: Icons.flag_outlined,
         ),
         AdminSection(
           path: AdminRoutes.audit,
+          keywords: <String>['history', 'activity', 'who did'],
           title: 'Audit log',
           hint: 'Sensitive actions, who did them and when',
           icon: Icons.history_outlined,
         ),
         AdminSection(
           path: AdminRoutes.translations,
+          keywords: <String>['language', 'languages', 'hindi'],
           title: 'Translations',
-          hint: 'App texts in the 8 languages, missing report, CSV import and export',
+          hint:
+              'App texts in the 8 languages, missing report, CSV import and export',
           icon: Icons.translate_outlined,
         ),
       ],
@@ -414,27 +472,51 @@ abstract final class AdminNavigationRegistry {
         return AdminRouteGuard.canOpen(access, section.path);
       }).toList();
       if (permittedSections.isNotEmpty) {
-        result.add(AdminNavGroup(
-          id: group.id,
-          title: group.title,
-          sections: permittedSections,
-        ));
+        result.add(
+          AdminNavGroup(
+            id: group.id,
+            title: group.title,
+            sections: permittedSections,
+          ),
+        );
       }
     }
     return result;
   }
+
+  /// The menu pages this person may open, for the top search. Built from
+  /// [visibleGroups], so it always matches the side menu.
+  static List<ShellPageEntry> searchablePages(
+    AccessState access,
+    AbraLocalizations l10n,
+  ) => <ShellPageEntry>[
+    for (final group in visibleGroups(access))
+      for (final section in group.sections)
+        ShellPageEntry(
+          title: section.localizedTitle(l10n),
+          group: shellGroupLabel(group.localizedTitle(l10n)),
+          path: section.path,
+          icon: section.icon,
+          keywords: section.keywords,
+        ),
+  ];
 }
 
 /// Admin Shell containing left navy sidebar and pixel-matched top bar.
 class AdminShell extends ConsumerStatefulWidget {
-  const AdminShell({
-    required this.currentPath,
-    required this.child,
-    super.key,
-  });
+  const AdminShell({required this.currentPath, required this.child, super.key});
 
   final String currentPath;
   final Widget child;
+
+  /// Width of the full sidebar on desktop and laptop screens (as in Fleet).
+  static const double sidebarWidth = AbraSidebar.width;
+
+  /// Width of the icons-only rail on tablets and narrow laptops.
+  static const double railWidth = AbraSidebar.railWidth;
+
+  /// Widest the phone drawer gets; it never takes more than 85% of the screen.
+  static const double drawerMaxWidth = AbraSidebar.drawerMaxWidth;
 
   @override
   ConsumerState<AdminShell> createState() => _AdminShellState();
@@ -444,13 +526,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
   @override
   void didUpdateWidget(AdminShell oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.currentPath != widget.currentPath) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          ref.read(adminPageRefreshProvider.notifier).setRefresh(null);
-        }
-      });
-    }
+    if (oldWidget.currentPath != widget.currentPath) {}
   }
 
   Future<void> _signOut() async {
@@ -472,9 +548,14 @@ class _AdminShellState extends ConsumerState<AdminShell> {
   }
 
   void _openGlobalSearch() {
+    final pages = AdminNavigationRegistry.searchablePages(
+      ref.read(accessProvider),
+      AbraLocalizations.of(context),
+    );
     showDialog<void>(
       context: context,
       builder: (dialogContext) => _GlobalSearchDialog(
+        pages: pages,
         onSelect: (route) {
           Navigator.of(dialogContext).pop();
           context.go(route);
@@ -492,11 +573,16 @@ class _AdminShellState extends ConsumerState<AdminShell> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Text('Staff sign-in asks for a six digit code from an authenticator app.'),
+            Text(
+              'Staff sign-in asks for a six digit code from an authenticator app.',
+            ),
             SizedBox(height: AbraSpacing.md),
             Text(
               'Status: Enabled\nBackup codes remaining: 8',
-              style: TextStyle(color: AbraColors.tealDark, fontWeight: FontWeight.w600),
+              style: TextStyle(
+                color: AbraColors.tealDark,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ],
         ),
@@ -523,15 +609,26 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     final isWide = breakpoint == AbraBreakpoint.desktop;
     final screenWidth = MediaQuery.sizeOf(context).width;
     final isExtraWide = screenWidth >= 1200;
-    // The sidebar grows with the screen: 264px on small laptops, 300px from
-    // about 1300px up. On phones the drawer takes up to 85% of the width
-    // (at most 320px) so the page is never fully covered.
-    final sidebarWidth = (screenWidth * 0.23).clamp(264.0, 300.0).toDouble();
-    final drawerWidth = (screenWidth * 0.85).clamp(260.0, 320.0).toDouble();
-    final current = AdminNavigationRegistry.byPath[AdminRoutes.sectionOf(widget.currentPath)];
+    // Desktop and laptop (1024px and wider): a fixed 250px sidebar, like the
+    // Fleet admin. Tablets and narrow laptops (600-1023px): an icons-only
+    // rail, with the full menu still in the drawer. Phones: the drawer only,
+    // at most 85% of the width (and 300px) so the page is never fully covered.
+    final isRail = breakpoint == AbraBreakpoint.tablet;
+    final drawerWidth = AbraSidebar.drawerWidthFor(screenWidth);
+    final current = AdminNavigationRegistry
+        .byPath[AdminRoutes.sectionOf(widget.currentPath)];
     final userName = access.user?.name ?? 'Admin User';
+    // The signed-in person's own email and role(s), shown in the top bar and the account menu.
+    final userEmail = access.user?.email ?? '';
+    final roleLabel = _roleLabel(access.permissions.roleKeys);
+    // One admin sign-in: shown only when the same admin may open another system too.
+    final canSwitchSystem = ref
+        .watch(portalSystemsProvider)
+        .maybeWhen(data: (systems) => systems.length > 1, orElse: () => false);
 
-    Widget navigation({required bool inDrawer}) => _SideNavigation(
+    Widget navigation({required bool inDrawer, bool compact = false}) =>
+        _SideNavigation(
+      compact: compact,
       groups: navGroups,
       currentPath: widget.currentPath,
       badgeCounts: badgeCounts,
@@ -549,78 +646,29 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     final appBar = AbraTopBar(
       title: isPhone ? '' : pageTitle,
       bottom: isPhone ? _PhonePageTitle(pageTitle) : null,
-      subtitle: (current != null && isExtraWide) ? current.localizedHint(l10n) : null,
+      subtitle: (current != null && isExtraWide)
+          ? current.localizedHint(l10n)
+          : null,
       automaticallyImplyLeading: !isWide,
-      onRefresh: ref.watch(adminPageRefreshProvider),
+      onRefresh: () => refreshAdminPage(context),
       actions: <Widget>[
-        // Global Search Pill or Icon
+        // The search: a light, outlined box with the "Ctrl K" hint on wide
+        // screens; a bright search button on phones, tablets and laptops.
         if (isExtraWide)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: InkWell(
-              onTap: _openGlobalSearch,
-              borderRadius: const BorderRadius.all(Radius.circular(10)),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.12),
-                  borderRadius: const BorderRadius.all(Radius.circular(10)),
-                  border: Border.all(
-                    color: Colors.white24,
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    const Icon(
-                      Icons.search,
-                      size: 16,
-                      color: Colors.white70,
-                    ),
-                    const SizedBox(width: AbraSpacing.sm),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 200),
-                      child: const Text(
-                        'Search PNR, operator, bus...',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: Colors.white70,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: AbraSpacing.md),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.16),
-                        borderRadius: const BorderRadius.all(Radius.circular(4)),
-                      ),
-                      child: const Text(
-                        'Ctrl K',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white70,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          ShellTopSearchBox(
+            placeholder: 'Search pages, PNR, operator, bus...',
+            maxTextWidth: 230,
+            onTap: _openGlobalSearch,
           )
         else
-          IconButton(
-            icon: const Icon(Icons.search, size: 20, color: Colors.white),
-            tooltip: 'Search (Ctrl+K)',
+          ShellTopSearchIcon(
+            tooltip: 'Search pages and records (Ctrl+K)',
             onPressed: _openGlobalSearch,
           ),
         if (isExtraWide) const SizedBox(width: AbraSpacing.md),
 
         // Role Chip
-        if (isExtraWide)
+        if (isExtraWide && roleLabel.isNotEmpty)
           Center(
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -628,9 +676,9 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                 color: AbraColors.skyContainer,
                 borderRadius: BorderRadius.all(Radius.circular(99)),
               ),
-              child: const Text(
-                'Super Admin',
-                style: TextStyle(
+              child: Text(
+                roleLabel,
+                style: const TextStyle(
                   color: AbraColors.deepBlue,
                   fontWeight: FontWeight.w800,
                   fontSize: 12,
@@ -651,20 +699,22 @@ class _AdminShellState extends ConsumerState<AdminShell> {
           ),
         ),
 
-        // Theme Toggle (Dark / Light)
-        IconButton(
-          icon: Icon(
-            isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
-            size: 20,
-            color: Colors.white,
-          ),
-          tooltip: l10n.text(
-            isDark
-                ? AbraStrings.commonSwitchToLightMode
-                : AbraStrings.commonSwitchToDarkMode,
-          ),
-          onPressed: () => ref.read(themeModeProvider.notifier).toggle(),
-        ),
+        // Theme Toggle (Dark / Light): hidden on purpose for now, at the
+        // owner's request (the dark theme is not ready). To bring it back,
+        // remove the comment marks below; nothing else needs to change.
+        // IconButton(
+        //   icon: Icon(
+        //     isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+        //     size: 20,
+        //     color: Colors.white,
+        //   ),
+        //   tooltip: l10n.text(
+        //     isDark
+        //         ? AbraStrings.commonSwitchToLightMode
+        //         : AbraStrings.commonSwitchToDarkMode,
+        //   ),
+        //   onPressed: () => ref.read(themeModeProvider.notifier).toggle(),
+        // ),
 
         // Real notifications from NotificationCenter
         NotificationBell(
@@ -695,15 +745,20 @@ class _AdminShellState extends ConsumerState<AdminShell> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  const Text(
-                    'Super Admin',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                  Text(
+                    roleLabel.isNotEmpty ? roleLabel : userName,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14,
+                    ),
                   ),
                   Text(
-                    'admin@abratravels.in',
+                    userEmail,
                     style: TextStyle(
                       fontSize: 12,
-                      color: isDark ? const Color(0xFF9FB6C9) : AbraColors.textSecondary,
+                      color: isDark
+                          ? const Color(0xFF9FB6C9)
+                          : AbraColors.textSecondary,
                     ),
                   ),
                 ],
@@ -730,6 +785,17 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                 ],
               ),
             ),
+            if (canSwitchSystem)
+              const PopupMenuItem<String>(
+                value: 'switch-system',
+                child: Row(
+                  children: <Widget>[
+                    Icon(Icons.swap_horiz, size: 18),
+                    SizedBox(width: 8),
+                    Expanded(child: Text('Switch system')),
+                  ],
+                ),
+              ),
             const PopupMenuDivider(),
             const PopupMenuItem<String>(
               value: 'signout',
@@ -737,7 +803,12 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                 children: <Widget>[
                   Icon(Icons.logout, size: 18, color: AbraColors.danger),
                   SizedBox(width: 8),
-                  Expanded(child: Text('Sign out', style: TextStyle(color: AbraColors.danger))),
+                  Expanded(
+                    child: Text(
+                      'Sign out',
+                      style: TextStyle(color: AbraColors.danger),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -747,34 +818,53 @@ class _AdminShellState extends ConsumerState<AdminShell> {
               context.go(AdminRoutes.staff);
             } else if (value == 'mfa') {
               _showMfaDialog();
+            } else if (value == 'switch-system') {
+              context.go(AdminRoutes.chooseSystem);
             } else if (value == 'signout') {
               _signOut();
             }
           },
         ),
         const SizedBox(width: AbraSpacing.sm),
-      ]    );
+      ],
+    );
 
     final pageBody = Column(
       children: <Widget>[
-        PushPermissionBanner(center: ref.watch(notificationCenterProvider)),
-        Expanded(child: widget.child),
+        // On phones the full banner took about a quarter of the screen: a
+        // one-line version that can be closed is shown instead.
+        if (MediaQuery.sizeOf(context).width < 600)
+          _CompactPushBanner(center: ref.watch(notificationCenterProvider))
+        else
+          PushPermissionBanner(center: ref.watch(notificationCenterProvider)),
+        Expanded(
+          // On phones a small "back to top" button shows on long pages.
+          child: ShellBackToTop(
+            enabled: isPhone,
+            pageKey: widget.currentPath,
+            child: widget.child,
+          ),
+        ),
       ],
     );
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): _openGlobalSearch,
-        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _openGlobalSearch,
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+            _openGlobalSearch,
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true):
+            _openGlobalSearch,
       },
       child: Focus(
         autofocus: true,
         child: _NotificationLifecycle(
           onOpen: _openNotification,
           child: Scaffold(
-            backgroundColor: isDark ? const Color(0xFF0B1620) : const Color(0xFFF3F5F7),
-            appBar: !isWide ? appBar : null,
-            drawer: !isWide
+            backgroundColor: isDark
+                ? const Color(0xFF0B1620)
+                : const Color(0xFFF3F5F7),
+            appBar: !isWide && !isRail ? appBar : null,
+            drawer: !isWide && !isRail
                 ? Drawer(
                     width: drawerWidth,
                     backgroundColor: AbraColors.navy,
@@ -782,17 +872,33 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                   )
                 : null,
             body: SafeArea(
-              child: isWide
+              child: isWide || isRail
                   ? Row(
                       children: <Widget>[
                         SizedBox(
-                          width: sidebarWidth,
-                          child: navigation(inDrawer: false),
+                          key: const Key('admin-sidebar'),
+                          width: isWide
+                              ? AdminShell.sidebarWidth
+                              : AdminShell.railWidth,
+                          child: navigation(inDrawer: false, compact: isRail),
                         ),
                         Expanded(
                           child: Scaffold(
-                            backgroundColor: isDark ? const Color(0xFF0B1620) : const Color(0xFFF3F5F7),
+                            backgroundColor: isDark
+                                ? const Color(0xFF0B1620)
+                                : const Color(0xFFF3F5F7),
                             appBar: appBar,
+                            // Beside the rail the full, labelled menu is
+                            // still one tap away in the drawer.
+                            drawer: isRail
+                                ? Drawer(
+                                    width: drawerWidth,
+                                    backgroundColor: AbraColors.navy,
+                                    child: SafeArea(
+                                      child: navigation(inDrawer: true),
+                                    ),
+                                  )
+                                : null,
                             body: pageBody,
                           ),
                         ),
@@ -807,12 +913,18 @@ class _AdminShellState extends ConsumerState<AdminShell> {
   }
 }
 
-
 /// Global Search Dialog modal searching PNR, operator, bus, customer, trip and ticket.
 class _GlobalSearchDialog extends ConsumerStatefulWidget {
-  const _GlobalSearchDialog({required this.onSelect});
+  const _GlobalSearchDialog({
+    required this.onSelect,
+    this.pages = const <ShellPageEntry>[],
+  });
 
   final ValueChanged<String> onSelect;
+
+  /// The menu pages the signed-in person may open; the matching ones are
+  /// listed above the records.
+  final List<ShellPageEntry> pages;
 
   @override
   ConsumerState<_GlobalSearchDialog> createState() =>
@@ -886,6 +998,46 @@ class _GlobalSearchDialogState extends ConsumerState<_GlobalSearchDialog> {
   String? _errorMessage;
   List<_GlobalSearchGroup> _groups = <_GlobalSearchGroup>[];
 
+  /// The result the arrow keys are on; Enter opens it.
+  int _highlight = 0;
+  final Map<int, GlobalKey> _resultKeys = <int, GlobalKey>{};
+
+  GlobalKey _keyFor(int index) => _resultKeys.putIfAbsent(index, GlobalKey.new);
+
+  List<ShellPageEntry> get _pageMatches =>
+      searchShellPages(widget.pages, _query);
+
+  /// Every result Enter can open, in the order shown: pages, then records.
+  List<String> _targets(List<ShellPageEntry> pages) => <String>[
+    for (final page in pages) page.path,
+    if (_query.length >= 2 && !_isLoading && _errorMessage == null)
+      for (final group in _groups)
+        for (final item in group.items) item.route,
+  ];
+
+  void _move(int by) {
+    final count = _targets(_pageMatches).length;
+    if (count == 0) return;
+    setState(() => _highlight = (_highlight + by).clamp(0, count - 1));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final itemContext = _resultKeys[_highlight]?.currentContext;
+      if (itemContext == null || !itemContext.mounted) return;
+      Scrollable.ensureVisible(
+        itemContext,
+        duration: const Duration(milliseconds: 120),
+        alignmentPolicy: by > 0
+            ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
+            : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      );
+    });
+  }
+
+  void _openHighlighted() {
+    final targets = _targets(_pageMatches);
+    if (targets.isEmpty) return;
+    widget.onSelect(targets[_highlight.clamp(0, targets.length - 1)]);
+  }
+
   @override
   void dispose() {
     _debounceTimer?.cancel();
@@ -898,6 +1050,7 @@ class _GlobalSearchDialogState extends ConsumerState<_GlobalSearchDialog> {
     final trimmed = val.trim();
     setState(() {
       _query = trimmed;
+      _highlight = 0;
     });
 
     if (trimmed.length < 2) {
@@ -952,16 +1105,200 @@ class _GlobalSearchDialogState extends ConsumerState<_GlobalSearchDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final isPhone = MediaQuery.sizeOf(context).width < 600;
+    final pageMatches = _pageMatches;
+    final targetCount = _targets(pageMatches).length;
+    final highlight = targetCount == 0
+        ? -1
+        : _highlight.clamp(0, targetCount - 1);
+    // Records are numbered after the pages, for the arrow keys.
+    var nextIndex = pageMatches.length;
+
+    Widget groupBlock(_GlobalSearchGroup group) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  '${group.group} (${group.total})',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: isDark
+                        ? const Color(0xFF8BA2B9)
+                        : const Color(0xFF64748B),
+                    letterSpacing: 0.5,
+                  ),
+                ),
+                InkWell(
+                  onTap: () => widget.onSelect(group.seeAllRoute),
+                  child: const Text(
+                    'See all',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AbraColors.blue,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          ...group.items.map((item) {
+            final index = nextIndex++;
+            return KeyedSubtree(
+              key: _keyFor(index),
+              child: ListTile(
+                dense: true,
+                selected: index == highlight,
+                leading: Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: const BoxDecoration(
+                    color: AbraColors.skyContainer,
+                    borderRadius: BorderRadius.all(Radius.circular(8)),
+                  ),
+                  child: Icon(
+                    _iconFor(item.icon),
+                    size: 16,
+                    color: AbraColors.deepBlue,
+                  ),
+                ),
+                title: Row(
+                  children: <Widget>[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? const Color(0xFF1B2E3E)
+                            : const Color(0xFFE5EAEE),
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(4),
+                        ),
+                      ),
+                      child: Text(
+                        item.type,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: isDark
+                              ? const Color(0xFF9FB6C9)
+                              : AbraColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: AbraSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        item.title,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+                subtitle: item.subtitle != null
+                    ? Text(
+                        item.subtitle!,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark
+                              ? const Color(0xFF8BA2B9)
+                              : const Color(0xFF64748B),
+                        ),
+                      )
+                    : null,
+                trailing: const Icon(Icons.arrow_forward_ios, size: 12),
+                onTap: () => widget.onSelect(item.route),
+              ),
+            );
+          }),
+          const Divider(height: 12),
+        ],
+      );
+    }
+
+    // The record search (bookings, buses, operators...), as before.
+    Widget records({required bool inList}) {
+      if (_query.length < 2) {
+        return Center(
+          child: Text(
+            'Type at least 2 characters to search across bookings, buses and operators.',
+            style: TextStyle(
+              color: isDark ? const Color(0xFF9FB6C9) : AbraColors.textSecondary,
+              fontSize: 13,
+            ),
+          ),
+        );
+      }
+      if (_isLoading) {
+        return const Center(
+          child: Padding(
+            padding: EdgeInsets.all(AbraSpacing.sm),
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        );
+      }
+      if (_errorMessage != null) {
+        return Center(
+          child: Text(
+            'Error: $_errorMessage',
+            style: const TextStyle(color: AbraColors.danger, fontSize: 13),
+          ),
+        );
+      }
+      if (_groups.isEmpty) {
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'No match',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Check the spelling or search by phone or PNR.',
+                style: TextStyle(
+                  color: isDark
+                      ? const Color(0xFF9FB6C9)
+                      : AbraColors.textSecondary,
+                  fontSize: 13,
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+      final blocks = <Widget>[for (final group in _groups) groupBlock(group)];
+      return inList
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: blocks,
+            )
+          : ListView(children: blocks);
+    }
 
     return Dialog(
       backgroundColor: isDark ? const Color(0xFF13222F) : AbraColors.white,
+      // On phones the search takes nearly the whole width.
+      insetPadding: isPhone
+          ? const EdgeInsets.symmetric(horizontal: 10, vertical: 20)
+          : null,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.all(Radius.circular(16)),
       ),
       child: Container(
         width: 640,
         constraints: const BoxConstraints(maxHeight: 560),
-        padding: const EdgeInsets.all(AbraSpacing.lg),
+        padding: EdgeInsets.all(isPhone ? AbraSpacing.md : AbraSpacing.lg),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -975,216 +1312,65 @@ class _GlobalSearchDialogState extends ConsumerState<_GlobalSearchDialog> {
                 const Spacer(),
                 IconButton(
                   icon: const Icon(Icons.close, size: 20),
+                  tooltip: 'Close (Esc)',
                   onPressed: () => Navigator.of(context).pop(),
                 ),
               ],
             ),
             const SizedBox(height: AbraSpacing.sm),
-            TextField(
-              controller: _searchController,
-              autofocus: true,
-              decoration: InputDecoration(
-                hintText: 'Search PNR, phone, operator, bus, customer...',
-                prefixIcon: const Icon(Icons.search),
-                filled: true,
-                fillColor:
-                    isDark ? const Color(0xFF0F1C27) : const Color(0xFFF3F5F7),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(
-                    color: isDark ? const Color(0xFF2A3E50) : AbraColors.border,
+            ShellSearchKeys(
+              onMove: _move,
+              onClose: () => Navigator.of(context).pop(),
+              child: TextField(
+                controller: _searchController,
+                autofocus: true,
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  hintText: 'Search pages, PNR, phone, operator, bus...',
+                  prefixIcon: const Icon(Icons.search),
+                  filled: true,
+                  fillColor: isDark
+                      ? const Color(0xFF0F1C27)
+                      : const Color(0xFFF3F5F7),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(
+                      color: isDark
+                          ? const Color(0xFF2A3E50)
+                          : AbraColors.border,
+                    ),
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
                   ),
                 ),
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                onChanged: _onQueryChanged,
+                onSubmitted: (_) => _openHighlighted(),
               ),
-              onChanged: _onQueryChanged,
             ),
             const SizedBox(height: AbraSpacing.md),
             Expanded(
-              child: _query.length < 2
-                  ? Center(
-                      child: Text(
-                        'Type at least 2 characters to search across bookings, buses and operators.',
-                        style: TextStyle(
-                          color: isDark
-                              ? const Color(0xFF9FB6C9)
-                              : AbraColors.textSecondary,
-                          fontSize: 13,
-                        ),
-                      ),
-                    )
-                  : _isLoading
-                      ? const Center(
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : _errorMessage != null
-                          ? Center(
-                              child: Text(
-                                'Error: $_errorMessage',
-                                style: const TextStyle(
-                                  color: AbraColors.danger,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            )
-                          : _groups.isEmpty
-                              ? Center(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Text(
-                                        'No match',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 15,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        'Check the spelling or search by phone or PNR.',
-                                        style: TextStyle(
-                                          color: isDark
-                                              ? const Color(0xFF9FB6C9)
-                                              : AbraColors.textSecondary,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                )
-                              : ListView.builder(
-                                  itemCount: _groups.length,
-                                  itemBuilder: (context, groupIndex) {
-                                    final group = _groups[groupIndex];
-                                    return Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 12,
-                                            vertical: 8,
-                                          ),
-                                          child: Row(
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.spaceBetween,
-                                            children: [
-                                              Text(
-                                                '${group.group} (${group.total})',
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: isDark
-                                                      ? const Color(0xFF8BA2B9)
-                                                      : const Color(0xFF64748B),
-                                                  letterSpacing: 0.5,
-                                                ),
-                                              ),
-                                              InkWell(
-                                                onTap: () => widget
-                                                    .onSelect(group.seeAllRoute),
-                                                child: const Text(
-                                                  'See all',
-                                                  style: TextStyle(
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.w600,
-                                                    color: AbraColors.blue,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        ...group.items.map((item) {
-                                          return ListTile(
-                                            dense: true,
-                                            leading: Container(
-                                              padding: const EdgeInsets.all(6),
-                                              decoration: const BoxDecoration(
-                                                color: AbraColors.skyContainer,
-                                                borderRadius: BorderRadius.all(
-                                                  Radius.circular(8),
-                                                ),
-                                              ),
-                                              child: Icon(
-                                                _iconFor(item.icon),
-                                                size: 16,
-                                                color: AbraColors.deepBlue,
-                                              ),
-                                            ),
-                                            title: Row(
-                                              children: <Widget>[
-                                                Container(
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                    horizontal: 6,
-                                                    vertical: 2,
-                                                  ),
-                                                  decoration: BoxDecoration(
-                                                    color: isDark
-                                                        ? const Color(0xFF1B2E3E)
-                                                        : const Color(0xFFE5EAEE),
-                                                    borderRadius:
-                                                        const BorderRadius.all(
-                                                      Radius.circular(4),
-                                                    ),
-                                                  ),
-                                                  child: Text(
-                                                    item.type,
-                                                    style: TextStyle(
-                                                      fontSize: 11,
-                                                      fontWeight:
-                                                          FontWeight.w700,
-                                                      color: isDark
-                                                          ? const Color(0xFF9FB6C9)
-                                                          : AbraColors
-                                                              .textPrimary,
-                                                    ),
-                                                  ),
-                                                ),
-                                                const SizedBox(
-                                                  width: AbraSpacing.sm,
-                                                ),
-                                                Expanded(
-                                                  child: Text(
-                                                    item.title,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: const TextStyle(
-                                                      fontWeight:
-                                                          FontWeight.w600,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                            subtitle: item.subtitle != null
-                                                ? Text(
-                                                    item.subtitle!,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      fontSize: 12,
-                                                      color: isDark
-                                                          ? const Color(0xFF8BA2B9)
-                                                          : const Color(0xFF64748B),
-                                                    ),
-                                                  )
-                                                : null,
-                                            trailing: const Icon(
-                                              Icons.arrow_forward_ios,
-                                              size: 12,
-                                            ),
-                                            onTap: () =>
-                                                widget.onSelect(item.route),
-                                          );
-                                        }),
-                                        const Divider(height: 12),
-                                      ],
-                                    );
-                                  },
-                                ),
+              child: pageMatches.isEmpty
+                  ? records(inList: false)
+                  : ListView(
+                      key: const Key('search-results'),
+                      children: <Widget>[
+                        const ShellSearchHeading('Pages'),
+                        for (var i = 0; i < pageMatches.length; i++)
+                          KeyedSubtree(
+                            key: _keyFor(i),
+                            child: ShellPageResultTile(
+                              page: pageMatches[i],
+                              highlighted: i == highlight,
+                              onTap: () => widget.onSelect(pageMatches[i].path),
+                            ),
+                          ),
+                        const Divider(height: 16),
+                        const ShellSearchHeading('Records'),
+                        records(inList: true),
+                      ],
+                    ),
             ),
           ],
         ),
@@ -1248,12 +1434,17 @@ class _SideNavigation extends StatefulWidget {
     required this.currentPath,
     required this.badgeCounts,
     required this.onSelect,
+    this.compact = false,
   });
 
   final List<AdminNavGroup> groups;
   final String currentPath;
   final Map<String, int> badgeCounts;
   final ValueChanged<AdminSection> onSelect;
+
+  /// Icons only (the tablet rail): each icon has a tooltip, and a group
+  /// opens its sections in a flyout menu.
+  final bool compact;
 
   @override
   State<_SideNavigation> createState() => _SideNavigationState();
@@ -1264,6 +1455,21 @@ class _SideNavigationState extends State<_SideNavigation> {
   String? _openGroupId;
 
   /// One icon per group, shown on the group header.
+  /// The colour family of each group, shared with the operator portal.
+  static AbraNavKind _groupKind(String id) => switch (id) {
+    'overview' => AbraNavKind.overview,
+    'operators' => AbraNavKind.partners,
+    'commercial' => AbraNavKind.money,
+    'catalogue' => AbraNavKind.catalogue,
+    'operations' => AbraNavKind.operations,
+    'sales' => AbraNavKind.sales,
+    'customers' => AbraNavKind.customers,
+    'marketing' => AbraNavKind.marketing,
+    'safety' => AbraNavKind.safety,
+    'insights' => AbraNavKind.insights,
+    _ => AbraNavKind.system,
+  };
+
   static IconData _groupIcon(String id) => switch (id) {
     'overview' => Icons.dashboard_outlined,
     'operators' => Icons.business_outlined,
@@ -1310,8 +1516,15 @@ class _SideNavigationState extends State<_SideNavigation> {
     setState(() => _openGroupId = _openGroupId == groupId ? null : groupId);
   }
 
-  Widget _item(AdminSection section, String activeSection) => _NavItem(
+  Widget _item(
+    AdminNavGroup group,
+    AdminSection section,
+    String activeSection, {
+    bool nested = false,
+  }) => _NavItem(
     section: section,
+    nested: nested,
+    iconColor: _groupKind(group.id).iconColor,
     isSelected: section.path == activeSection,
     badgeCount: section.badgeKey != null
         ? (widget.badgeCounts[section.badgeKey] ?? 0)
@@ -1340,130 +1553,377 @@ class _SideNavigationState extends State<_SideNavigation> {
       if (count > 0 && section.isUrgentBadge) urgent = true;
     }
 
-    // Group titles, icons and arrows are always white; an open group or the
-    // group that holds the current page gets a soft highlight instead.
+    // Group titles and arrows are always white. An open group is a lighter
+    // block with its pages on a guide line (shared with the operator
+    // portal); a closed group that holds the current page gets a soft
+    // highlight on its header.
     const headerColor = Colors.white;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.only(top: 6, bottom: 2),
-          child: Semantics(
-            button: true,
-            expanded: isOpen,
-            child: InkWell(
-              key: Key('nav-group-${group.id}'),
-              borderRadius: const BorderRadius.all(Radius.circular(10)),
-              hoverColor: const Color(0x14FFFFFF),
-              splashColor: const Color(0x14FFFFFF),
-              onTap: () => _toggle(group.id),
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(12, 12, 10, 12),
-                decoration: BoxDecoration(
-                  color: isOpen || hasActive
-                      ? const Color(0x1AFFFFFF)
-                      : Colors.transparent,
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: AbraSidebarGroupBlock(
+        open: isOpen,
+        duration: duration,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Semantics(
+                button: true,
+                expanded: isOpen,
+                child: InkWell(
+                  key: Key('nav-group-${group.id}'),
                   borderRadius: const BorderRadius.all(Radius.circular(10)),
-                ),
-                child: Row(
-                  children: <Widget>[
-                    Icon(_groupIcon(group.id), size: 22, color: headerColor),
-                    const SizedBox(width: 12),
-                    // Expanded, so every arrow sits at the same right edge.
-                    Expanded(
-                      child: Text(
-                        group.localizedTitle(l10n).toUpperCase(),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: headerColor,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.8,
-                        ),
-                      ),
+                  hoverColor: const Color(0x14FFFFFF),
+                  splashColor: const Color(0x14FFFFFF),
+                  onTap: () => _toggle(group.id),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(12, 12, 10, 12),
+                    decoration: BoxDecoration(
+                      color: !isOpen && hasActive
+                          ? const Color(0x1AFFFFFF)
+                          : Colors.transparent,
+                      borderRadius: const BorderRadius.all(Radius.circular(10)),
                     ),
-                    // Closed group that holds the current page: a small dot.
-                    if (!isOpen && hasActive)
-                      Container(
-                        key: Key('nav-group-active-${group.id}'),
-                        margin: const EdgeInsets.only(left: 8),
-                        width: 7,
-                        height: 7,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFF60A5FA),
-                          shape: BoxShape.circle,
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          _groupIcon(group.id),
+                          size: 22,
+                          color: _groupKind(group.id).iconColor,
                         ),
-                      ),
-                    if (!isOpen && total > 0)
-                      Container(
-                        key: Key('nav-group-badge-${group.id}'),
-                        margin: const EdgeInsets.only(left: 8),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: urgent
-                              ? const Color(0xFFEF4444)
-                              : const Color(0xFFF59E0B),
-                          borderRadius: const BorderRadius.all(
-                            Radius.circular(99),
+                        const SizedBox(width: 12),
+                        // Expanded, so every arrow sits at the same right edge.
+                        Expanded(
+                          child: Text(
+                            group.localizedTitle(l10n).toUpperCase(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: headerColor,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                            ),
                           ),
                         ),
-                        child: Text(
-                          '$total',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
+                        // Closed group that holds the current page: a small dot.
+                        if (!isOpen && hasActive)
+                          Container(
+                            key: Key('nav-group-active-${group.id}'),
+                            margin: const EdgeInsets.only(left: 8),
+                            width: 7,
+                            height: 7,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF60A5FA),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        if (!isOpen && total > 0)
+                          Container(
+                            key: Key('nav-group-badge-${group.id}'),
+                            margin: const EdgeInsets.only(left: 8),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: urgent
+                                  ? const Color(0xFFEF4444)
+                                  : const Color(0xFFF59E0B),
+                              borderRadius: const BorderRadius.all(
+                                Radius.circular(99),
+                              ),
+                            ),
+                            child: Text(
+                              '$total',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        const SizedBox(width: 6),
+                        AnimatedRotation(
+                          turns: isOpen ? 0.5 : 0,
+                          duration: duration,
+                          child: const Icon(
+                            Icons.expand_more,
+                            size: 24,
+                            color: headerColor,
                           ),
                         ),
-                      ),
-                    const SizedBox(width: 6),
-                    AnimatedRotation(
-                      turns: isOpen ? 0.5 : 0,
-                      duration: duration,
-                      child: const Icon(
-                        Icons.expand_more,
-                        size: 24,
-                        color: headerColor,
-                      ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
+            AnimatedSize(
+              duration: duration,
+              curve: Curves.easeInOut,
+              alignment: Alignment.topCenter,
+              child: isOpen
+                  ? SizedBox(
+                      width: double.infinity,
+                      child: AbraSidebarChildList(
+                        children: <Widget>[
+                          for (final section in group.sections)
+                            _item(group, section, activeSection, nested: true),
+                        ],
+                      ),
+                    )
+                  : const SizedBox(width: double.infinity, height: 0),
+            ),
+          ],
         ),
-        AnimatedSize(
-          duration: duration,
-          curve: Curves.easeInOut,
-          alignment: Alignment.topCenter,
-          child: isOpen
-              ? SizedBox(
-                  width: double.infinity,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      for (final section in group.sections)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 6),
-                          child: _item(section, activeSection),
-                        ),
-                    ],
-                  ),
-                )
-              : const SizedBox(width: double.infinity, height: 0),
-        ),
-      ],
+      ),
     );
   }
+
+  /// Sum of the badges of [group], and whether any of them is urgent.
+  (int, bool) _groupBadge(AdminNavGroup group) {
+    var total = 0;
+    var urgent = false;
+    for (final section in group.sections) {
+      final key = section.badgeKey;
+      if (key == null) continue;
+      final count = widget.badgeCounts[key] ?? 0;
+      total += count;
+      if (count > 0 && section.isUrgentBadge) urgent = true;
+    }
+    return (total, urgent);
+  }
+
+  static Widget _countBadge(int count, {required bool urgent, Key? key}) =>
+      Container(
+        key: key,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        constraints: const BoxConstraints(minWidth: 18),
+        decoration: BoxDecoration(
+          color: urgent ? const Color(0xFFEF4444) : const Color(0xFFF59E0B),
+          borderRadius: const BorderRadius.all(Radius.circular(99)),
+        ),
+        child: Text(
+          '$count',
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 10.5,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      );
+
+  /// One square rail button: the icon, highlighted when it holds the current
+  /// page, with its badge count in the top-right corner.
+  Widget _railIcon({
+    required IconData icon,
+    required Color color,
+    required bool selected,
+    required bool holdsCurrent,
+    required int badge,
+    required bool urgent,
+  }) => Container(
+    width: 52,
+    height: 48,
+    decoration: BoxDecoration(
+      color: selected
+          ? AbraColors.blue
+          : holdsCurrent
+          ? const Color(0x1AFFFFFF)
+          : Colors.transparent,
+      borderRadius: const BorderRadius.all(Radius.circular(10)),
+    ),
+    child: Stack(
+      clipBehavior: Clip.none,
+      alignment: Alignment.center,
+      children: <Widget>[
+        Icon(icon, size: 22, color: selected ? Colors.white : color),
+        if (badge > 0)
+          Positioned(
+            top: 3,
+            right: 2,
+            child: _countBadge(badge, urgent: urgent),
+          ),
+      ],
+    ),
+  );
+
+  /// A single-section group in the rail: the section's own icon.
+  Widget _railItem(
+    AdminNavGroup group,
+    AdminSection section,
+    String activeSection,
+  ) {
+    final title = section.localizedTitle(AbraLocalizations.of(context));
+    final count = section.badgeKey != null
+        ? (widget.badgeCounts[section.badgeKey] ?? 0)
+        : 0;
+    final selected = section.path == activeSection;
+    return Tooltip(
+      message: title,
+      preferBelow: false,
+      waitDuration: const Duration(milliseconds: 300),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: title,
+        excludeSemantics: true,
+        child: InkWell(
+          key: Key('nav-rail-item-${section.path}'),
+          borderRadius: const BorderRadius.all(Radius.circular(10)),
+          hoverColor: const Color(0x14FFFFFF),
+          splashColor: const Color(0x14FFFFFF),
+          onTap: () => widget.onSelect(section),
+          child: _railIcon(
+            icon: section.icon,
+            color: _groupKind(group.id).iconColor,
+            selected: selected,
+            holdsCurrent: false,
+            badge: count,
+            urgent: section.isUrgentBadge,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// A group in the rail: its icon opens a flyout with the group's sections.
+  Widget _railGroup(AdminNavGroup group, String activeSection) {
+    final l10n = AbraLocalizations.of(context);
+    final title = group.localizedTitle(l10n);
+    final hasActive = group.sections.any((s) => s.path == activeSection);
+    final (total, urgent) = _groupBadge(group);
+    return PopupMenuButton<AdminSection>(
+      key: Key('nav-rail-group-${group.id}'),
+      tooltip: title,
+      position: PopupMenuPosition.over,
+      offset: const Offset(AdminShell.railWidth - 8, 0),
+      color: AbraColors.navy,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(12)),
+      ),
+      onSelected: widget.onSelect,
+      itemBuilder: (context) => <PopupMenuEntry<AdminSection>>[
+        PopupMenuItem<AdminSection>(
+          enabled: false,
+          height: 36,
+          child: Text(
+            title.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Color(0xFFD3E2EE),
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.8,
+            ),
+          ),
+        ),
+        for (final section in group.sections)
+          PopupMenuItem<AdminSection>(
+            key: Key('nav-rail-flyout-${section.path}'),
+            value: section,
+            child: _railFlyoutRow(
+              section,
+              section.path == activeSection,
+              _groupKind(group.id).iconColor,
+            ),
+          ),
+      ],
+      child: _railIcon(
+        icon: _groupIcon(group.id),
+        color: _groupKind(group.id).iconColor,
+        selected: false,
+        holdsCurrent: hasActive,
+        badge: total,
+        urgent: urgent,
+      ),
+    );
+  }
+
+  Widget _railFlyoutRow(AdminSection section, bool selected, Color color) {
+    final count = section.badgeKey != null
+        ? (widget.badgeCounts[section.badgeKey] ?? 0)
+        : 0;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 240),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected ? AbraColors.blue : Colors.transparent,
+          borderRadius: const BorderRadius.all(Radius.circular(8)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(
+              section.icon,
+              size: 20,
+              color: selected ? Colors.white : color,
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                section.localizedTitle(AbraLocalizations.of(context)),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                ),
+              ),
+            ),
+            if (count > 0) ...<Widget>[
+              const SizedBox(width: 8),
+              _countBadge(count, urgent: section.isUrgentBadge),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRail(String activeSection) => Material(
+    color: AbraColors.navy,
+    child: Column(
+      children: <Widget>[
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 16),
+          child: Tooltip(
+            message: 'Abra Travels · Admin portal',
+            child: AbraLogo(size: 40),
+          ),
+        ),
+        const Divider(color: Color(0x1FFFFFFF), height: 1),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Column(
+              children: <Widget>[
+                for (final group in widget.groups)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: group.sections.length == 1
+                        ? _railItem(group, group.sections.first, activeSection)
+                        : _railGroup(group, activeSection),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
     final activeSection = AdminRoutes.sectionOf(widget.currentPath);
+    if (widget.compact) return _buildRail(activeSection);
     final l10n = AbraLocalizations.of(context);
     final duration = MediaQuery.of(context).disableAnimations
         ? Duration.zero
@@ -1479,48 +1939,38 @@ class _SideNavigationState extends State<_SideNavigation> {
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
             child: Row(
               children: <Widget>[
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: const BoxDecoration(
-                    color: AbraColors.blue,
-                    borderRadius: BorderRadius.all(Radius.circular(10)),
-                  ),
-                  child: const Icon(
-                    Icons.directions_bus,
-                    color: Colors.white,
-                    size: 26,
-                  ),
-                ),
+                const AbraLogo(size: 44),
                 const SizedBox(width: 12),
                 // Expanded so the name shortens instead of overflowing a narrow menu
-                const Expanded(child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      'Abra Travels',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 19,
-                        letterSpacing: 0.2,
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        'Abra Travels',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 19,
+                          letterSpacing: 0.2,
+                        ),
                       ),
-                    ),
-                    Text(
-                      'Admin portal',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Color(0xFFD3E2EE),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
+                      Text(
+                        'Admin portal',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Color(0xFFD3E2EE),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
-                    ),
-                  ],
-                )),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -1537,7 +1987,7 @@ class _SideNavigationState extends State<_SideNavigation> {
                     if (group.sections.length == 1)
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
-                        child: _item(group.sections.first, activeSection),
+                        child: _item(group, group.sections.first, activeSection),
                       )
                     else
                       _group(group, activeSection, l10n, duration),
@@ -1555,12 +2005,20 @@ class _SideNavigationState extends State<_SideNavigation> {
 class _NavItem extends StatelessWidget {
   const _NavItem({
     required this.section,
+    required this.iconColor,
+    this.nested = false,
     required this.isSelected,
     required this.badgeCount,
     required this.onTap,
   });
 
   final AdminSection section;
+
+  /// The group's colour; white on the blue highlight of the selected page.
+  final Color iconColor;
+
+  /// A page inside an open group: smaller, in the softer page colour.
+  final bool nested;
   final bool isSelected;
   final int badgeCount;
   final VoidCallback onTap;
@@ -1582,28 +2040,45 @@ class _NavItem extends StatelessWidget {
           hoverColor: const Color(0x14FFFFFF),
           splashColor: const Color(0x14FFFFFF),
           child: Container(
-            constraints: const BoxConstraints(minHeight: 48),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            constraints: BoxConstraints(
+              minHeight: nested ? AbraSidebar.childMinHeight : 48,
+            ),
+            padding: nested
+                ? AbraSidebar.childPadding
+                : const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             child: Row(
               children: <Widget>[
-                Icon(section.icon, size: 22, color: foreground),
-                const SizedBox(width: 12),
+                Icon(
+                  section.icon,
+                  size: nested ? 20 : 22,
+                  color: isSelected ? foreground : iconColor,
+                ),
+                SizedBox(width: nested ? 10 : 12),
                 Expanded(
                   child: Text(
                     section.localizedTitle(AbraLocalizations.of(context)),
                     style: TextStyle(
-                      color: foreground,
-                      fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                      fontSize: 15,
+                      color: nested && !isSelected
+                          ? AbraSidebar.childTextColor
+                          : foreground,
+                      fontWeight: isSelected
+                          ? FontWeight.w800
+                          : FontWeight.w600,
+                      fontSize: nested ? AbraSidebar.childFontSize : 15,
                     ),
-                    maxLines: 2,
+                    // One line at 250px; a long (translated) name shortens.
+                    maxLines: 1,
+                    softWrap: false,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
                 if (badgeCount > 0)
                   Container(
                     margin: const EdgeInsets.only(left: 6),
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 1,
+                    ),
                     decoration: BoxDecoration(
                       color: section.isUrgentBadge
                           ? const Color(0xFFEF4444)
@@ -1649,7 +2124,11 @@ class _UserChip extends StatelessWidget {
           backgroundColor: AbraColors.navySecondary,
           child: Text(
             _initials.isEmpty ? 'A' : _initials,
-            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
         if (showName) ...<Widget>[
@@ -1658,7 +2137,11 @@ class _UserChip extends StatelessWidget {
             constraints: const BoxConstraints(maxWidth: 160),
             child: Text(
               name,
-              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Colors.white),
+              style: const TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+                color: Colors.white,
+              ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -1709,6 +2192,7 @@ class _NotificationLifecycleState
           overflow: TextOverflow.ellipsis,
         ),
         duration: const Duration(seconds: 8),
+        persist: false,
         action: SnackBarAction(
           label: 'Open',
           onPressed: () => widget.onOpen(item),
@@ -1734,3 +2218,92 @@ class _NotificationLifecycleState
     return widget.child;
   }
 }
+
+/// [PushPermissionBanner] in one short line for phones, with a close button
+/// (hidden until the next start of the app).
+class _CompactPushBanner extends StatefulWidget {
+  const _CompactPushBanner({required this.center});
+
+  final NotificationCenter center;
+
+  @override
+  State<_CompactPushBanner> createState() => _CompactPushBannerState();
+}
+
+class _CompactPushBannerState extends State<_CompactPushBanner> {
+  bool _closed = false;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.center,
+    builder: (context, _) {
+      final center = widget.center;
+      if (_closed || !center.pushAvailable) return const SizedBox.shrink();
+      final denied = center.pushPermission == PushPermission.denied;
+      if (center.pushPermission != PushPermission.notAsked && !denied) {
+        return const SizedBox.shrink();
+      }
+      final colour = denied ? AbraColors.orangeDark : AbraColors.deepBlue;
+      return Semantics(
+        container: true,
+        liveRegion: true,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsetsDirectional.only(start: AbraSpacing.md),
+          color: denied ? AbraColors.orangeContainer : AbraColors.lightBlue,
+          child: Row(
+            children: <Widget>[
+              Icon(
+                denied
+                    ? Icons.notifications_off_outlined
+                    : Icons.notifications_active_outlined,
+                size: 20,
+                color: colour,
+              ),
+              const SizedBox(width: AbraSpacing.sm),
+              Expanded(
+                child: Text(
+                  denied
+                      ? 'Notifications blocked. Allow them in browser settings.'
+                      : 'Get notified when the app is closed.',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: colour),
+                ),
+              ),
+              if (!denied)
+                TextButton(
+                  onPressed: () => unawaited(center.enablePush()),
+                  child: const Text('Turn on'),
+                ),
+              IconButton(
+                tooltip: 'Close',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(Icons.close, size: 18, color: colour),
+                onPressed: () => setState(() => _closed = true),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// A readable name for the signed-in person's role keys: `SUPER_ADMIN` (or
+/// `super_admin`) becomes "Super Admin"; several roles are joined with commas.
+/// Empty when the roles are not known yet.
+String _roleLabel(Iterable<String> roleKeys) => roleKeys
+    .map(
+      (key) => key
+          .split(RegExp(r'[_\-\s]+'))
+          .where((word) => word.isNotEmpty)
+          .map(
+            (word) => word[0].toUpperCase() + word.substring(1).toLowerCase(),
+          )
+          .join(' '),
+    )
+    .where((label) => label.isNotEmpty)
+    .join(', ');

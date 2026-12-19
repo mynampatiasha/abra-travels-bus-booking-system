@@ -69,13 +69,30 @@ void main() {
       tester.element(find.byType(MaterialApp)),
     ).read(customerRouterProvider);
 
-    router.go('/my-trips/test-booking-1/safety');
+    router.go('/my-trips/6b18dc108dc9732c71226fd3/safety');
     await tester.pumpAndSettle();
 
     expect(find.text('112'), findsWidgets);
     expect(find.text('1091'), findsWidgets);
     expect(find.text('108'), findsWidgets);
   });
+
+  for (final oldLink in <String>['/trips', '/women-safety']) {
+    testWidgets('old link $oldLink opens My trips instead of "Not found"', (WidgetTester tester) async {
+      final app = TestApp();
+      await app.pump(tester, size: const Size(400, 2000));
+      await app.signIn(tester);
+
+      final router = ProviderScope.containerOf(
+        tester.element(find.byType(MaterialApp)),
+      ).read(customerRouterProvider);
+
+      router.go(oldLink);
+      await tester.pumpAndSettle();
+
+      expect(router.routerDelegate.currentConfiguration.uri.path, '/my-trips');
+    });
+  }
 
   testWidgets('TripSharingScreen displays active share details and Stop sharing button', (WidgetTester tester) async {
     final app = TestApp(handler: (req) async {
@@ -84,7 +101,7 @@ void main() {
       if (path == 'customer/trip-shares') {
         return FakeResponse.ok(<Object?>[
           <String, Object?>{
-            'bookingId': 'test-booking-1',
+            'bookingId': '6b18dc108dc9732c71226fd3',
             'token': 'SHARE-ABC-123',
             'shareUrl': 'abratravels.com/share/SHARE-ABC-123',
             'sharedWithName': 'Meera Rao',
@@ -106,12 +123,47 @@ void main() {
       tester.element(find.byType(MaterialApp)),
     ).read(customerRouterProvider);
 
-    router.go('/my-trips/test-booking-1/share');
+    router.go('/my-trips/6b18dc108dc9732c71226fd3/share');
     await tester.pumpAndSettle();
 
     expect(find.text('Trip sharing'), findsWidgets);
     expect(find.text('Stop sharing'), findsOneWidget);
     expect(find.textContaining('abratravels.com/share/SHARE-ABC-123'), findsWidgets);
+  });
+
+  testWidgets('TripSharingScreen opens by PNR too (the PNR is looked up, the share matched by booking id)', (WidgetTester tester) async {
+    final app = TestApp(handler: (req) async {
+      final path = req.path.replaceFirst(RegExp(r'^/'), '');
+      if (path == 'me') return currentUserResponse;
+      if (path == 'customer/trip-shares') {
+        return FakeResponse.ok(<Object?>[
+          <String, Object?>{
+            // bk-1 is the fake booking with PNR ABR100001
+            'bookingId': 'bk-1',
+            'token': 'SHARE-PNR-1',
+            'shareUrl': 'abratravels.com/share/SHARE-PNR-1',
+            'sharedWithName': 'Meera Rao',
+            'isRevoked': false,
+            'expiresAt': '2099-11-06T12:00:00.000Z',
+          },
+        ]);
+      }
+      if (path == 'customer/emergency-contacts') return FakeResponse.ok(<Object?>[]);
+      return currentUserResponse;
+    });
+
+    await app.pump(tester, size: const Size(400, 2000));
+    await app.signIn(tester);
+
+    final router = ProviderScope.containerOf(
+      tester.element(find.byType(MaterialApp)),
+    ).read(customerRouterProvider);
+
+    router.go('/my-trips/ABR100001/share');
+    await tester.pumpAndSettle();
+
+    expect(router.routerDelegate.currentConfiguration.uri.path, '/my-trips/ABR100001/share');
+    expect(find.text('Stop sharing'), findsOneWidget);
   });
 
   testWidgets('TripSharingScreen inactive state displays Share live trip button', (WidgetTester tester) async {
@@ -134,7 +186,7 @@ void main() {
       tester.element(find.byType(MaterialApp)),
     ).read(customerRouterProvider);
 
-    router.go('/my-trips/test-booking-1/share');
+    router.go('/my-trips/6b18dc108dc9732c71226fd3/share');
     await tester.pumpAndSettle();
 
     expect(find.text('Trip sharing'), findsWidgets);
@@ -148,7 +200,7 @@ void main() {
       handler: (req) async {
         final path = req.path.replaceFirst(RegExp(r'^/'), '');
         if (path == 'me') return currentUserResponse;
-        if (path == 'customer/bookings/test-booking-1/tracking') {
+        if (path == 'customer/bookings/6b18dc108dc9732c71226fd3/tracking') {
           return FakeResponse.ok(<String, Object?>{
             'tripId': 'test-trip-1',
             'busRegistration': 'AP 09 CD 4321',
@@ -192,7 +244,7 @@ void main() {
       tester.element(find.byType(MaterialApp)),
     ).read(customerRouterProvider);
 
-    router.go('/my-trips/test-booking-1/track');
+    router.go('/my-trips/6b18dc108dc9732c71226fd3/track');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 

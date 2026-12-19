@@ -3,6 +3,7 @@ import 'package:admin_app/routing/admin_routes.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_network/shared_network.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import 'support/test_admin.dart';
 
@@ -124,6 +125,9 @@ void main() {
       await settle(tester);
       expect(calls, contains('DELETE tyres'));
 
+      // The message card sits over this button: close it first, as a person would
+      AbraToast.dismissAll(tester.element(find.byType(Scaffold).first));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('bulk-action')));
       await settle(tester);
       await tester.tap(find.byKey(const Key('confirm-bulk')));
@@ -155,7 +159,8 @@ void main() {
 
       await tester.tap(find.byKey(const Key('export-csv')));
       await settle(tester);
-      expect(files.lastDownloadName, 'driver-rules.csv');
+      expect(files.lastDownloadName, startsWith('driver-rules-'));
+      expect(files.lastDownloadName, endsWith('.xlsx'));
     });
 
     testWidgets('a view-only role sees no buttons', (tester) async {
@@ -227,9 +232,13 @@ void main() {
       await settle(tester);
       expect(reminder, {'operatorId': 'op1', 'driverName': 'Kiran', 'reportType': 'Daily report', 'period': '2026-11-10'});
 
+      // The message card sits over this button: close it first, as a person would
+      AbraToast.dismissAll(tester.element(find.byType(Scaffold).first));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('export-csv')));
       await settle(tester);
-      expect(files.lastDownloadName, 'driver-reports.csv');
+      expect(files.lastDownloadName, startsWith('driver-reports-'));
+      expect(files.lastDownloadName, endsWith('.xlsx'));
 
       await tester.tap(find.byKey(const Key('card-waiting')));
       await settle(tester);

@@ -7,9 +7,11 @@ import 'package:shared_models/shared_models.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_permissions/shared_permissions.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/browser_files.dart';
+import '../../shell/admin_refresh_provider.dart';
 import '../catalogue/catalogue_repository.dart';
 
 // ============================================================================
@@ -149,7 +151,7 @@ class _AdminAnnouncementsPageState
   String? _error;
   Timer? _debounceTimer;
 
-  static final _dateFormat = DateFormat('dd MMM yyyy, hh:mm a');
+  static final _dateFormat = DateFormat('dd MMM yyyy, HH:mm');
 
   @override
   void initState() {
@@ -214,20 +216,17 @@ class _AdminAnnouncementsPageState
         status: _selectedStatus,
         search: _searchController.text,
       );
-      downloadTextFile(
-        'announcements_${DateFormat('yyyyMMdd_HHmmss').format(DateTime.now())}.csv',
-        csv,
+      downloadBytesFile(
+        AbraExcel.fileName('announcements'),
+        AbraExcel.fromCsv(csv),
+        mimeType: AbraExcel.mimeType,
       );
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Announcements CSV exported successfully')),
-        );
+        AbraToast.success(context, 'Announcements Excel exported successfully');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Export failed: $e')),
-        );
+        AbraToast.error(context, 'Export failed: $e');
       }
     }
   }
@@ -279,26 +278,24 @@ class _AdminAnnouncementsPageState
         await api.delete(item.id);
         unawaited(_loadAnnouncements());
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Draft deleted')),
-          );
+          AbraToast.success(context, 'Draft deleted');
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Failed to delete: $e')),
-          );
+          AbraToast.error(context, 'Failed to delete: $e');
         }
       }
     }
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AdminPageRefreshHook(
+    onRefresh: _loadAnnouncements,
+    child: _refreshable(context),
+  );
+
+  Widget _refreshable(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = isDark ? const Color(0xFF13222F) : Colors.white;
-    final borderColor =
-        isDark ? const Color(0xFF2A3E50) : const Color(0xFFE2E8F0);
 
     final access = ref.watch(accessProvider);
     final canManage = access.can(PermissionKeys.notificationsManage);
@@ -309,97 +306,58 @@ class _AdminAnnouncementsPageState
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Header Row
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                ElevatedButton.icon(
-                  onPressed: canManage ? () => _openAnnouncementDialog() : null,
-                  icon: const Icon(Icons.add, size: 16),
-                  label: const Text('New announcement'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AbraColors.blue,
-                    foregroundColor: Colors.white,
-                  ),
+            AbraFilterBar(
+              filters: [
+                AbraFilterSearch(
+                  controller: _searchController,
+                  hint: 'Search title, message or audience…',
+                  onChanged: _onSearchChanged,
+                ),
+                AbraFilterDropdown<String>(
+                  label: 'Status',
+                  value: _selectedStatus == 'ALL' ? '' : _selectedStatus,
+                  width: 170,
+                  items: const <String?, String>{
+                    '': 'All statuses',
+                    'SENT': 'Sent',
+                    'SCHEDULED': 'Scheduled',
+                    'DRAFT': 'Draft',
+                  },
+                  onChanged: (val) {
+                    setState(() => _selectedStatus = (val == null || val.isEmpty) ? 'ALL' : val);
+                    _loadAnnouncements();
+                  },
                 ),
               ],
-            ),
-            const SizedBox(height: 20),
-
-            // Filter Bar
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: surfaceColor,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: borderColor),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: SizedBox(
-                      height: 38,
-                      child: TextField(
-                        controller: _searchController,
-                        onChanged: _onSearchChanged,
-                        decoration: InputDecoration(
-                          hintText:
-                              'Search announcements by title, body, or audience...',
-                          prefixIcon: const Icon(Icons.search, size: 18),
-                          contentPadding: EdgeInsets.zero,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                        ),
-                      ),
-                    ),
+              onClear: (_searchController.text.isNotEmpty || _selectedStatus != 'ALL')
+                  ? _clearFilters
+                  : null,
+              actions: [
+                AbraBarButton.export(
+                  key: const Key('announcementsExportExcel'),
+                  onPressed: _exportCsv,
+                ),
+                if (canManage)
+                  AbraBarButton.create(
+                    label: 'New announcement',
+                    onPressed: () => _openAnnouncementDialog(),
                   ),
-                  const SizedBox(width: 12),
-                  DropdownButton<String>(
-                    value: _selectedStatus,
-                    underline: const SizedBox(),
-                    items: const [
-                      DropdownMenuItem(value: 'ALL', child: Text('Status: All')),
-                      DropdownMenuItem(value: 'SENT', child: Text('Sent')),
-                      DropdownMenuItem(
-                        value: 'SCHEDULED',
-                        child: Text('Scheduled'),
-                      ),
-                      DropdownMenuItem(value: 'DRAFT', child: Text('Draft')),
-                    ],
-                    onChanged: (val) {
-                      if (val != null) {
-                        setState(() => _selectedStatus = val);
-                        _loadAnnouncements();
-                      }
-                    },
-                  ),
-                  const SizedBox(width: 12),
-                  OutlinedButton.icon(
-                    onPressed: _clearFilters,
-                    icon: const Icon(Icons.clear, size: 16),
-                    label: const Text('Clear'),
-                  ),
-                  const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    onPressed: _exportCsv,
-                    icon: const Icon(Icons.download, size: 16),
-                    label: const Text('Export CSV'),
-                  ),
+              ],
+              chips: AbraFilterChips(
+                chips: [
+                  if (_searchController.text.trim().isNotEmpty)
+                    AbraFilterChipData('Search', _searchController.text.trim()),
+                  if (_selectedStatus != 'ALL')
+                    AbraFilterChipData('Status', _selectedStatus),
                 ],
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
 
-            // Content Table Card
-            Container(
-              decoration: BoxDecoration(
-                color: surfaceColor,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: borderColor),
-              ),
+            // Full-width square table
+            AbraTableFrame(
               child: _isLoading
                   ? const Padding(
                       padding: EdgeInsets.all(48.0),
@@ -468,176 +426,122 @@ class _AdminAnnouncementsPageState
                                 ],
                               ),
                             )
-                          : SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: DataTable(
-                                showCheckboxColumn: false,
-                                headingRowColor: WidgetStatePropertyAll(
-                                  isDark
-                                      ? const Color(0xFF102030)
-                                      : const Color(0xFFF8FAFB),
-                                ),
-                                columns: const <DataColumn>[
-                                  DataColumn(
-                                    label: Text(
-                                      'Message',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                  DataColumn(
-                                    label: Text(
-                                      'Sent to',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                  DataColumn(
-                                    label: Text(
-                                      'Channel',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                  DataColumn(
-                                    label: Text(
-                                      'Status',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                  DataColumn(
-                                    label: Text(
-                                      'Reached',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                  DataColumn(
-                                    label: Text(
-                                      'When',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                  DataColumn(
-                                    label: Text(
-                                      'Actions',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                                rows: _items.map((item) {
-                                  final isDraft = item.status == 'DRAFT';
-                                  final whenTime = item.sentAt ??
-                                      item.scheduledAt ??
-                                      item.createdAt;
+                          : LayoutBuilder(
+                              builder: (context, box) => SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(minWidth: box.maxWidth),
+                                  child: AbraGridTable(
+                                    table: DataTable(
+                                      showCheckboxColumn: false,
+                                      columns: const <DataColumn>[
+                                        DataColumn(label: Text('Message')),
+                                        DataColumn(label: Text('Sent to')),
+                                        DataColumn(label: Text('Channel')),
+                                        DataColumn(label: Text('Status')),
+                                        DataColumn(label: Text('Reached'), numeric: true),
+                                        DataColumn(label: Text('When')),
+                                        DataColumn(label: Text('Actions')),
+                                      ],
+                                      rows: _items.map((item) {
+                                        final isDraft = item.status == 'DRAFT';
+                                        final whenTime = item.sentAt ??
+                                            item.scheduledAt ??
+                                            item.createdAt;
 
-                                  return DataRow(
-                                    cells: <DataCell>[
-                                      // Message (title + body)
-                                      DataCell(
-                                        ConstrainedBox(
-                                          constraints: const BoxConstraints(
-                                            maxWidth: 280,
-                                          ),
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.center,
-                                            children: [
-                                              Text(
-                                                item.title,
-                                                style: const TextStyle(
-                                                  fontWeight: FontWeight.w600,
+                                        return DataRow(
+                                          cells: <DataCell>[
+                                            DataCell(
+                                              ConstrainedBox(
+                                                constraints: const BoxConstraints(
+                                                  maxWidth: 280,
                                                 ),
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                              Text(
-                                                item.body,
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  color: isDark
-                                                      ? const Color(0xFF8BA2B9)
-                                                      : const Color(0xFF64748B),
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.center,
+                                                  children: [
+                                                    Text(
+                                                      item.title,
+                                                      style: const TextStyle(
+                                                        fontWeight: FontWeight.w600,
+                                                      ),
+                                                      overflow: TextOverflow.ellipsis,
+                                                    ),
+                                                    Text(
+                                                      item.body,
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        color: isDark
+                                                            ? const Color(0xFF8BA2B9)
+                                                            : const Color(0xFF64748B),
+                                                      ),
+                                                      overflow: TextOverflow.ellipsis,
+                                                    ),
+                                                  ],
                                                 ),
-                                                overflow: TextOverflow.ellipsis,
                                               ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                      // Sent to
-                                      DataCell(Text(item.audience)),
-                                      // Channel
-                                      DataCell(Text(item.channel)),
-                                      // Status Chip
-                                      DataCell(_statusChip(item.status)),
-                                      // Reached
-                                      DataCell(
-                                        Text(
-                                          item.status == 'SENT'
-                                              ? NumberFormat('#,##,###')
-                                                  .format(item.reach)
-                                              : '-',
-                                        ),
-                                      ),
-                                      // When
-                                      DataCell(
-                                        Text(_dateFormat.format(whenTime)),
-                                      ),
-                                      // Actions
-                                      DataCell(
-                                        Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            IconButton(
-                                              icon: const Icon(
-                                                Icons.visibility_outlined,
-                                                size: 18,
-                                              ),
-                                              tooltip: 'View details',
-                                              onPressed: () =>
-                                                  _viewDetails(item),
                                             ),
-                                            if (isDraft && canManage)
-                                              IconButton(
-                                                icon: const Icon(
-                                                  Icons.edit_outlined,
-                                                  size: 18,
-                                                ),
-                                                tooltip: 'Edit draft',
-                                                onPressed: () =>
-                                                    _openAnnouncementDialog(
-                                                  existing: item,
-                                                ),
+                                            DataCell(Text(item.audience)),
+                                            DataCell(Text(item.channel)),
+                                            DataCell(_statusChip(item.status)),
+                                            DataCell(
+                                              Text(
+                                                item.status == 'SENT'
+                                                    ? NumberFormat('#,##,###')
+                                                        .format(item.reach)
+                                                    : '-',
                                               ),
-                                            if (isDraft && canDelete)
-                                              IconButton(
-                                                icon: const Icon(
-                                                  Icons.delete_outline,
-                                                  size: 18,
-                                                  color: AbraColors.danger,
-                                                ),
-                                                tooltip: 'Delete draft',
-                                                onPressed: () =>
-                                                    _deleteDraft(item),
+                                            ),
+                                            DataCell(
+                                              Text(_dateFormat.format(whenTime)),
+                                            ),
+                                            DataCell(
+                                              Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  IconButton(
+                                                    icon: const Icon(
+                                                      Icons.visibility_outlined,
+                                                      size: 18,
+                                                    ),
+                                                    tooltip: 'View details',
+                                                    onPressed: () =>
+                                                        _viewDetails(item),
+                                                  ),
+                                                  if (isDraft && canManage)
+                                                    IconButton(
+                                                      icon: const Icon(
+                                                        Icons.edit_outlined,
+                                                        size: 18,
+                                                      ),
+                                                      tooltip: 'Edit draft',
+                                                      onPressed: () =>
+                                                          _openAnnouncementDialog(
+                                                        existing: item,
+                                                      ),
+                                                    ),
+                                                  if (isDraft && canDelete)
+                                                    IconButton(
+                                                      icon: const Icon(
+                                                        Icons.delete_outline,
+                                                        size: 18,
+                                                        color: AbraColors.danger,
+                                                      ),
+                                                      tooltip: 'Delete draft',
+                                                      onPressed: () =>
+                                                          _deleteDraft(item),
+                                                    ),
+                                                ],
                                               ),
+                                            ),
                                           ],
-                                        ),
-                                      ),
-                                    ],
-                                  );
-                                }).toList(),
+                                        );
+                                      }).toList(),
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
             ),
@@ -757,7 +661,7 @@ class _AnnouncementFormDialogState
 
   Future<void> _pickDateTime() async {
     final now = DateTime.now();
-    final date = await showDatePicker(
+    final date = await showAbraDatePicker(
       context: context,
       initialDate: _scheduledDate ?? now.add(const Duration(hours: 1)),
       firstDate: now,
@@ -765,7 +669,7 @@ class _AnnouncementFormDialogState
     );
     if (date == null || !mounted) return;
 
-    final time = await showTimePicker(
+    final time = await showAbraTimePicker(
       context: context,
       initialTime: TimeOfDay.fromDateTime(
         _scheduledDate ?? now.add(const Duration(hours: 1)),
@@ -789,21 +693,21 @@ class _AnnouncementFormDialogState
     final isRoute = _audience == 'Customers on a route';
     final isTrip = _audience == 'Customers of one trip';
     if (isRoute && (_selectedRouteId == null || _selectedRouteId!.trim().isEmpty)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Select a route for route-specific announcements.')),
+      AbraToast.warning(
+        context,
+        'Select a route for route-specific announcements.',
       );
       return;
     }
     if (isTrip && (_selectedTripId == null || _selectedTripId!.trim().isEmpty)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Select a trip for trip-specific announcements.')),
+      AbraToast.warning(
+        context,
+        'Select a trip for trip-specific announcements.',
       );
       return;
     }
     if (_when == 'later' && _scheduledDate == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please pick a date and time for schedule')),
-      );
+      AbraToast.warning(context, 'Please pick a date and time for schedule');
       return;
     }
 
@@ -835,24 +739,19 @@ class _AnnouncementFormDialogState
       if (mounted) {
         Navigator.of(context).pop();
         widget.onSaved();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              action == 'DRAFT'
-                  ? 'Draft saved'
-                  : _when == 'later'
-                      ? 'Announcement scheduled'
-                      : 'Announcement sent',
-            ),
-          ),
+        AbraToast.success(
+          context,
+          action == 'DRAFT'
+              ? 'Draft saved'
+              : _when == 'later'
+                  ? 'Announcement scheduled'
+                  : 'Announcement sent',
         );
       }
     } catch (e) {
       if (mounted) {
         setState(() => _isSubmitting = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
-        );
+        AbraToast.error(context, 'Error: $e');
       }
     }
   }
@@ -1276,7 +1175,7 @@ class _AnnouncementFormDialogState
                                     children: [
                                       Text(
                                         _scheduledDate != null
-                                            ? DateFormat('dd MMM yyyy, hh:mm a')
+                                            ? DateFormat('dd MMM yyyy, HH:mm')
                                                 .format(_scheduledDate!)
                                             : 'Pick date and time',
                                       ),
@@ -1358,11 +1257,7 @@ class _AnnouncementFormDialogState
                                       children: [
                                         Row(
                                           children: [
-                                            const Icon(
-                                              Icons.directions_bus,
-                                              size: 14,
-                                              color: AbraColors.blue,
-                                            ),
+                                            const AbraLogo(size: 14),
                                             const SizedBox(width: 4),
                                             const Text(
                                               'Abra Travels',
@@ -1503,12 +1398,12 @@ class _AnnouncementDetailsDialog extends StatelessWidget {
             if (item.scheduledAt != null)
               _infoRow(
                 'Scheduled for:',
-                DateFormat('dd MMM yyyy, hh:mm a').format(item.scheduledAt!),
+                DateFormat('dd MMM yyyy, HH:mm').format(item.scheduledAt!),
               ),
             if (item.sentAt != null)
               _infoRow(
                 'Sent at:',
-                DateFormat('dd MMM yyyy, hh:mm a').format(item.sentAt!),
+                DateFormat('dd MMM yyyy, HH:mm').format(item.sentAt!),
               ),
             if (item.deliveryStats != null && item.deliveryStats!.isNotEmpty) ...[
               const SizedBox(height: 12),

@@ -2,12 +2,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_core/shared_core.dart';
+import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/providers.dart';
 import '../../core/widgets/portal_section_title.dart';
 import '../../core/widgets/portal_status_chip.dart';
+import '../../core/widgets/portal_table_style.dart';
 import 'live_buses_map.dart';
 
 final clientLiveBusesProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
@@ -90,7 +93,7 @@ class _ClientLiveTrackingScreenState extends ConsumerState<ClientLiveTrackingScr
       opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {}
     if (!opened && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(failed)));
+      AbraToast.error(context, failed);
     }
   }
 
@@ -253,12 +256,12 @@ class _ClientLiveTrackingScreenState extends ConsumerState<ClientLiveTrackingScr
                     style: const TextStyle(color: AbraColors.danger, fontSize: 13, height: 1.4),
                     children: [
                       TextSpan(
-                        text: 'SOS from ${displayText(s['customer'] ?? s['reportedByName'], fallback: 'Passenger')} ',
+                        text: '${_alertNumber(s)}SOS from ${displayText(s['customer'] ?? s['reportedByName'], fallback: 'Passenger')} ',
                         style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
-                      TextSpan(text: 'on ${displayText(s['trip'] ?? s['tripId'])} (${displayText(s['route'])}): '),
+                      TextSpan(text: 'on ${displayText(s['trip'] ?? s['tripCode'], fallback: 'their trip')} (${displayText(s['route'])}): '),
                       TextSpan(text: '${s['note'] ?? s['reason'] ?? ''}. ', style: const TextStyle(fontStyle: FontStyle.italic)),
-                      TextSpan(text: "Abra's safety team is handling it. Status: ${s['status']}."),
+                      TextSpan(text: "Abra's safety team is handling it. Status: ${sosStatusLabel('${s['status'] ?? ''}')}."),
                     ],
                   ),
                 ),
@@ -273,7 +276,7 @@ class _ClientLiveTrackingScreenState extends ConsumerState<ClientLiveTrackingScr
                   TextButton.icon(
                     onPressed: () => _call(phone),
                     icon: const Icon(Icons.phone, size: 16),
-                    label: const Text('Call driver'),
+                    label: const Text('Call captain'),
                   ),
                 if (lat is num && lng is num)
                   TextButton.icon(
@@ -352,7 +355,7 @@ class _ClientLiveTrackingScreenState extends ConsumerState<ClientLiveTrackingScr
               decoration: const InputDecoration(
                 isDense: true,
                 prefixIcon: Icon(Icons.search, size: 20),
-                hintText: 'Search bus, route or driver',
+                hintText: 'Search bus, route or captain',
                 border: OutlineInputBorder(),
               ),
             ),
@@ -384,7 +387,7 @@ class _ClientLiveTrackingScreenState extends ConsumerState<ClientLiveTrackingScr
     final id = '${l['tripId']}';
     final selected = id == _selectedTripId;
     final bus = l['busRegistration'] ?? l['bus'] ?? 'Bus';
-    final driver = l['driverName'] ?? 'Driver not assigned';
+    final driver = l['driverName'] ?? 'Captain not assigned';
     final percent = l['progressPercent'] as num?;
     final state = l['status'] ?? 'SIGNAL_LOST';
     final seconds = (l['lastSeenSecondsAgo'] as num?)?.toInt();
@@ -456,7 +459,7 @@ class _ClientLiveTrackingScreenState extends ConsumerState<ClientLiveTrackingScr
                       TextButton.icon(
                         onPressed: () => _call(phone),
                         icon: const Icon(Icons.phone, size: 16),
-                        label: const Text('Call driver'),
+                        label: const Text('Call captain'),
                       ),
                     if (lat is num && lng is num)
                       TextButton.icon(
@@ -492,36 +495,41 @@ class _ClientLiveTrackingScreenState extends ConsumerState<ClientLiveTrackingScr
               ),
             )
           else
-            SizedBox(
+            Container(
               width: double.infinity,
+              decoration: PortalTableStyle.frame(context),
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                child: DataTable(
-                  headingTextStyle: const TextStyle(fontWeight: FontWeight.w700, color: AbraColors.textPrimary, fontSize: 13),
-                  dataTextStyle: const TextStyle(color: AbraColors.textPrimary, fontSize: 13),
-                  columns: const [
-                    DataColumn(label: Text('When')),
-                    DataColumn(label: Text('Raised by')),
-                    DataColumn(label: Text('Trip')),
-                    DataColumn(label: Text('Problem')),
-                    DataColumn(label: Text('Status')),
-                  ],
-                  rows: [
-                    for (final s in sosList.whereType<Map<String, dynamic>>())
-                      DataRow(
-                        cells: [
-                          DataCell(Text(_sosWhen('${s['at'] ?? s['reportedAt'] ?? ''}'))),
-                          DataCell(Text(
-                            '${displayText(s['customer'] ?? s['reportedByName'], fallback: 'Passenger')}'
-                            '${s['raisedBy'] == 'DRIVER' ? ' (driver)' : ''}',
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          )),
-                          DataCell(Text(displayText(s['trip'] ?? s['tripId']))),
-                          DataCell(Text('${s['note'] ?? s['reason'] ?? ''}')),
-                          DataCell(PortalStatusChip(status: '${s['status'] ?? 'NEW'}')),
-                        ],
-                      ),
-                  ],
+                child: PortalTable(
+                  table: DataTable(
+                    headingTextStyle: const TextStyle(fontWeight: FontWeight.w700, color: AbraColors.textPrimary, fontSize: 13),
+                    dataTextStyle: const TextStyle(color: AbraColors.textPrimary, fontSize: 13),
+                    columns: const [
+                      DataColumn(label: Text('Alert')),
+                      DataColumn(label: Text('When')),
+                      DataColumn(label: Text('Raised by')),
+                      DataColumn(label: Text('Trip')),
+                      DataColumn(label: Text('Problem')),
+                      DataColumn(label: Text('Status')),
+                    ],
+                    rows: [
+                      for (final s in sosList.whereType<Map<String, dynamic>>())
+                        DataRow(
+                          cells: [
+                            DataCell(Text(displayText(s['alertNumber']), style: const TextStyle(fontWeight: FontWeight.w700))),
+                            DataCell(Text(_sosWhen('${s['at'] ?? s['reportedAt'] ?? ''}'))),
+                            DataCell(Text(
+                              '${displayText(s['customer'] ?? s['reportedByName'], fallback: 'Passenger')}'
+                              '${s['raisedBy'] == 'DRIVER' ? ' (captain)' : ''}',
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            )),
+                            DataCell(Text(displayText(s['trip'] ?? s['tripCode'] ?? s['route']))),
+                            DataCell(Text('${s['note'] ?? s['reason'] ?? ''}')),
+                            DataCell(_sosStatusChip('${s['status'] ?? 'NEW'}')),
+                          ],
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -530,9 +538,31 @@ class _ClientLiveTrackingScreenState extends ConsumerState<ClientLiveTrackingScr
     );
   }
 
-  static String _sosWhen(String raw) {
-    final t = DateTime.tryParse(raw)?.toLocal();
-    if (t == null) return '-';
-    return '${t.day}/${t.month}/${t.year} ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+  /// "7 Dec 2026, 5:38 pm" in India time, as on the admin SOS page.
+  static String _sosWhen(String raw) => DateTime.tryParse(raw) == null ? '-' : formatIndiaDayTime(raw);
+
+  /// The alert number and " · " in front of the banner text, or nothing when the alert has no number.
+  static String _alertNumber(Map<String, dynamic> s) {
+    final number = '${s['alertNumber'] ?? ''}'.trim();
+    return number.isEmpty ? '' : '$number · ';
   }
+
+  /// The same words as the admin SOS page; "Marked safe" is shown in a calm colour.
+  static Widget _sosStatusChip(String status) => PortalStatusChip(
+    status: status == 'CANCELLED' || status == 'FALSE_ALARM' ? 'RESOLVED' : status,
+    label: sosStatusLabel(status),
+  );
 }
+
+/// SOS status in the same words the admin SOS page uses, never the raw server value.
+String sosStatusLabel(String status) => switch (status.toUpperCase()) {
+  'NEW' || 'TRIGGERED' => 'New',
+  'ACKNOWLEDGED' => 'Acknowledged',
+  'ESCALATED' => 'Escalated',
+  'RESPONDING' => 'Responding',
+  'RESOLVED' => 'Resolved',
+  'FALSE_ALARM' => 'False alarm',
+  'CANCELLED' => 'Marked safe',
+  '' => 'New',
+  final other => other[0] + other.substring(1).toLowerCase().replaceAll('_', ' '),
+};

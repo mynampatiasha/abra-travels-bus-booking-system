@@ -91,9 +91,15 @@ class _Refund extends ConsumerWidget {
       TimelineStep(
         title: l10n.text(CustomerStrings.refundProcessing),
         subtitle: done
-            ? l10n.text(CustomerStrings.refundProcessingDone, <String, Object?>{
-                'date': dateOf(refund.processingAt ?? refund.requestedAt),
-              })
+            // Recorded by hand: no bank confirmation came through the gateway
+            ? refund.paidManually
+                  ? l10n.text(CustomerStrings.refundRefundedLine, <String, Object?>{
+                      'date': dateOf(refund.refundedAt ?? refund.requestedAt),
+                      'time': timeOf(refund.refundedAt ?? refund.requestedAt),
+                    })
+                  : l10n.text(CustomerStrings.refundProcessingDone, <String, Object?>{
+                      'date': dateOf(refund.processingAt ?? refund.requestedAt),
+                    })
             : l10n.text(CustomerStrings.refundProcessingLine, <String, Object?>{
                 'date': dateOf(refund.processingExpectedBy),
               }),
@@ -271,12 +277,15 @@ class _Refund extends ConsumerWidget {
                   ],
                 ),
               ),
-              const SizedBox(height: AbraSpacing.sm),
-              TextButton.icon(
-                onPressed: () => context.go(AppRoutes.support),
-                icon: const Icon(Icons.help_outline_rounded),
-                label: Text(l10n.text(CustomerStrings.refundHelp)),
-              ),
+              // "Refund taking longer?" only while it is still on its way
+              if (!done || refund.failed) ...<Widget>[
+                const SizedBox(height: AbraSpacing.sm),
+                TextButton.icon(
+                  onPressed: () => context.go(AppRoutes.support),
+                  icon: const Icon(Icons.help_outline_rounded),
+                  label: Text(l10n.text(CustomerStrings.refundHelp)),
+                ),
+              ],
             ],
           ),
         ),
@@ -285,8 +294,8 @@ class _Refund extends ConsumerWidget {
   }
 }
 
-/// Shown when a booking has been cancelled but the refund record is being prepared
-/// or when cancelled under 0% non-refundable rules.
+/// Shown when a cancelled booking has no refund record: the refund record is made in
+/// the same step as the cancellation, so none means no money was due back.
 class _NoRefundView extends ConsumerWidget {
   const _NoRefundView({required this.booking});
 
@@ -313,7 +322,7 @@ class _NoRefundView extends ConsumerWidget {
                   child: Column(
                     children: <Widget>[
                       const Icon(
-                        Icons.hourglass_empty_rounded,
+                        Icons.info_outline_rounded,
                         size: 48,
                         color: AbraColors.navy,
                       ),
@@ -328,12 +337,6 @@ class _NoRefundView extends ConsumerWidget {
                         textAlign: TextAlign.center,
                         style: textTheme.bodyMedium?.copyWith(color: AbraColors.textSecondary),
                       ),
-                      const SizedBox(height: AbraSpacing.lg),
-                      FilledButton.icon(
-                        onPressed: () => ref.refresh(bookingProvider(booking.id).future),
-                        icon: const Icon(Icons.refresh_rounded),
-                        label: Text(l10n.text(CustomerStrings.refundCheckStatus)),
-                      ),
                     ],
                   ),
                 ),
@@ -342,7 +345,7 @@ class _NoRefundView extends ConsumerWidget {
               TextButton.icon(
                 onPressed: () => context.go(AppRoutes.support),
                 icon: const Icon(Icons.help_outline_rounded),
-                label: Text(l10n.text(CustomerStrings.refundHelp)),
+                label: Text(l10n.text(CustomerStrings.supportContactAction)),
               ),
             ],
           ),

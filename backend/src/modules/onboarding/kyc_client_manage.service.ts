@@ -1,4 +1,4 @@
-import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, Optional, type OnModuleInit } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import { type ClientSession, type Connection, type Model, Types } from 'mongoose';
 import { FieldEncryptionService } from '../../common/crypto/field-encryption.service';
@@ -33,10 +33,10 @@ import {
 } from './schemas/onboarding-submission.schema';
 import { OPERATOR_MODEL, type Operator } from '../operators/schemas/operator.schema';
 import { NotificationDispatcher } from '../notifications/services/notification-dispatcher.service';
-import { ALL_PERMISSIONS_WILDCARD } from '../rbac/permissions/permission-registry';
-import { RoleRepository } from '../rbac/repositories/role.repository';
+import { ApproverDirectory } from '../approvers/approver_directory.service';
+import { BankAutoVerifyService } from '../operators/bank_auto_verify.service';
+import { WhatsAppApprovalSender } from '../whatsapp-approvals/approval_sender.service';
 import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
-import { UsersService } from '../users/services/users.service';
 import { operatorName } from '../operators/operator-name';
 import { LivePublisher } from '../realtime/live_updates_channel.service';
 
@@ -181,6 +181,7 @@ export class CompanyClientService {
             payload: {
               operatorId: record._id.toHexString(),
               companyName: operatorName(record),
+              changedById: actor.userId,
             },
           },
           session,
@@ -284,7 +285,10 @@ export function bankChangedNotice(
   };
 }
 
-/** Tells the staff who can verify bank accounts. Runs in the worker. */
+/**
+ * First tries to verify a changed bank account automatically; only when that does not settle it
+ * is the bank approver told. Runs in the worker.
+ */
 @Injectable()
 export class CompanyNotificationHandler implements DomainEventHandler, OnModuleInit {
   readonly name = 'company-notifications';
@@ -294,8 +298,10 @@ export class CompanyNotificationHandler implements DomainEventHandler, OnModuleI
   constructor(
     private readonly registry: DomainEventHandlerRegistry,
     private readonly dispatcher: NotificationDispatcher,
-    private readonly roles: RoleRepository,
-    private readonly users: UsersService,
+    private readonly approverDirectory: ApproverDirectory,
+    private readonly autoVerify: BankAutoVerifyService,
+    @Optional() private readonly approvalButtons?: WhatsAppApprovalSender,
+    @Optional() @InjectConnection() private readonly connection?: Connection,
   ) {}
 
   onModuleInit(): void {
@@ -305,39 +311,72 @@ export class CompanyNotificationHandler implements DomainEventHandler, OnModuleI
   async handle(event: DomainEventMessage): Promise<void> {
     const notice = bankChangedNotice(event);
     if (!notice) return;
-    const approvers = (
-      await this.users.findActiveByRoleIds(
-        (await this.roles.findAll())
-          .filter(
-            (role) =>
-              role.permissionKeys.includes(ALL_PERMISSIONS_WILDCARD) ||
-              role.permissionKeys.includes('operators.approve'),
-          )
-          .map((role) => role._id),
-      )
-    ).filter((user) => user.userType === 'STAFF');
+    const operatorId = text(event.payload.operatorId);
+    // The owner hears about a pass through the operator.bank-verified event
+    if (await this.autoVerify.tryVerify(operatorId, text(event.payload.changedById) || undefined)) {
+      return;
+    }
+    const approvers = await this.approverDirectory.recipientsFor('bank');
     if (approvers.length === 0) {
       this.logger.warn({ eventId: event.eventId }, 'Nobody to tell about a bank account change');
       return;
     }
+    const withButtons = await this.sendApprovalButtons(event, operatorId);
     let failed = 0;
     for (const user of approvers) {
-      const ok = await this.dispatcher.deliver(
-        { userId: user._id, email: user.email, phone: user.phone },
-        {
-          eventId: event.eventId,
-          type: event.type,
-          title: notice.title,
-          body: notice.body,
-          data: {
-            operatorId: text(event.payload.operatorId),
-            route: `/operators/${text(event.payload.operatorId)}?tab=payout`,
-          },
+      const recipient = { userId: user._id, email: user.email, phone: user.phone };
+      const content = {
+        eventId: event.eventId,
+        type: event.type,
+        title: notice.title,
+        body: notice.body,
+        data: {
+          operatorId: text(event.payload.operatorId),
+          route: `/operators/${text(event.payload.operatorId)}?tab=payout`,
         },
-      );
+      };
+      const ok = withButtons.has(user._id.toHexString())
+        ? await this.dispatcher.deliver(recipient, content, {
+            covered: new Set(['WHATSAPP'] as const),
+          })
+        : await this.dispatcher.deliver(recipient, content);
       if (!ok) failed += 1;
     }
     if (failed > 0) throw new Error(`${failed} recipient(s) had a channel that failed; will retry`);
+  }
+
+  /** Approve / Reject on WhatsApp, only for the approvers Abra chose. Says who got them. */
+  private async sendApprovalButtons(
+    event: DomainEventMessage,
+    operatorId: string,
+  ): Promise<Set<string>> {
+    const sent = new Set<string>();
+    if (!this.approvalButtons || !this.connection) return sent;
+    const chosen = await this.approverDirectory.chosen('bank');
+    if (chosen.length === 0) return sent;
+    const operator = await this.connection
+      .model<Operator>(OPERATOR_MODEL)
+      .findById(operatorId)
+      .lean<Operator>()
+      .exec();
+    const bank = operator?.bank;
+    if (!bank || bank.status !== 'PENDING') return sent;
+    for (const person of chosen) {
+      const ok = await this.approvalButtons.sendBank(
+        { userId: person._id, phone: person.phone },
+        {
+          eventId: event.eventId,
+          operatorId,
+          version: new Date(bank.addedAt).toISOString(),
+          approverName: person.name,
+          company: text(event.payload.companyName),
+          holderName: bank.holderName,
+          accountLast4: bank.accountLast4,
+        },
+      );
+      if (ok) sent.add(person._id.toHexString());
+    }
+    return sent;
   }
 }
 
@@ -467,12 +506,16 @@ export class BusKycClientService {
         'Your company must be approved by Abra before you send bus documents.',
       );
     }
-    const bus = Types.ObjectId.isValid(busId)
-      ? await this.model<BusRecord>('Bus')
-          .findOne({ _id: new Types.ObjectId(busId), operatorId })
-          .lean<BusRecord>()
-          .exec()
-      : null;
+    // By id (old links) or by registration number (readable links); only the caller's own buses
+    const byId = /^[0-9a-f]{24}$/i.test(busId);
+    const bus = await this.model<BusRecord>('Bus')
+      .findOne(
+        byId
+          ? { _id: new Types.ObjectId(busId), operatorId }
+          : { registrationNumber: busId.toUpperCase().replace(/[\s-]/g, ''), operatorId },
+      )
+      .lean<BusRecord>()
+      .exec();
     // Another operator's bus does not exist for the caller
     if (!bus) throw new ApiException('RESOURCE_NOT_FOUND', 'Bus not found');
     const files = this.model<OnboardingSubmission>(ONBOARDING_SUBMISSION_MODEL);

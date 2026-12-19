@@ -5,6 +5,7 @@ import 'package:shared_models/shared_models.dart';
 
 import '../../app/providers.dart';
 import '../../l10n/admin_strings.dart';
+import '../portal/portal_choice.dart';
 
 @immutable
 class SignInState {
@@ -42,6 +43,9 @@ class SignInController extends Notifier<SignInState> {
   Future<void> signIn(String email, String password) async {
     if (state.isBusy) return;
     state = const SignInState(isBusy: true);
+    // One admin sign-in: after this sign-in the admin may be asked which system to open.
+    // Set before signing in so the choice is ready when the session is.
+    ref.read(portalChoicePendingProvider.notifier).set(true);
     try {
       final result = await ref
           .read(sessionManagerProvider)
@@ -52,7 +56,40 @@ class SignInController extends Notifier<SignInState> {
         AuthenticatedSession() => const SignInState(),
       };
     } on AppException catch (exception) {
-      if (ref.mounted) state = _failed(exception.failure, null);
+      if (!ref.mounted) return;
+      ref.read(portalChoicePendingProvider.notifier).set(false);
+      final failure = exception.failure;
+      // Not an Abra Travels admin: maybe an admin of Corporate travels (Fleet) only.
+      if (failure is ApiFailure &&
+          failure.code == ApiErrorCodes.invalidCredentials &&
+          email.contains('@') &&
+          await _openFleetOnly(email.trim(), password)) {
+        return;
+      }
+      if (ref.mounted) state = _failed(failure, null);
+    }
+  }
+
+  /// Asks the server whether this email and password are a Corporate travels
+  /// admin, and if so opens it. Any problem means "no": the normal sign-in
+  /// error is shown.
+  Future<bool> _openFleetOnly(String email, String password) async {
+    try {
+      final client = ref.read(appDependenciesProvider).apiClient;
+      final response = await client.post(
+        'auth/portal/fleet-only',
+        body: <String, Object?>{'identifier': email, 'password': password},
+        authenticated: false,
+      );
+      final data = response.data;
+      final url = data is Map ? data['url'] : null;
+      final uri = url is String ? Uri.tryParse(url) : null;
+      if (uri == null || !(uri.isScheme('https') || uri.isScheme('http'))) {
+        return false;
+      }
+      return await ref.read(portalUrlOpenerProvider)(uri);
+    } on Object {
+      return false;
     }
   }
 
@@ -79,7 +116,10 @@ class SignInController extends Notifier<SignInState> {
     }
   }
 
-  void backToPassword() => state = const SignInState();
+  void backToPassword() {
+    ref.read(portalChoicePendingProvider.notifier).set(false);
+    state = const SignInState();
+  }
 
   SignInState _failed(AppFailure failure, MfaChallenge? challenge) {
     final key = failure is ApiFailure

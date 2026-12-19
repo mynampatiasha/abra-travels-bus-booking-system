@@ -15,6 +15,8 @@ import '../../app/providers.dart';
 import '../../core/async_value_view.dart';
 import '../../core/browser_files.dart';
 import '../../core/failure_text.dart';
+import '../../core/widgets/portal_filter_bar.dart';
+import '../../core/widgets/portal_table_style.dart';
 
 // The client portal Places page (demo page `places`): Abra keeps one list of
 // boarding and dropping points; an operator asks Abra to add one it needs
@@ -253,35 +255,38 @@ class PlacesTable extends StatelessWidget {
         ],
       );
     }
-    return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minWidth: constraints.maxWidth),
-          child: DataTable(
-            showCheckboxColumn: false,
-            headingRowColor: const WidgetStatePropertyAll<Color>(
-              AbraColors.navy,
-            ),
-            headingTextStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
-              color: AbraColors.white,
-              fontWeight: FontWeight.w700,
-            ),
-            dataRowMinHeight: 56,
-            dataRowMaxHeight: 64,
-            columns: <DataColumn>[
-              for (final column in columns)
-                DataColumn(label: Text(column.label)),
-            ],
-            rows: <DataRow>[
-              for (final row in rows)
-                DataRow(
-                  onSelectChanged: onOpen == null ? null : (_) => onOpen!(row),
-                  cells: <DataCell>[
-                    for (final column in columns) DataCell(column.cell(row)),
-                  ],
+    return Container(
+      width: double.infinity,
+      decoration: PortalTableStyle.frame(context),
+      child: LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minWidth: constraints.maxWidth),
+            child: PortalTable(
+              table: DataTable(
+                showCheckboxColumn: false,
+                headingTextStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: AbraColors.white,
+                  fontWeight: FontWeight.w700,
                 ),
-            ],
+                dataRowMinHeight: 56,
+                dataRowMaxHeight: 64,
+                columns: <DataColumn>[
+                  for (final column in columns)
+                    DataColumn(label: Text(column.label)),
+                ],
+                rows: <DataRow>[
+                  for (final row in rows)
+                    DataRow(
+                      onSelectChanged: onOpen == null ? null : (_) => onOpen!(row),
+                      cells: <DataCell>[
+                        for (final column in columns) DataCell(column.cell(row)),
+                      ],
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -562,7 +567,7 @@ class _RequestPlaceDialogState extends ConsumerState<RequestPlaceDialog> {
                       Expanded(
                         child: Text(
                           'Abra checks it is not too close to an existing '
-                          'point, then adds it for every operator.',
+                          'point, then adds it for every partner.',
                           style: TextStyle(color: AbraColors.blueDark),
                         ),
                       ),
@@ -619,18 +624,36 @@ class _PlacesClientManageScreenState
       AbraViewSwitch.resolveFor(context, _requestsView) == AbraView.table;
   bool get _placesAsTable =>
       AbraViewSwitch.resolveFor(context, _placesView) == AbraView.table;
+  String _requestsSearch = '';
+  String? _requestsStatus;
+  String? _requestsCityId;
+  final _requestsSearchCtrl = TextEditingController();
+  Timer? _requestsSearchPause;
   String _search = '';
   String? _cityId;
+  final _searchCtrl = TextEditingController();
   Timer? _searchPause;
 
   @override
   void dispose() {
+    _requestsSearchPause?.cancel();
+    _requestsSearchCtrl.dispose();
     _searchPause?.cancel();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
-  PlacesQuery get _requestsQuery =>
-      PlacesQuery(_requestsPath, page: _requestsPage);
+  Map<String, String> get _requestsFilters => <String, String>{
+    if (_requestsSearch.isNotEmpty) 'query': _requestsSearch,
+    if (_requestsStatus != null) 'status': _requestsStatus!,
+    if (_requestsCityId != null) 'cityId': _requestsCityId!,
+  };
+
+  PlacesQuery get _requestsQuery => PlacesQuery(
+    _requestsPath,
+    page: _requestsPage,
+    filters: _requestsFilters,
+  );
 
   PlacesQuery get _placesQuery => PlacesQuery(
     _placesPath,
@@ -643,7 +666,7 @@ class _PlacesClientManageScreenState
   );
 
   Future<void> _request() async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     final sent = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
@@ -652,24 +675,35 @@ class _PlacesClientManageScreenState
     if (sent != true || !mounted) return;
     setState(() => _requestsPage = 1);
     ref.invalidate(placesListProvider);
-    messenger.showSnackBar(const SnackBar(content: Text('Sent to Abra')));
+    messenger.success('Sent to Abra');
   }
 
   Future<void> _export() async {
     final l10n = AbraLocalizations.of(context);
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
+      final query = Uri(
+        queryParameters: <String, String>{
+          'format': 'csv',
+          ..._requestsFilters,
+        },
+      ).query;
       final bytes = await ref
           .read(appDependenciesProvider)
           .apiClient
-          .getBytes('$_requestsPath/export?format=csv');
-      final stamp = DateTime.now().toIso8601String().substring(0, 10);
-      downloadTextFile('place-requests-$stamp.csv', utf8.decode(bytes));
-      messenger.showSnackBar(
-        const SnackBar(content: Text('The file is ready.')),
+          .getBytes('$_requestsPath/export?$query');
+      final excelBytes = AbraExcel.fromCsv(
+        utf8.decode(bytes),
+        sheetName: 'Place requests',
       );
+      downloadBytesFile(
+        AbraExcel.fileName('place-requests'),
+        excelBytes,
+        AbraExcel.mimeType,
+      );
+      messenger.success('The file is ready.');
     } on Object catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(failureText(l10n, error))));
+      messenger.error(failureText(l10n, error));
     }
   }
 
@@ -682,60 +716,149 @@ class _PlacesClientManageScreenState
     final cityNames = <String, String>{
       for (final city in cities) '${city['id']}': '${city['name']}',
     };
-    final isPhone = AbraBreakpoint.of(context) == AbraBreakpoint.phone;
+    final hasRequestsFilters =
+        _requestsSearch.isNotEmpty ||
+        _requestsStatus != null ||
+        _requestsCityId != null;
+    final hasPlacesFilters = _search.isNotEmpty || _cityId != null;
 
     return PortalPageRefreshHook(
       onRefresh: () => ref.invalidate(placesListProvider),
       child: ListView(
-        padding: EdgeInsets.all(isPhone ? AbraSpacing.md : AbraSpacing.xl),
-      children: <Widget>[
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: AbraSpacing.md,
-          runSpacing: AbraSpacing.md,
-          children: <Widget>[
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    'Abra keeps one list of boarding and dropping points. '
-                    'Ask Abra to add a place you need.',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: AbraColors.textSecondary,
+        padding: PortalListLayout.padding(context),
+        children: <Widget>[
+          Text('Your requests', style: theme.textTheme.titleMedium),
+          const SizedBox(height: AbraSpacing.sm),
+          PortalFilterBar(
+            searchWidth: 220,
+            search: TextField(
+              controller: _requestsSearchCtrl,
+              decoration: portalSearchDecoration(
+                hint: 'Search place or address',
+                onClear: _requestsSearchCtrl.text.isEmpty
+                    ? null
+                    : () {
+                        _requestsSearchPause?.cancel();
+                        setState(() {
+                          _requestsSearchCtrl.clear();
+                          _requestsSearch = '';
+                          _requestsPage = 1;
+                        });
+                      },
+              ),
+              onChanged: (text) {
+                _requestsSearchPause?.cancel();
+                _requestsSearchPause = Timer(
+                  const Duration(milliseconds: 350),
+                  () => mounted
+                      ? setState(() {
+                          _requestsSearch = text.trim();
+                          _requestsPage = 1;
+                        })
+                      : null,
+                );
+              },
+            ),
+            filters: <PortalFilter>[
+              PortalFilter(
+                width: 135,
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey('place-requests-status-${_requestsStatus ?? ''}'),
+                  initialValue: _requestsStatus ?? '',
+                  isExpanded: true,
+                  decoration: portalFilterDecoration(label: 'Status'),
+                  items: const <DropdownMenuItem<String>>[
+                    DropdownMenuItem<String>(value: '', child: Text('All')),
+                    DropdownMenuItem<String>(
+                      value: 'PENDING',
+                      child: Text('Pending'),
                     ),
-                  ),
-                ],
+                    DropdownMenuItem<String>(
+                      value: 'APPROVED',
+                      child: Text('Approved'),
+                    ),
+                    DropdownMenuItem<String>(
+                      value: 'REJECTED',
+                      child: Text('Rejected'),
+                    ),
+                  ],
+                  onChanged: (value) => setState(() {
+                    _requestsStatus = (value ?? '').isEmpty ? null : value;
+                    _requestsPage = 1;
+                  }),
+                ),
               ),
-            ),
-            if (canRequest)
-              AbraButton(
-                label: 'Request a place',
-                icon: Icons.add,
-                onPressed: _request,
+              PortalFilter(
+                width: 145,
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey('place-requests-city-${_requestsCityId ?? ''}'),
+                  initialValue: _requestsCityId ?? '',
+                  isExpanded: true,
+                  decoration: portalFilterDecoration(label: 'City'),
+                  items: <DropdownMenuItem<String>>[
+                    const DropdownMenuItem<String>(value: '', child: Text('All')),
+                    for (final city in cities)
+                      DropdownMenuItem<String>(
+                        value: '${city['id']}',
+                        child: Text('${city['name']}'),
+                      ),
+                  ],
+                  onChanged: (value) => setState(() {
+                    _requestsCityId = (value ?? '').isEmpty ? null : value;
+                    _requestsPage = 1;
+                  }),
+                ),
               ),
-          ],
-        ),
-        const SizedBox(height: AbraSpacing.lg),
-        PlacesCard(
-          title: 'Your requests',
-          actions: <Widget>[
-            AbraButton(
-              label: 'Export CSV',
-              icon: Icons.file_download_outlined,
-              variant: AbraButtonVariant.secondary,
-              onPressed: _export,
-            ),
-            ViewToggle(
+            ],
+            trailing: ViewToggle(
               asTable: _requestsAsTable,
               onChanged: (value) => setState(
                 () => _requestsView = value ? AbraView.table : AbraView.list,
               ),
             ),
-          ],
-          child: PlacesListBody(
+            onClear: hasRequestsFilters
+                ? () {
+                    _requestsSearchPause?.cancel();
+                    setState(() {
+                      _requestsSearchCtrl.clear();
+                      _requestsSearch = '';
+                      _requestsStatus = null;
+                      _requestsCityId = null;
+                      _requestsPage = 1;
+                    });
+                  }
+                : null,
+            actions: <Widget>[
+              AbraButton(
+                label: 'Export Excel',
+                icon: Icons.file_download_outlined,
+                variant: AbraButtonVariant.secondary,
+                onPressed: _export,
+              ),
+              if (canRequest)
+                AbraButton(
+                  label: 'Request a place',
+                  icon: Icons.add,
+                  onPressed: _request,
+                ),
+            ],
+            chips: <PortalFilterChipData>[
+              if (_requestsSearch.isNotEmpty)
+                PortalFilterChipData('Search', _requestsSearch),
+              if (_requestsStatus != null)
+                PortalFilterChipData(
+                  'Status',
+                  requestStatusLabels[_requestsStatus!] ?? _requestsStatus!,
+                ),
+              if (_requestsCityId != null)
+                PortalFilterChipData(
+                  'City',
+                  cityNames[_requestsCityId!] ?? _requestsCityId!,
+                ),
+            ],
+          ),
+          const SizedBox(height: PortalListLayout.gap),
+          PlacesListBody(
             query: _requestsQuery,
             emptyTitle: 'No requests',
             emptyMessage:
@@ -789,64 +912,87 @@ class _PlacesClientManageScreenState
               ],
             ),
           ),
-        ),
-        const SizedBox(height: AbraSpacing.lg),
-        PlacesCard(
-          title: 'Places you can use',
-          actions: <Widget>[
-            SizedBox(
-              width: isPhone ? double.infinity : 220,
-              child: TextField(
-                decoration: const InputDecoration(
-                  labelText: 'Search',
-                  prefixIcon: Icon(Icons.search),
-                  isDense: true,
-                ),
-                onChanged: (text) {
-                  _searchPause?.cancel();
-                  _searchPause = Timer(
-                    const Duration(milliseconds: 350),
-                    () => mounted
-                        ? setState(() {
-                            _search = text.trim();
-                            _placesPage = 1;
-                          })
-                        : null,
-                  );
-                },
+          const SizedBox(height: AbraSpacing.xl),
+          Text('Places you can use', style: theme.textTheme.titleMedium),
+          const SizedBox(height: AbraSpacing.sm),
+          PortalFilterBar(
+            searchWidth: 220,
+            search: TextField(
+              controller: _searchCtrl,
+              decoration: portalSearchDecoration(
+                hint: 'Search place or address',
+                onClear: _searchCtrl.text.isEmpty
+                    ? null
+                    : () {
+                        _searchPause?.cancel();
+                        setState(() {
+                          _searchCtrl.clear();
+                          _search = '';
+                          _placesPage = 1;
+                        });
+                      },
               ),
+              onChanged: (text) {
+                _searchPause?.cancel();
+                _searchPause = Timer(
+                  const Duration(milliseconds: 350),
+                  () => mounted
+                      ? setState(() {
+                          _search = text.trim();
+                          _placesPage = 1;
+                        })
+                      : null,
+                );
+              },
             ),
-            SizedBox(
-              width: isPhone ? double.infinity : 200,
-              child: DropdownButtonFormField<String>(
-                initialValue: _cityId ?? '',
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'City',
-                  isDense: true,
+            filters: <PortalFilter>[
+              PortalFilter(
+                width: 200,
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey('places-city-${_cityId ?? ''}'),
+                  initialValue: _cityId ?? '',
+                  isExpanded: true,
+                  decoration: portalFilterDecoration(label: 'City'),
+                  items: <DropdownMenuItem<String>>[
+                    const DropdownMenuItem<String>(value: '', child: Text('All')),
+                    for (final city in cities)
+                      DropdownMenuItem<String>(
+                        value: '${city['id']}',
+                        child: Text('${city['name']}'),
+                      ),
+                  ],
+                  onChanged: (value) => setState(() {
+                    _cityId = (value ?? '').isEmpty ? null : value;
+                    _placesPage = 1;
+                  }),
                 ),
-                items: <DropdownMenuItem<String>>[
-                  const DropdownMenuItem<String>(value: '', child: Text('All')),
-                  for (final city in cities)
-                    DropdownMenuItem<String>(
-                      value: '${city['id']}',
-                      child: Text('${city['name']}'),
-                    ),
-                ],
-                onChanged: (value) => setState(() {
-                  _cityId = (value ?? '').isEmpty ? null : value;
-                  _placesPage = 1;
-                }),
               ),
-            ),
-            ViewToggle(
+            ],
+            trailing: ViewToggle(
               asTable: _placesAsTable,
               onChanged: (value) => setState(
                 () => _placesView = value ? AbraView.table : AbraView.list,
               ),
             ),
-          ],
-          child: PlacesListBody(
+            onClear: hasPlacesFilters
+                ? () {
+                    _searchPause?.cancel();
+                    setState(() {
+                      _searchCtrl.clear();
+                      _search = '';
+                      _cityId = null;
+                      _placesPage = 1;
+                    });
+                  }
+                : null,
+            chips: <PortalFilterChipData>[
+              if (_search.isNotEmpty) PortalFilterChipData('Search', _search),
+              if (_cityId != null)
+                PortalFilterChipData('City', cityNames[_cityId!] ?? _cityId!),
+            ],
+          ),
+          const SizedBox(height: PortalListLayout.gap),
+          PlacesListBody(
             query: _placesQuery,
             emptyTitle: 'No places yet',
             emptyMessage: 'Ask Abra to add the places you need.',
@@ -883,8 +1029,8 @@ class _PlacesClientManageScreenState
               ],
             ),
           ),
-        ),
-      ],
-    ));
+        ],
+      ),
+    );
   }
 }

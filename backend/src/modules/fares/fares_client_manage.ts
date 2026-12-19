@@ -27,6 +27,7 @@ import { type ExportKind, readable } from '../catalogue-shared/catalogue_export_
 import { RequirePermission } from '../rbac/decorators/require-permission.decorator';
 import {
   type ClientFare,
+  type ClientFarePricingRates,
   type ClientFareView,
   FaresClientManageService,
 } from './fares_client_manage.service';
@@ -81,9 +82,15 @@ export const ClientFareListQuerySchema = z.object({
   pageSize: z.coerce.number().int().positive().max(100).default(50),
 });
 
+export const ClientFarePricingQuerySchema = z.object({
+  routeId: objectIdString.optional(),
+  seatType: z.string().trim().min(1).max(120).optional(),
+});
+
 export class ClientCreateFareDto extends createZodDto(ClientCreateFareSchema) {}
 export class ClientUpdateFareDto extends createZodDto(ClientUpdateFareSchema) {}
 export class ClientFareListQueryDto extends createZodDto(ClientFareListQuerySchema) {}
+export class ClientFarePricingQueryDto extends createZodDto(ClientFarePricingQuerySchema) {}
 export class ClientFareIdParamDto extends createZodDto(z.object({ id: objectIdString })) {}
 
 export const CLIENT_FARES_EXPORT_KIND: ExportKind<ClientFareView> = {
@@ -131,6 +138,19 @@ export class FaresClientController {
     @Query() query: ClientFareListQueryDto,
   ): Promise<PaginatedResult<ClientFareView>> {
     return this.service.list(actor, query);
+  }
+
+  @Get('pricing')
+  @RequirePermission('fares.read')
+  @ApiOperation({
+    summary: 'Real commission, GST and convenience fee rates for fare preview',
+    description: 'Registered before :id. Reads the active commission rule (or default) and Payout & fees settings.',
+  })
+  pricing(
+    @CurrentActor() actor: AuthenticatedUserActor,
+    @Query() query: ClientFarePricingQueryDto,
+  ): Promise<ClientFarePricingRates> {
+    return this.service.pricing(actor, query);
   }
 
   @Get(':id')

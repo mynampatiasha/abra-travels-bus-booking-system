@@ -5,6 +5,7 @@ import { ApiException } from '../../common/errors/api-exception';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
 import { TransactionRunner } from '../../database/transaction-runner.service';
 import { OutboxService } from '../../events/outbox.service';
+import { type DomainEvent } from '../../events/domain-event.types';
 import { confirmationPayload } from '../bookings/booking_confirmation';
 import { BOOKING_MODEL, type BookingRow } from '../bookings/bookings_customer.service';
 import { SeatLocksService } from '../inventory/seat_locks_customer.service';
@@ -234,6 +235,8 @@ export class PaymentsCustomerService {
         'Your seat hold ran out. Please choose your seats again.',
       );
     }
+    // A coupon can cover the whole price: there is nothing for a gateway to take
+    if (booking.amountPaise === 0) return await this.confirmFree(booking, customerId);
     const open = await this.payments
       .findOne({ bookingId: booking._id, status: 'CREATED' })
       .lean<PaymentDoc>()
@@ -257,6 +260,34 @@ export class PaymentsCustomerService {
       status: 'CREATED',
     });
     return await this.orderView(created.toObject() as PaymentDoc);
+  }
+
+  /** Books at once when nothing is owed, through the same confirmation as a paid booking. */
+  private async confirmFree(booking: BookingDoc, customerId: Types.ObjectId): Promise<PaymentOrderView> {
+    const reference = `free_${booking._id.toHexString()}`;
+    const open = await this.payments
+      .findOne({ bookingId: booking._id, status: 'CREATED', gateway: 'free' })
+      .lean<PaymentDoc>()
+      .exec();
+    const payment =
+      open ??
+      ((
+        await this.payments.create({
+          bookingId: booking._id,
+          customerId,
+          gateway: 'free',
+          gatewayOrderId: reference,
+          keyId: 'free',
+          amountPaise: 0,
+          currency: booking.currency,
+          status: 'CREATED',
+        })
+      ).toObject() as PaymentDoc);
+    const result = await this.handlePaid(payment._id, reference);
+    if (result.bookingStatus !== 'CONFIRMED') {
+      throw new ApiException('SEAT_LOCK_EXPIRED', 'Your seat hold ran out. Please choose your seats again.');
+    }
+    return await this.orderView(payment);
   }
 
   // ----- a link for someone else to pay -----
@@ -301,6 +332,58 @@ export class PaymentsCustomerService {
       { $set: { shareLink: { linkId: made.linkId, url: made.url, expiresAt: made.expiresAt } } },
     );
     return view(made);
+  }
+
+  /**
+   * Whether the link shared for a booking has been paid. The webhook normally says so; this asks
+   * the gateway directly, so a booking is confirmed also when the webhook cannot arrive.
+   */
+  async checkShareLink(actor: AuthenticatedUserActor, bookingIdText: string): Promise<PaymentResultView> {
+    const payment = await this.payments
+      .findOne({
+        bookingId: this.objectId(bookingIdText, 'Booking'),
+        customerId: new Types.ObjectId(actor.userId),
+        'shareLink.linkId': { $exists: true },
+      })
+      .sort({ createdAt: -1 })
+      .lean<PaymentDoc>()
+      .exec();
+    if (!payment) throw new ApiException('RESOURCE_NOT_FOUND', 'No payment link for this booking.');
+    if (payment.status === 'CREATED') {
+      const paidId = await this.paidThroughLink(payment);
+      if (paidId) return this.handlePaid(payment._id, paidId);
+    }
+    return this.result(payment._id);
+  }
+
+  /** The gateway's payment id when the link took exactly the amount asked, else nothing. */
+  private async paidThroughLink(payment: PaymentDoc): Promise<string | undefined> {
+    if (!payment.shareLink?.linkId) return undefined;
+    try {
+      const gateway = await this.gateways.current();
+      const { paid } = await gateway.fetchPaymentLink(payment.shareLink.linkId);
+      return paid && paid.amountPaise === payment.amountPaise ? paid.gatewayPaymentId : undefined;
+    } catch (error) {
+      this.logger.warn(
+        { paymentId: payment._id.toHexString(), message: error instanceof Error ? error.message : 'unknown' },
+        'The payment link could not be checked',
+      );
+      return undefined;
+    }
+  }
+
+  /** Nobody may pay a link once its booking is settled. A link that cannot be closed expires by itself. */
+  private async closeShareLink(payment: PaymentDoc): Promise<void> {
+    if (!payment.shareLink?.linkId) return;
+    try {
+      const gateway = await this.gateways.current();
+      await gateway.cancelPaymentLink(payment.shareLink.linkId);
+    } catch (error) {
+      this.logger.warn(
+        { paymentId: payment._id.toHexString(), message: error instanceof Error ? error.message : 'unknown' },
+        'The payment link could not be closed',
+      );
+    }
   }
 
   // ----- webhook -----
@@ -543,6 +626,8 @@ export class PaymentsCustomerService {
         );
       }
     }
+    // Paid in the app: the shared link must not take the money a second time
+    if (payment.shareLink?.linkId) await this.closeShareLink(payment);
     return this.result(paymentId);
   }
 
@@ -595,8 +680,10 @@ export class PaymentsCustomerService {
       });
       return { refundedPaise: already + amountPaise };
     }
+    // Back through the gateway that took the money, never the server's current one: a development
+    // payment must never reach Razorpay, and an unknown gateway is never called (throws instead)
     const sent = await (
-      await this.gateways.current()
+      await this.gateways.forRefund(payment.gateway)
     ).createRefund({
       gatewayPaymentId: payment.gatewayPaymentId,
       amountPaise,
@@ -649,13 +736,59 @@ export class PaymentsCustomerService {
     const payment = await this.payments.findById(paymentId).lean<PaymentDoc>().exec();
     if (!payment) throw new ApiException('RESOURCE_NOT_FOUND', 'Payment not found.');
     if (payment.status === 'CREATED') {
-      await this.payments.updateOne(
-        { _id: paymentId, status: 'CREATED' },
-        { $set: { status: 'FAILED', failureReason: reason.slice(0, 80) } },
-      );
+      // Someone may already have paid the shared link: that money confirms the booking
+      const paidId = await this.paidThroughLink(payment);
+      if (paidId) return this.handlePaid(paymentId, paidId);
+      await this.closeShareLink(payment);
+      // The customer is told in the same transaction that marks the payment failed, once
+      const told = await this.paymentFailedEvent(payment, reason);
+      await this.transactions.run(async (session) => {
+        const failed = await this.payments.findOneAndUpdate(
+          { _id: paymentId, status: 'CREATED' },
+          { $set: { status: 'FAILED', failureReason: reason.slice(0, 80) } },
+          { session },
+        );
+        if (failed && told) await this.outbox.record(told, session);
+      });
       await this.release(payment.bookingId, 'FAILED');
     }
     return this.result(paymentId);
+  }
+
+  /**
+   * The "payment failed" event of a booking: the booking's contact, route and amount with the
+   * reason in plain words. The seats are given back at once, so no hold remains. Never throws: a
+   * failed payment is recorded even when the words cannot be made.
+   */
+  private async paymentFailedEvent(
+    payment: PaymentDoc & { _id: Types.ObjectId },
+    reason: string,
+  ): Promise<DomainEvent | null> {
+    try {
+      const booking = await this.bookings.findById(payment.bookingId).lean<BookingDoc>().exec();
+      if (!booking) return null;
+      const words = /cancel/i.test(reason)
+        ? 'The payment was cancelled.'
+        : /declin/i.test(reason)
+          ? 'The bank declined the payment.'
+          : 'The payment could not be completed.';
+      return {
+        type: 'payment.failed',
+        aggregateType: 'booking',
+        aggregateId: booking._id.toHexString(),
+        payload: {
+          ...(await confirmationPayload(this.connection, booking)),
+          reason: words,
+          holdMinutes: 0,
+        },
+      };
+    } catch (error) {
+      this.logger.warn(
+        { paymentId: payment._id.toHexString(), message: error instanceof Error ? error.message : 'unknown' },
+        'The payment failed message could not be prepared',
+      );
+      return null;
+    }
   }
 
   /**
@@ -720,6 +853,15 @@ export class PaymentsCustomerService {
     let released = 0;
     for (const booking of overdue) {
       try {
+        const shared = await this.payments
+          .findOne({ bookingId: booking._id, status: 'CREATED', 'shareLink.linkId': { $exists: true } })
+          .lean<PaymentDoc>()
+          .exec();
+        const paidId = shared ? await this.paidThroughLink(shared) : undefined;
+        if (shared && paidId) {
+          await this.handlePaid(shared._id, paidId);
+          continue;
+        }
         if (await this.release(booking._id, 'EXPIRED')) released++;
       } catch (error) {
         this.logger.warn(

@@ -84,10 +84,9 @@ final driverCurrentTripProvider = Provider.autoDispose<Map<String, dynamic>?>((r
   // First look for active trip (BOARDING, DEPARTED, IN_TRANSIT, DELAYED)
   final active = trips.where((t) => ['BOARDING', 'DEPARTED', 'IN_TRANSIT', 'DELAYED'].contains(t['status']));
   if (active.isNotEmpty) return active.first;
-  // Otherwise the first scheduled trip
+  // Otherwise the first scheduled trip. An ended or cancelled trip is never "current"
   final scheduled = trips.where((t) => t['status'] == 'SCHEDULED');
-  if (scheduled.isNotEmpty) return scheduled.first;
-  return trips.first;
+  return scheduled.isNotEmpty ? scheduled.first : null;
 });
 
 final driverTripManifestProvider = FutureProvider.autoDispose.family<Map<String, dynamic>, String>((ref, tripId) async {
@@ -140,7 +139,7 @@ class DriverCoreController {
     } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.text(DriverStrings.boardingFailed, <String, Object?>{'error': e})), backgroundColor: const Color(0xFFEF4444)),
+        SnackBar(content: Text(l10n.text(DriverStrings.boardingFailed, <String, Object?>{'error': plainError(l10n, e)})), backgroundColor: const Color(0xFFEF4444)),
       );
     }
   }
@@ -161,7 +160,7 @@ class DriverCoreController {
     } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.text(DriverStrings.tripStartFailed, <String, Object?>{'error': e})), backgroundColor: const Color(0xFFEF4444)),
+        SnackBar(content: Text(l10n.text(DriverStrings.tripStartFailed, <String, Object?>{'error': plainError(l10n, e)})), backgroundColor: const Color(0xFFEF4444)),
       );
     }
   }
@@ -190,7 +189,7 @@ class DriverCoreController {
     } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.text(DriverStrings.delayFailed, <String, Object?>{'error': e})), backgroundColor: const Color(0xFFEF4444)),
+        SnackBar(content: Text(l10n.text(DriverStrings.delayFailed, <String, Object?>{'error': plainError(l10n, e)})), backgroundColor: const Color(0xFFEF4444)),
       );
     }
   }
@@ -211,7 +210,7 @@ class DriverCoreController {
     } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.text(DriverStrings.tripEndFailed, <String, Object?>{'error': e})), backgroundColor: const Color(0xFFEF4444)),
+        SnackBar(content: Text(l10n.text(DriverStrings.tripEndFailed, <String, Object?>{'error': plainError(l10n, e)})), backgroundColor: const Color(0xFFEF4444)),
       );
     }
   }
@@ -242,7 +241,7 @@ class DriverCoreController {
     } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.text(DriverStrings.checkInFailed, <String, Object?>{'error': e})), backgroundColor: const Color(0xFFEF4444)),
+        SnackBar(content: Text(l10n.text(DriverStrings.checkInFailed, <String, Object?>{'error': plainError(l10n, e)})), backgroundColor: const Color(0xFFEF4444)),
       );
     }
   }
@@ -294,7 +293,8 @@ String tripStatusLabel(AbraLocalizations l10n, String status) {
     'BOARDING' => DriverStrings.statusBoardingOpen,
     'IN_TRANSIT' => DriverStrings.statusInTransit,
     'DELAYED' => DriverStrings.statusDelayed,
-    'COMPLETED' => DriverStrings.statusCompleted,
+    // The server's word for an ended trip is ARRIVED
+    'ARRIVED' || 'COMPLETED' => DriverStrings.statusCompleted,
     'CANCELLED' => DriverStrings.statusCancelled,
     _ => null,
   };
@@ -830,6 +830,8 @@ class DriverTripScreen extends ConsumerWidget {
     }
 
     final tripId = trip['id'] as String;
+    // The server takes check-ins only from boarding until the trip ends
+    final canCheckIn = const <String>['BOARDING', 'DEPARTED', 'IN_TRANSIT', 'DELAYED'].contains(trip['status']);
     final manifestAsync = ref.watch(driverTripManifestProvider(tripId));
     // This trip's passengers, its status and the server's tracking view,
     // all at once. The 15-second tracking read goes on as before.
@@ -866,7 +868,7 @@ class DriverTripScreen extends ConsumerWidget {
                 error: (err, _) => Card(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
-                    child: Text(l10n.text(DriverStrings.manifestFailed, <String, Object?>{'error': err})),
+                    child: Text(l10n.text(DriverStrings.manifestFailed, <String, Object?>{'error': plainError(l10n, err)})),
                   ),
                 ),
                 data: (manifestData) {
@@ -894,11 +896,37 @@ class DriverTripScreen extends ConsumerWidget {
                             ),
                             icon: const Icon(Icons.confirmation_number_outlined, size: 18),
                             label: Text(l10n.text(DriverStrings.scanTicket)),
-                            onPressed: () => _showScanTicketSheet(context, ref, tripId),
+                            onPressed: canCheckIn ? () => _showScanTicketSheet(context, ref, tripId) : null,
                           ),
                         ],
                       ),
                       const SizedBox(height: 12),
+
+                      if (trip['status'] == 'SCHEDULED') ...[
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFEF3C7),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                l10n.text(DriverStrings.boardFirst),
+                                style: const TextStyle(color: Color(0xFF92400E), fontWeight: FontWeight.w600, fontSize: 13),
+                              ),
+                              const SizedBox(height: 8),
+                              ElevatedButton.icon(
+                                icon: const Icon(Icons.group_add_rounded, size: 18),
+                                label: Text(l10n.text(DriverStrings.startBoarding)),
+                                onPressed: () => ref.read(driverCoreControllerProvider).startBoarding(context, tripId),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
 
                       if (list.isEmpty)
                         Padding(
@@ -910,7 +938,7 @@ class DriverTripScreen extends ConsumerWidget {
                         )
                       else
                         for (final p in list) ...[
-                          _buildPassengerCard(context, ref, tripId, p as Map<String, dynamic>),
+                          _buildPassengerCard(context, ref, tripId, p as Map<String, dynamic>, canCheckIn),
                           const SizedBox(height: 8),
                         ],
                     ],
@@ -924,7 +952,7 @@ class DriverTripScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildPassengerCard(BuildContext context, WidgetRef ref, String tripId, Map<String, dynamic> p) {
+  Widget _buildPassengerCard(BuildContext context, WidgetRef ref, String tripId, Map<String, dynamic> p, bool canCheckIn) {
     final l10n = AbraLocalizations.of(context);
     final customerName = p['name'] ?? p['passengerName'] ?? p['customerName'] ?? l10n.text(DriverStrings.passengerWord);
     final seatId = p['seatId'] ?? p['seatNumber'] ?? '';
@@ -977,15 +1005,17 @@ class DriverTripScreen extends ConsumerWidget {
                   elevation: 0,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                 ),
-                onPressed: () {
-                  ref.read(driverCoreControllerProvider).checkInPassenger(
-                        context,
-                        tripId,
-                        bookingId,
-                        seatId,
-                        customerName,
-                      );
-                },
+                onPressed: !canCheckIn
+                    ? null
+                    : () {
+                        ref.read(driverCoreControllerProvider).checkInPassenger(
+                              context,
+                              tripId,
+                              bookingId,
+                              seatId,
+                              customerName,
+                            );
+                      },
                 child: Text(l10n.text(DriverStrings.checkIn)),
               ),
           ],

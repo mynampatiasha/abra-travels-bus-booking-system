@@ -4,8 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:shared_permissions/shared_permissions.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
+import '../../shell/admin_refresh_provider.dart';
 import '../dashboard/insights_api.dart' show problemText, rupeesText;
 import 'partners_api.dart';
 
@@ -35,17 +37,16 @@ class _AdminPartnersPageState extends ConsumerState<AdminPartnersPage> {
     _detailVersion++;
   });
 
-  void _say(String text) => ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(text)));
+  void _say(String text, {required AbraToastKind kind}) =>
+      AbraToast.show(context, kind, text);
 
   Future<void> _run(Future<void> Function() call, String done) async {
     try {
       await call();
-      if (mounted) _say(done);
+      if (mounted) _say(done, kind: AbraToastKind.success);
       _reload();
     } on Object catch (error) {
-      if (mounted) _say(problemText(error));
+      if (mounted) _say(problemText(error), kind: AbraToastKind.error);
     }
   }
 
@@ -62,7 +63,12 @@ class _AdminPartnersPageState extends ConsumerState<AdminPartnersPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AdminPageRefreshHook(
+    onRefresh: _reload,
+    child: _refreshable(context),
+  );
+
+  Widget _refreshable(BuildContext context) {
     // The button, partner list and chosen partner scroll together.
     return SingleChildScrollView(
       key: const Key('partnersPageScroll'),
@@ -181,7 +187,9 @@ class _PartnerDetail extends ConsumerStatefulWidget {
 
 class _PartnerDetailState extends ConsumerState<_PartnerDetail> {
   late final String id = _s(widget.partner['id']);
-  late final Future<List<Object>> _data = () {
+  late Future<List<Object>> _data = _fetch();
+
+  Future<List<Object>> _fetch() {
     final api = ref.read(partnersApiProvider);
     return Future.wait<Object>(<Future<Object>>[
       api.keys(id),
@@ -190,7 +198,7 @@ class _PartnerDetailState extends ConsumerState<_PartnerDetail> {
       api.wallet(id),
       api.monitoring(id),
     ]);
-  }();
+  }
 
   PartnersApi get _api => ref.read(partnersApiProvider);
 
@@ -356,7 +364,12 @@ class _PartnerDetailState extends ConsumerState<_PartnerDetail> {
       );
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AdminPageRefreshHook(
+    onRefresh: () => setState(() => _data = _fetch()),
+    child: _refreshable(context),
+  );
+
+  Widget _refreshable(BuildContext context) {
     final p = widget.partner;
     final edit = widget.canEdit;
     return FutureBuilder<List<Object>>(
@@ -649,6 +662,9 @@ class _PartnerDialogState extends State<_PartnerDialog> {
     'useCase': 'How they will use the API',
   };
 
+  /// Fields the server refuses to save empty.
+  static const _required = <String>{'companyName', 'contactName', 'email', 'phone'};
+
   @override
   void dispose() {
     for (final c in _fields.values) {
@@ -663,15 +679,38 @@ class _PartnerDialogState extends State<_PartnerDialog> {
     title: const Text('Add partner'),
     content: SizedBox(
       width: 420,
+      // Each label sits above its box (not on the border), boxes have room
+      // between them and the fields the server needs carry a star.
       child: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          for (final entry in _fields.entries)
+          Text(
+            '* Required',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: AbraSpacing.md),
+          for (final entry in _fields.entries) ...<Widget>[
+            Text(
+              _required.contains(entry.key)
+                  ? '${_labels[entry.key]} *'
+                  : '${_labels[entry.key]} (optional)',
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+            const SizedBox(height: AbraSpacing.xs),
             TextField(
               key: Key('field-${entry.key}'),
               controller: entry.value,
-              decoration: InputDecoration(labelText: _labels[entry.key]),
+              keyboardType: switch (entry.key) {
+                'email' => TextInputType.emailAddress,
+                'phone' => TextInputType.phone,
+                _ => TextInputType.text,
+              },
+              maxLines: entry.key == 'useCase' ? 3 : 1,
+              decoration: const InputDecoration(),
             ),
+            const SizedBox(height: AbraSpacing.lg),
+          ],
         ],
       ),
     ),

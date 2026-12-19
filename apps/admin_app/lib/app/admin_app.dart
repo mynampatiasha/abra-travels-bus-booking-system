@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +7,8 @@ import 'package:shared_permissions/shared_permissions.dart';
 import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
 
+import '../features/portal/portal_choice.dart';
+import '../features/welcome/admin_welcome_back.dart';
 import '../features/welcome/admin_welcome_stats.dart';
 import '../l10n/admin_strings.dart';
 import '../routing/admin_router.dart';
@@ -38,12 +41,15 @@ class _AdminAppState extends ConsumerState<AdminApp> {
         next.level != AccessLevel.signedOut) {
       _signingIn = true;
     }
-    if (next.level == AccessLevel.signedOut) _signingIn = false;
+    if (next.level == AccessLevel.signedOut) {
+      _signingIn = false;
+      ref.read(pendingWelcomeProvider).discard();
+    }
     if (_signingIn && next.level == AccessLevel.granted) {
       _signingIn = false;
       final client = ref.read(appDependenciesProvider).apiClient;
       final canReadDashboard = next.can(PermissionKeys.bookingsRead);
-      _welcomeBack.show(
+      void showWelcome() => _welcomeBack.show(
         name: next.user?.name,
         loadStats: (l10n) => adminWelcomeStats(
           client,
@@ -51,6 +57,13 @@ class _AdminAppState extends ConsumerState<AdminApp> {
           canReadDashboard: canReadDashboard,
         ),
       );
+      // One admin sign-in: the account choice comes first; the greeting follows
+      // the choice of Abra Travels (see ChooseSystemScreen).
+      if (ref.read(portalChoicePendingProvider)) {
+        ref.read(pendingWelcomeProvider).hold(showWelcome);
+      } else {
+        showWelcome();
+      }
     }
   }
 
@@ -87,10 +100,16 @@ class _AdminAppState extends ConsumerState<AdminApp> {
           ),
           ...GlobalMaterialLocalizations.delegates,
         ],
-        onGenerateTitle: (context) =>
-            AbraLocalizations.of(context).text(AdminStrings.appName),
+        onGenerateTitle: (context) => kIsWeb
+            ? 'Workspace - Abra Travels'
+            : AbraLocalizations.of(context).text(AdminStrings.appName),
         builder: (context, child) => AbraWelcomeBackHost(
           controller: _welcomeBack,
+          screen: (name, loadStats, onDone) => AdminWelcomeBack(
+            name: name,
+            loadStats: loadStats,
+            onDone: onDone,
+          ),
           child: child ?? const SizedBox.shrink(),
         ),
       ),

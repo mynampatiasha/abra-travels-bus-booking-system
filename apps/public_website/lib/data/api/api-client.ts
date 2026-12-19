@@ -1,3 +1,4 @@
+import { textFor } from '../../text';
 import {
   CityView,
   PopularRouteView,
@@ -122,7 +123,7 @@ export class ApiClient implements AbraPublicApi {
     return Array.isArray(data) ? data : [];
   }
 
-  async routePage(fromSlug: string, toSlug: string): Promise<RoutePageView | null> {
+  async routePage(fromSlug: string, toSlug: string, locale = 'en'): Promise<RoutePageView | null> {
     const slug = `${fromSlug}-to-${toSlug}`;
     const route = await this.fetchApi<PopularRouteView>(`/popular-routes/${encodeURIComponent(slug)}`, 60);
     if (!route) return null;
@@ -138,32 +139,34 @@ export class ApiClient implements AbraPublicApi {
       for (const p of list) if (!seen.has(p.name)) seen.set(p.name, { id: p.id, name: p.name, type });
       return [...seen.values()];
     };
+    const tx = textFor(locale);
+    const ends = { from: route.origin, to: route.destination };
     const faqs: RouteFaqView[] = [];
     if (route.durationHours !== null) {
       faqs.push({
-        question: `How long does the bus from ${route.origin} to ${route.destination} take?`,
-        answer: `About ${route.durationHours} hours on the fastest scheduled route.`,
+        question: tx('How long does the bus from {from} to {to} take?', ends),
+        answer: tx('About {hours} hours on the fastest scheduled route.', { hours: String(route.durationHours) }),
       });
     }
     faqs.push({
-      question: `How many buses run from ${route.origin} to ${route.destination} this week?`,
+      question: tx('How many buses run from {from} to {to} this week?', ends),
       answer:
         route.busesThisWeek > 0
-          ? `${route.busesThisWeek} buses are open for booking in the next 7 days.`
-          : 'No buses are open for booking in the next 7 days yet.',
+          ? tx('{count} buses are open for booking in the next 7 days.', { count: String(route.busesThisWeek) })
+          : tx('No buses are open for booking in the next 7 days yet.'),
     });
     if (route.minFarePaise !== null) {
       faqs.push({
-        question: 'What is the lowest fare?',
-        answer: `Seats start from Rs ${Math.round(route.minFarePaise / 100)} this week (taxes and fees are shown before you pay).`,
+        question: tx('What is the lowest fare?'),
+        answer: tx('Seats start from Rs {amount} this week (taxes and fees are shown before you pay).', { amount: String(Math.round(route.minFarePaise / 100)) }),
       });
     }
     const first = upcomingTrips[0];
     if (first) {
       const time = new Date(first.departureAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
       faqs.push({
-        question: `When is the earliest bus on ${first.travelDate}?`,
-        answer: `${first.operator.name} leaves at ${time}.`,
+        question: tx('When is the earliest bus on {date}?', { date: first.travelDate }),
+        answer: tx('{operator} leaves at {time}.', { operator: first.operator.name, time }),
       });
     }
 
@@ -222,6 +225,15 @@ export class ApiClient implements AbraPublicApi {
 
   async contentPage(key: string): Promise<PublicPageView | null> {
     return this.fetchApi<PublicPageView>(`/content/pages/${encodeURIComponent(key)}`, 60);
+  }
+
+  /** The refund slabs bookings are sold under today; none when the backend has none. */
+  async refundSlabs(): Promise<Array<{ hoursBefore: number; refundPct: number }>> {
+    const data = await this.fetchApi<{ slabs?: Array<{ hoursBefore: number; refundPct: number }> }>(
+      '/content/cancellation-policy',
+      60,
+    );
+    return Array.isArray(data?.slabs) ? data.slabs : [];
   }
 
   async contact(): Promise<ContactView> {

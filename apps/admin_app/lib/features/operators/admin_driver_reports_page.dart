@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import '../../shell/admin_refresh_provider.dart';
@@ -6,11 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_core/shared_core.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_permissions/shared_permissions.dart';
-import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
-import '../../l10n/admin_strings.dart';
 import '../../core/browser_files.dart';
 
 /// Driver reports (Abra admin side): the system numbers are frozen when the driver sends, the owner approves or sends back.
@@ -161,15 +160,20 @@ class _State extends ConsumerState<AdminDriverReportsPage> {
         _reload();
       });
 
-  void _say(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _say(String text, {required AbraToastKind kind}) =>
+      AbraToast.show(context, kind, text);
 
   Future<void> _export() async {
     try {
       final bytes = await _api.export(_filters);
-      downloadBytesFile('driver-reports.csv', Uint8List.fromList(bytes), mimeType: 'text/csv');
-      _say('Export downloaded.');
+      downloadBytesFile(
+        AbraExcel.fileName('driver-reports'),
+        AbraExcel.fromCsv(utf8.decode(bytes, allowMalformed: true)),
+        mimeType: AbraExcel.mimeType,
+      );
+      _say('Export downloaded.', kind: AbraToastKind.success);
     } catch (e) {
-      _say(_failure(e));
+      _say(_failure(e), kind: AbraToastKind.error);
     }
   }
 
@@ -181,9 +185,9 @@ class _State extends ConsumerState<AdminDriverReportsPage> {
         'reportType': '${m['reportType']}',
         'period': '${m['period'] ?? '${m['due']}'.split(' ').first}',
       });
-      _say('The operator has been told.');
+      _say('The operator has been told.', kind: AbraToastKind.success);
     } catch (e) {
-      _say(_failure(e));
+      _say(_failure(e), kind: AbraToastKind.error);
     }
   }
 
@@ -198,32 +202,9 @@ class _State extends ConsumerState<AdminDriverReportsPage> {
         builder: (_) => _ReportDialog(report: report, canReview: ref.read(accessProvider).can(PermissionKeys.driverReportsManage) && false, onApprove: null, onReturn: null),
       );
     } catch (e) {
-      _say(_failure(e));
+      _say(_failure(e), kind: AbraToastKind.error);
     }
   }
-
-  Widget _card(String key, String title, Object? value, Color color, VoidCallback onTap, bool selected) => Expanded(
-        child: Card(
-          key: Key('card-$key'),
-          elevation: selected ? 2 : 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(color: selected ? color : const Color(0xFFE2E8F0), width: selected ? 2 : 1),
-          ),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('$value', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: color)),
-                const SizedBox(height: 4),
-                Text(title, style: const TextStyle(color: AbraColors.textSecondary, fontSize: 13)),
-              ]),
-            ),
-          ),
-        ),
-      );
 
   Widget _chip(String status) {
     final color = _statusColors[status] ?? AbraColors.textSecondary;
@@ -265,70 +246,119 @@ class _State extends ConsumerState<AdminDriverReportsPage> {
       for (final r in _everyone) '${r['typeId']}': '${r['typeName']}',
     };
     return AdminPageRefreshHook(
-      onRefresh: _reload,
+      onRefresh: () => setState(_reload),
       child: SingleChildScrollView(
       padding: const EdgeInsets.all(24),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Expanded(
-            child: Text(
-              AbraLocalizations.of(context).text(AdminStrings.drvReportsPageSubtitle),
-              style: const TextStyle(color: AbraColors.textSecondary),
-            ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        AbraFilterBar(
+          filters: [
+            if (_view == _View.reports) ...[
+              AbraFilterSearch(
+                fieldKey: const Key('filter-search'),
+                controller: _search,
+                hint: 'Driver or report…',
+                onChanged: (_) {},
+                onSubmitted: (v) => _setFilters(_filters.copyWith(q: v)),
+              ),
+              AbraFilterDropdown<String>(
+                fieldKey: const Key('filter-status'),
+                label: 'Status',
+                value: _filters.status == 'ALL' ? '' : _filters.status,
+                width: 190,
+                items: <String?, String>{'': 'All statuses', ..._statusWords},
+                onChanged: (v) => _setFilters(_filters.copyWith(status: (v == null || v.isEmpty) ? 'ALL' : v)),
+              ),
+              AbraFilterDropdown<String>(
+                fieldKey: const Key('filter-report'),
+                label: 'Report',
+                value: _filters.typeId == 'ALL' ? '' : _filters.typeId,
+                width: 190,
+                items: <String?, String>{'': 'All reports', ...types},
+                onChanged: (v) => _setFilters(_filters.copyWith(typeId: (v == null || v.isEmpty) ? 'ALL' : v)),
+              ),
+              AbraFilterDropdown<String>(
+                fieldKey: const Key('filter-driver'),
+                label: 'Driver',
+                value: _filters.driverId == 'ALL' ? '' : _filters.driverId,
+                width: 190,
+                items: <String?, String>{'': 'All drivers', ...drivers},
+                onChanged: (v) => _setFilters(_filters.copyWith(driverId: (v == null || v.isEmpty) ? 'ALL' : v)),
+              ),
+            ],
+          ],
+          onClear: (_filters != const ReportFilters() || _view != _View.reports)
+              ? () {
+                  _search.clear();
+                  _setFilters(const ReportFilters());
+                }
+              : null,
+          actions: [
+            if (canExport)
+              AbraBarButton.export(
+                key: const Key('export-csv'),
+                onPressed: _export,
+              ),
+          ],
+          chips: AbraFilterChips(
+            chips: [
+              if (_filters.q.trim().isNotEmpty) AbraFilterChipData('Search', _filters.q.trim()),
+              if (_filters.status != 'ALL') AbraFilterChipData('Status', _statusWords[_filters.status] ?? _filters.status),
+              if (_filters.typeId != 'ALL') AbraFilterChipData('Report', types[_filters.typeId] ?? _filters.typeId),
+              if (_filters.driverId != 'ALL') AbraFilterChipData('Driver', drivers[_filters.driverId] ?? _filters.driverId),
+            ],
           ),
-          if (canExport)
-            OutlinedButton.icon(
-              key: const Key('export-csv'),
-              icon: const Icon(Icons.download, size: 18),
-              label: const Text('Export CSV'),
-              onPressed: _export,
-            ),
-        ]),
+        ),
         const SizedBox(height: 16),
         _async<Map<String, dynamic>>(
           _stats,
-          (s) => Row(children: [
-            _card('late', 'Due or late', s['dueOrLate'], const Color(0xFFDC2626), () => setState(() {
-                  _view = _View.missing;
-                  _missing = _api.missing();
-                }), _view == _View.missing),
-            const SizedBox(width: 12),
-            _card('waiting', 'Waiting for review', s['waitingReview'], const Color(0xFFD97706), () => _setFilters(_filters.copyWith(status: 'SUBMITTED')), _view == _View.reports && _filters.status == 'SUBMITTED'),
-            const SizedBox(width: 12),
-            _card('returned', 'Sent back', s['sentBack'], const Color(0xFF7C3AED), () => _setFilters(_filters.copyWith(status: 'RETURNED')), _view == _View.reports && _filters.status == 'RETURNED'),
-            const SizedBox(width: 12),
-            _card('checks', 'Trips past a failed check', s['tripsPastFailedCheck'], const Color(0xFF0F766E), () => setState(() {
-                  _view = _View.checks;
-                  _checkResult = 'OVERRIDDEN';
-                  _checks = _api.checks(result: 'OVERRIDDEN');
-                }), _view == _View.checks),
+          (s) => AbraSummaryCards(cards: [
+            AbraSummaryCard(
+              key: const Key('card-late'),
+              icon: Icons.warning_amber_rounded,
+              value: '${s['dueOrLate'] ?? '-'}',
+              label: 'Due or late',
+              tone: AbraCardTone.amber,
+              selected: _view == _View.missing,
+              onTap: () => setState(() {
+                _view = _View.missing;
+                _missing = _api.missing();
+              }),
+            ),
+            AbraSummaryCard(
+              key: const Key('card-waiting'),
+              icon: Icons.hourglass_bottom,
+              value: '${s['waitingReview'] ?? '-'}',
+              label: 'Waiting for review',
+              tone: AbraCardTone.blue,
+              selected: _view == _View.reports && _filters.status == 'SUBMITTED',
+              onTap: () => _setFilters(_filters.copyWith(status: 'SUBMITTED')),
+            ),
+            AbraSummaryCard(
+              key: const Key('card-returned'),
+              icon: Icons.reply,
+              value: '${s['sentBack'] ?? '-'}',
+              label: 'Sent back',
+              tone: AbraCardTone.violet,
+              selected: _view == _View.reports && _filters.status == 'RETURNED',
+              onTap: () => _setFilters(_filters.copyWith(status: 'RETURNED')),
+            ),
+            AbraSummaryCard(
+              key: const Key('card-checks'),
+              icon: Icons.fact_check_outlined,
+              value: '${s['tripsPastFailedCheck'] ?? '-'}',
+              label: 'Trips past a failed check',
+              tone: AbraCardTone.green,
+              selected: _view == _View.checks,
+              onTap: () => setState(() {
+                _view = _View.checks;
+                _checkResult = 'OVERRIDDEN';
+                _checks = _api.checks(result: 'OVERRIDDEN');
+              }),
+            ),
           ]),
         ),
         const SizedBox(height: 16),
         if (_view == _View.reports) ...[
-          Wrap(spacing: 12, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            SizedBox(
-              width: 260,
-              child: TextField(
-                key: const Key('filter-search'),
-                controller: _search,
-                decoration: const InputDecoration(labelText: 'Driver or report', prefixIcon: Icon(Icons.search), border: OutlineInputBorder(), isDense: true),
-                onSubmitted: (v) => _setFilters(_filters.copyWith(q: v)),
-              ),
-            ),
-            _drop('filter-status', 'Status', _filters.status, <String, String>{'ALL': 'All', ..._statusWords}, (v) => _setFilters(_filters.copyWith(status: v))),
-            _drop('filter-report', 'Report', _filters.typeId, <String, String>{'ALL': 'All', ...types}, (v) => _setFilters(_filters.copyWith(typeId: v))),
-            _drop('filter-driver', 'Driver', _filters.driverId, <String, String>{'ALL': 'All', ...drivers}, (v) => _setFilters(_filters.copyWith(driverId: v))),
-            if (_filters != const ReportFilters())
-              TextButton(
-                onPressed: () {
-                  _search.clear();
-                  _setFilters(const ReportFilters());
-                },
-                child: const Text('Clear filters'),
-              ),
-          ]),
-          const SizedBox(height: 12),
           _async<List<Map<String, dynamic>>>(_reports, (rows) {
             if (rows.isEmpty) {
               return const Padding(padding: EdgeInsets.all(24), child: Text('No reports match.'));
@@ -389,23 +419,6 @@ class _State extends ConsumerState<AdminDriverReportsPage> {
           }),
       ]),
     ));
-  }
-
-  Widget _drop(String key, String label, String value, Map<String, String> options, ValueChanged<String> onChanged) {
-    final safe = options.containsKey(value) ? value : 'ALL';
-    return SizedBox(
-      width: 200,
-      child: DropdownButtonFormField<String>(
-        key: Key(key),
-        initialValue: safe,
-        isExpanded: true,
-        decoration: InputDecoration(labelText: label, border: const OutlineInputBorder(), isDense: true),
-        items: [for (final e in options.entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
-        onChanged: (v) {
-          if (v != null) onChanged(v);
-        },
-      ),
-    );
   }
 }
 

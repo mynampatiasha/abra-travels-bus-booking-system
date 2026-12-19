@@ -1,3 +1,4 @@
+import { textFor } from '../lib/text';
 import Link from 'next/link';
 import { getPublicApiClient } from '../lib/abra-public-api-client';
 import { Icon } from '../components/icon';
@@ -9,6 +10,7 @@ interface GuidesListViewProps {
 }
 
 export async function GuidesListView({ locale = 'en' }: GuidesListViewProps) {
+  const tx = textFor(locale);
   const api = getPublicApiClient();
   const guides = await api.guides();
 
@@ -25,13 +27,13 @@ export async function GuidesListView({ locale = 'en' }: GuidesListViewProps) {
   const categoryLabel = (cat: string) => {
     switch (cat) {
       case 'pilgrimage':
-        return 'Pilgrimage';
+        return tx('Pilgrimage');
       case 'commute':
-        return 'Daily Commute';
+        return tx('Daily Commute');
       case 'weekend-getaway':
-        return 'Weekend Getaway';
+        return tx('Weekend Getaway');
       default:
-        return 'Travel Guide';
+        return tx('Travel Guide');
     }
   };
 
@@ -42,13 +44,19 @@ export async function GuidesListView({ locale = 'en' }: GuidesListViewProps) {
       <section>
         <div className="w">
           <div className="crumb">
-            <Link href={getLocalizedHref('/')}>Home</Link> / Travel Guides
+            <Link href={getLocalizedHref('/')}>{tx('Home')}</Link> / {tx('Travel Guides')}
           </div>
 
-          <h2>Travel guides & tips</h2>
+          <h2>{tx('Travel guides & tips')}</h2>
           <p className="lead">
-            Curated highway guides, temple pilgrimage tips, and interstate bus travel recommendations across South India.
+            {tx('Curated highway guides, temple pilgrimage tips, and interstate bus travel recommendations across South India.')}
           </p>
+
+          {guides.length === 0 && (
+            <div className="c">
+              <p className="m">{tx('No travel guides are published yet.')}</p>
+            </div>
+          )}
 
           <div className="g3" style={{ marginTop: '24px' }}>
             {guides.map((g) => (
@@ -66,7 +74,7 @@ export async function GuidesListView({ locale = 'en' }: GuidesListViewProps) {
                   >
                     {categoryLabel(g.category)}
                   </span>
-                  <span className="sm m">{g.readingTimeMinutes} min read</span>
+                  <span className="sm m">{tx('{count} min read', { count: String(g.readingTimeMinutes) })}</span>
                 </div>
 
                 <h3 style={{ fontSize: '18px', fontWeight: 700, marginBottom: '8px', lineHeight: 1.3 }}>
@@ -91,7 +99,7 @@ export async function GuidesListView({ locale = 'en' }: GuidesListViewProps) {
                       fontSize: '14px',
                     }}
                   >
-                    Read guide <Icon name="chevR" size={14} />
+                    {tx('Read guide')} <Icon name="chevR" size={14} />
                   </Link>
                 </div>
               </article>

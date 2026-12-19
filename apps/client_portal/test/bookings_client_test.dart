@@ -39,8 +39,14 @@ FakeBackend withBookings({List<Object?>? items, Persona? persona, String detailS
   final backend = FakeBackend(persona ?? Persona.owner);
   backend.overrides['GET client/bookings/summary'] = (_) => FakeResponse.ok(<String, Object?>{
     'total': 3,
-    'confirmed': 2,
+    'upcoming': 2,
+    'completed': 0,
+    'partCancelled': 0,
     'cancelled': 1,
+    'confirmed': 2,
+    'paidPaise': 377300,
+    'refundedPaise': 0,
+    'netPaidPaise': 377300,
     'confirmedAmountPaise': 377300,
   });
   backend.overrides['GET client/bookings'] = (_) => paged(items ?? <Object?>[bookingJson(), bookingJson(id: 'b2', pnr: 'ABR2222222', status: 'CANCELLED', name: 'Nikhil')]);
@@ -89,8 +95,8 @@ void main() {
       await open(tester, PortalRoutes.bookings);
 
       expect(find.text('Bookings'), findsWidgets);
-      expect(find.text('Confirmed'), findsWidgets);
-      expect(find.text('Paid by customers'), findsOneWidget);
+      expect(find.text('Upcoming'), findsWidgets);
+      expect(find.text('Paid, after refunds'), findsOneWidget);
       expect(find.text('₹3,773'), findsOneWidget);
       expect(find.text('ABR7K2M9QX'), findsOneWidget);
       expect(find.text('Nikhil'), findsOneWidget);
@@ -116,7 +122,7 @@ void main() {
       expect(find.text('Ameerpet Metro'), findsOneWidget);
       expect(find.textContaining('Asha Rao, 31'), findsOneWidget);
       expect(find.text('₹1,886.50'), findsWidgets);
-      expect(find.text('Total paid'), findsOneWidget);
+      expect(find.text('Customer paid'), findsOneWidget);
     });
   });
 
@@ -168,7 +174,8 @@ void main() {
       final sent = app.requestsTo('client/bookings/b1/cancel', 'POST');
       expect(sent, hasLength(1));
       expect(sent.single.body, <String, Object?>{'seatIds': <Object?>['2'], 'reason': 'Bus breakdown'});
-      expect(find.textContaining('Booking cancelled. Refund of ₹943.25 started'), findsOneWidget);
+      expect(find.text('Booking cancelled.'), findsOneWidget);
+      expect(find.textContaining('Refund of ₹943.25 started'), findsOneWidget);
     });
 
     testWidgets("shows the server's reason when it refuses (the bus has left)", (tester) async {

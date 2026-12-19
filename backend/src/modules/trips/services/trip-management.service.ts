@@ -2,7 +2,7 @@ import { Injectable, Optional } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import { type ClientSession, type Connection, Types } from 'mongoose';
 import { OutboxService } from '../../../events/outbox.service';
-import { recordTripEvent } from '../../partner-webhooks/trip_webhook_events';
+import { recordTripEvent, recordTripPeopleEvent } from '../../partner-webhooks/trip_webhook_events';
 import { ApiException } from '../../../common/errors/api-exception';
 import { formatIndiaDayTime } from '../../../common/format/india-time';
 import { type ClientRequestInfo } from '../../../common/http/client-request-info';
@@ -294,6 +294,10 @@ export class TripManagementService {
         undefined,
         // Guards against two publish requests at once
         { status: 'DRAFT' },
+        async (saved, session) => {
+          if (!this.outbox) return;
+          await recordTripPeopleEvent(this.outbox, this.connection, 'trip.published', saved._id, session);
+        },
       ),
     );
   }

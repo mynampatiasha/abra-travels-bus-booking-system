@@ -30,7 +30,7 @@ export async function generateMetadata(props: PageProps): Promise<Metadata> {
 
     return buildPageMetadata({
       title: `Bus tickets from ${cityName}`,
-      description: `Book bus tickets from ${cityName} to major destinations across South India. Check timetables, boarding stops, and operator ratings.`,
+      description: `Book bus tickets from ${cityName} to major destinations across South India. Check routes and fares.`,
       path: `/bus-tickets/${slug}`,
       locale: 'en',
     });

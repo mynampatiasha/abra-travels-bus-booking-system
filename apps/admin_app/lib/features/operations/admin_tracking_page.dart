@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/providers.dart';
@@ -192,8 +193,11 @@ class _AdminTrackingPageState extends ConsumerState<AdminTrackingPage> {
           else if (shown.isNotEmpty) ...[
             LayoutBuilder(
               builder: (context, constraints) {
+                // Phones: a shorter map, so there is always page around it
+                // to swipe (the map itself moves with two fingers there).
+                final phone = MediaQuery.sizeOf(context).width < 600;
                 final map = SizedBox(
-                  height: 480,
+                  height: phone ? 360 : 480,
                   child: Card(
                     clipBehavior: Clip.antiAlias,
                     child: LiveBusesMap(
@@ -209,9 +213,15 @@ class _AdminTrackingPageState extends ConsumerState<AdminTrackingPage> {
                     children: [for (final trip in shown) _tile(trip, trip == selected)],
                   ),
                 );
+                // Narrow screens: the buses go under the map as part of the
+                // page. A 480 px list scrolling on its own inside the page
+                // caught the finger, so the page could not go back up.
                 return constraints.maxWidth > 800
                     ? Row(children: [Expanded(flex: 3, child: map), Expanded(flex: 2, child: list)])
-                    : Column(children: [map, list]);
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [map, for (final trip in shown) _tile(trip, trip == selected)],
+                      );
               },
             ),
             if (selected != null) _detail(selected),
@@ -227,8 +237,10 @@ class _AdminTrackingPageState extends ConsumerState<AdminTrackingPage> {
       opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {}
     if (!opened && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(uri.scheme == 'tel' ? 'Dial ${uri.path} from your phone.' : 'Could not open the link.')),
+      AbraToast.show(
+        context,
+        uri.scheme == 'tel' ? AbraToastKind.info : AbraToastKind.error,
+        uri.scheme == 'tel' ? 'Dial ${uri.path} from your phone.' : 'Could not open the link.',
       );
     }
   }

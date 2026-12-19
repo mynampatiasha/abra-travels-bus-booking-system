@@ -15,7 +15,8 @@ import '../../app/providers.dart';
 import '../../core/async_value_view.dart';
 import '../../core/browser_files.dart';
 import '../../core/widgets/portal_kpi_card.dart';
-import '../../core/widgets/portal_section_title.dart';
+import '../../core/widgets/portal_filter_bar.dart';
+import '../../core/widgets/portal_table_style.dart';
 import '../../core/widgets/portal_status_chip.dart';
 import '../../l10n/portal_strings.dart';
 
@@ -299,6 +300,12 @@ class CrewClientManageScreen extends ConsumerStatefulWidget {
 class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen> {
   String _roleFilter = 'ALL';
   String _statusFilter = 'ALL';
+
+  /// ALL, SOON (licence ends within 30 days) or EXPIRED. Applied here, on the
+  /// list the server sent, and only offered while that list is the whole of
+  /// it (fewer than [_fullListBelow] people).
+  String _licenceFilter = 'ALL';
+  static const _fullListBelow = 100;
   // The viewer's Table/List choice; null until they pick one (then the width decides)
   AbraView? _shown;
   final _searchCtrl = TextEditingController();
@@ -316,27 +323,44 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
   }
 
   void _exportCsv(List<ClientCrewItem> items) {
-    final buffer = StringBuffer();
-    buffer.writeln('Name,Phone,Role,Licence,Licence Expiry,Badge,Documents,Trips in 7 Days,Status');
-    for (final c in items) {
-      String q(String v) => '"${v.replaceAll('"', '""')}"';
-      buffer.writeln([
-        q(c.name),
-        q(c.phone),
-        q(c.role),
-        q(c.licenseNumber ?? ''),
-        q(c.licenseExpiryDate ?? ''),
-        q(c.badgeNumber ?? ''),
-        q('${c.documentsCount}'),
-        q('${c.tripsCount7Days}'),
-        q(c.status),
-      ].join(','));
-    }
-    final stamp = DateTime.now().toIso8601String().substring(0, 10);
-    downloadTextFile('crew_$stamp.csv', buffer.toString());
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('The file is ready.')),
+    final bytes = AbraExcel.build(
+      sheetName: 'Crew',
+      header: const <String>[
+        'Name',
+        'Phone',
+        'Role',
+        'Licence',
+        'Licence Expiry',
+        'Badge',
+        'Documents',
+        'Trips in 7 Days',
+        'Status',
+      ],
+      types: const <int, AbraExcelType>{
+        1: AbraExcelType.text,
+        3: AbraExcelType.text,
+        4: AbraExcelType.date,
+        5: AbraExcelType.text,
+        6: AbraExcelType.number,
+        7: AbraExcelType.number,
+      },
+      rows: <List<Object?>>[
+        for (final c in items)
+          <Object?>[
+            c.name,
+            c.phone,
+            c.role,
+            c.licenseNumber ?? '',
+            c.licenseExpiryDate ?? '',
+            c.badgeNumber ?? '',
+            c.documentsCount,
+            c.tripsCount7Days,
+            c.status,
+          ],
+      ],
     );
+    downloadBytesFile(AbraExcel.fileName('crew'), bytes, AbraExcel.mimeType);
+    AbraToast.success(context, 'The file is ready.');
   }
 
   @override
@@ -348,24 +372,12 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
         final isNarrow = constraints.maxWidth < 850;
 
         return SingleChildScrollView(
-          padding: EdgeInsets.all(isNarrow ? AbraSpacing.lg : AbraSpacing.xxl),
+          padding: PortalListLayout.padding(context),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              PortalSectionTitle(
-                title: 'Drivers and crew',
-                subtitle: 'Drivers sign in to the driver app with their phone number.',
-                breadcrumbs: const ['Fleet', 'Drivers and crew'],
-                actions: [
-                  FilledButton.icon(
-                    icon: const Icon(Icons.add, size: 16),
-                    label: const Text('Add person'),
-                    style: FilledButton.styleFrom(backgroundColor: AbraColors.blue),
-                    onPressed: () => _showAddCrewDialog(context),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AbraSpacing.xl),
+              _filterBar(crewAsync.value?.$1, isNarrow),
+              const SizedBox(height: PortalListLayout.gap),
               crewAsync.when(
                 loading: () => const Center(
                   child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator()),
@@ -390,8 +402,8 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _kpiCards(kpis, isNarrow),
-                      const SizedBox(height: AbraSpacing.xl),
-                      _tableCard(context, crewList, isNarrow),
+                      const SizedBox(height: PortalListLayout.gap),
+                      _tableCard(context, _shownRows(crewList), isNarrow),
                     ],
                   );
                 },
@@ -403,147 +415,161 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
     );
   }
 
+  /// The four numbers, counted by the server over all the crew.
   Widget _kpiCards(ClientCrewKpisData kpis, bool isNarrow) {
-    final cards = <Widget>[
-      PortalKpiCard(icon: Icons.people, value: '${kpis.totalDrivers}', label: 'Drivers', iconColor: AbraColors.blue),
-      PortalKpiCard(
-        icon: Icons.check_circle_outline,
-        value: '${kpis.totalActive}',
-        label: 'Active',
-        iconColor: AbraColors.teal,
-      ),
-      PortalKpiCard(
-        icon: Icons.pause_circle_outline,
-        value: '${kpis.totalOnLeave}',
-        label: 'On leave',
-        iconColor: AbraColors.orange,
-      ),
-      PortalKpiCard(
-        icon: Icons.description_outlined,
-        value: '${kpis.expiringLicences30Days}',
-        label: 'Licences expiring in 30 days',
-        iconColor: AbraColors.danger,
-      ),
-    ];
-    if (isNarrow) {
-      return Column(
-        children: [
-          Row(children: [Expanded(child: cards[0]), const SizedBox(width: AbraSpacing.md), Expanded(child: cards[1])]),
-          const SizedBox(height: AbraSpacing.md),
-          Row(children: [Expanded(child: cards[2]), const SizedBox(width: AbraSpacing.md), Expanded(child: cards[3])]),
-        ],
-      );
-    }
-    return Row(
-      children: [
-        for (var i = 0; i < cards.length; i++) ...[
-          if (i > 0) const SizedBox(width: AbraSpacing.md),
-          Expanded(child: cards[i]),
-        ],
+    return PortalKpiRow(
+      cards: [
+        PortalKpiCard(icon: Icons.people, value: '${kpis.totalDrivers}', label: 'Captains', tone: PortalKpiTone.blue),
+        PortalKpiCard(
+          icon: Icons.check_circle_outline,
+          value: '${kpis.totalActive}',
+          label: 'Active',
+          tone: PortalKpiTone.green,
+        ),
+        PortalKpiCard(
+          icon: Icons.pause_circle_outline,
+          value: '${kpis.totalOnLeave}',
+          label: 'On leave',
+          tone: PortalKpiTone.amber,
+        ),
+        PortalKpiCard(
+          icon: Icons.description_outlined,
+          value: '${kpis.expiringLicences30Days}',
+          label: 'Licences expiring in 30 days',
+          tone: PortalKpiTone.violet,
+        ),
       ],
     );
   }
 
-  Widget _filterBar(List<ClientCrewItem> crewList, bool isNarrow) {
-    InputDecoration deco(String label) => InputDecoration(
-          labelText: label,
-          isDense: true,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-        );
-    return Padding(
-      padding: const EdgeInsets.all(AbraSpacing.md),
-      child: Wrap(
-        spacing: 12,
-        runSpacing: 12,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          SizedBox(
-            width: isNarrow ? double.infinity : 240,
-            child: TextField(
-              controller: _searchCtrl,
-              decoration: deco('Search').copyWith(
-                hintText: 'Search',
-                prefixIcon: const Icon(Icons.search, size: 18),
-              ),
-              onSubmitted: (_) => setState(() {}),
-            ),
-          ),
-          SizedBox(
-            width: isNarrow ? double.infinity : 150,
-            child: DropdownButtonFormField<String>(
-              isExpanded: true,
-              initialValue: _roleFilter,
-              decoration: deco('Role'),
-              items: const [
-                DropdownMenuItem(value: 'ALL', child: Text('All')),
-                DropdownMenuItem(value: 'DRIVER', child: Text('Driver')),
-                DropdownMenuItem(value: 'CONDUCTOR', child: Text('Conductor')),
-                DropdownMenuItem(value: 'MANAGER', child: Text('Manager')),
-              ],
-              onChanged: (val) => setState(() => _roleFilter = val ?? 'ALL'),
-            ),
-          ),
-          SizedBox(
-            width: isNarrow ? double.infinity : 150,
-            child: DropdownButtonFormField<String>(
-              isExpanded: true,
-              initialValue: _statusFilter,
-              decoration: deco('Status'),
-              items: const [
-                DropdownMenuItem(value: 'ALL', child: Text('All')),
-                DropdownMenuItem(value: 'ACTIVE', child: Text('Active')),
-                DropdownMenuItem(value: 'ON_LEAVE', child: Text('On leave')),
-                DropdownMenuItem(value: 'INACTIVE', child: Text('Inactive')),
-              ],
-              onChanged: (val) => setState(() => _statusFilter = val ?? 'ALL'),
-            ),
-          ),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.close, size: 16),
-            label: const Text('Clear'),
-            onPressed: () => setState(() {
-              _searchCtrl.clear();
-              _roleFilter = 'ALL';
-              _statusFilter = 'ALL';
-            }),
-          ),
-          FilledButton.icon(
-            icon: const Icon(Icons.file_upload_outlined, size: 16),
-            label: const Text('Import'),
-            style: FilledButton.styleFrom(backgroundColor: AbraColors.blue),
-            onPressed: () => _showImportDialog(context),
-          ),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.download, size: 16),
-            label: const Text('Export CSV'),
-            onPressed: () => _exportCsv(crewList),
-          ),
-          AbraViewSwitch(
-            key: const Key('crewViewSwitch'),
-            view: AbraViewSwitch.resolveFor(context, _shown),
-            onChanged: (v) => setState(() => _shown = v),
-          ),
-        ],
+  /// Whether the server sent everyone (so a filter applied here is right).
+  bool _isWholeList(List<ClientCrewItem>? crewList) =>
+      crewList != null && crewList.length < _fullListBelow;
+
+  /// The people the table shows: the server's list, then the licence filter
+  /// when the list is the whole crew.
+  List<ClientCrewItem> _shownRows(List<ClientCrewItem> crewList) {
+    if (_licenceFilter == 'ALL' || !_isWholeList(crewList)) return crewList;
+    return [
+      for (final c in crewList)
+        if (_licenceFilter == 'EXPIRED' ? c.isLicenceExpired : c.isLicenceExpiringSoon) c,
+    ];
+  }
+
+  static const _roleLabels = <String, String>{'DRIVER': 'Captain', 'CONDUCTOR': 'Conductor', 'MANAGER': 'Manager'};
+  static const _statusLabels = <String, String>{'ACTIVE': 'Active', 'ON_LEAVE': 'On leave', 'INACTIVE': 'Inactive'};
+  static const _licenceLabels = <String, String>{'SOON': 'Expiring in 30 days', 'EXPIRED': 'Expired'};
+
+  /// Search, role and status (asked of the server), licence (see
+  /// [_licenceFilter]), the Table/List switch, ✕ Clear, then Import, Export
+  /// CSV and Add person. [crewList] is null while the list loads.
+  Widget _filterBar(List<ClientCrewItem>? crewList, bool isNarrow) {
+    final search = _searchCtrl.text.trim();
+    final licenceOffered = crewList == null || _isWholeList(crewList);
+    return PortalFilterBar(
+      search: TextField(
+        controller: _searchCtrl,
+        decoration: portalSearchDecoration(hint: 'Search'),
+        onSubmitted: (_) => setState(() {}),
       ),
+      searchWidth: 240,
+      filters: [
+        PortalFilter(
+          width: 150,
+          child: DropdownButtonFormField<String>(
+            key: ValueKey('crew-role-$_roleFilter'),
+            isExpanded: true,
+            initialValue: _roleFilter,
+            decoration: portalFilterDecoration(label: 'Role'),
+            items: const [
+              DropdownMenuItem(value: 'ALL', child: Text('All')),
+              DropdownMenuItem(value: 'DRIVER', child: Text('Captain')),
+              DropdownMenuItem(value: 'CONDUCTOR', child: Text('Conductor')),
+              DropdownMenuItem(value: 'MANAGER', child: Text('Manager')),
+            ],
+            onChanged: (val) => setState(() => _roleFilter = val ?? 'ALL'),
+          ),
+        ),
+        PortalFilter(
+          width: 150,
+          child: DropdownButtonFormField<String>(
+            key: ValueKey('crew-status-$_statusFilter'),
+            isExpanded: true,
+            initialValue: _statusFilter,
+            decoration: portalFilterDecoration(label: 'Status'),
+            items: const [
+              DropdownMenuItem(value: 'ALL', child: Text('All')),
+              DropdownMenuItem(value: 'ACTIVE', child: Text('Active')),
+              DropdownMenuItem(value: 'ON_LEAVE', child: Text('On leave')),
+              DropdownMenuItem(value: 'INACTIVE', child: Text('Inactive')),
+            ],
+            onChanged: (val) => setState(() => _statusFilter = val ?? 'ALL'),
+          ),
+        ),
+        if (licenceOffered)
+          PortalFilter(
+            width: 200,
+            child: DropdownButtonFormField<String>(
+              key: ValueKey('crew-licence-$_licenceFilter'),
+              isExpanded: true,
+              initialValue: _licenceFilter,
+              decoration: portalFilterDecoration(label: 'Licence'),
+              items: [
+                const DropdownMenuItem(value: 'ALL', child: Text('All')),
+                for (final e in _licenceLabels.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+              ],
+              onChanged: (val) => setState(() => _licenceFilter = val ?? 'ALL'),
+            ),
+          ),
+      ],
+      trailing: AbraViewSwitch(
+        key: const Key('crewViewSwitch'),
+        view: AbraViewSwitch.resolveFor(context, _shown),
+        onChanged: (v) => setState(() => _shown = v),
+      ),
+      onClear: () => setState(() {
+        _searchCtrl.clear();
+        _roleFilter = 'ALL';
+        _statusFilter = 'ALL';
+        _licenceFilter = 'ALL';
+      }),
+      actions: [
+        FilledButton.icon(
+          icon: const Icon(Icons.file_upload_outlined, size: 16),
+          label: const Text('Import'),
+          style: FilledButton.styleFrom(backgroundColor: AbraColors.blue),
+          onPressed: () => _showImportDialog(context),
+        ),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.download, size: 16),
+          label: const Text('Export Excel'),
+          onPressed: crewList == null ? null : () => _exportCsv(_shownRows(crewList)),
+        ),
+        FilledButton.icon(
+          icon: const Icon(Icons.add, size: 16),
+          label: const Text('Add person'),
+          style: FilledButton.styleFrom(backgroundColor: AbraColors.blue),
+          onPressed: () => _showAddCrewDialog(context),
+        ),
+      ],
+      chips: [
+        if (search.isNotEmpty) PortalFilterChipData('Search', search),
+        if (_roleFilter != 'ALL') PortalFilterChipData('Role', _roleLabels[_roleFilter] ?? _roleFilter),
+        if (_statusFilter != 'ALL') PortalFilterChipData('Status', _statusLabels[_statusFilter] ?? _statusFilter),
+        if (_licenceFilter != 'ALL' && licenceOffered)
+          PortalFilterChipData('Licence', _licenceLabels[_licenceFilter] ?? _licenceFilter),
+      ],
     );
   }
 
   Widget _tableCard(BuildContext context, List<ClientCrewItem> crewList, bool isNarrow) {
     final noun = crewList.length == 1 ? 'person' : 'people';
     return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(AbraRadius.lg),
-        border: Border.all(color: AbraColors.border),
-        boxShadow: AbraShadows.soft,
-      ),
+      decoration: PortalTableStyle.frame(context),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _filterBar(crewList, isNarrow),
-          const Divider(height: 1, color: AbraColors.divider),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AbraSpacing.lg, vertical: AbraSpacing.md),
             child: Row(
@@ -592,12 +618,12 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
             const Icon(Icons.people_outlined, size: 48, color: AbraColors.textDisabled),
             const SizedBox(height: 12),
             Text(
-              _roleFilter != 'ALL' ? 'No crew matching this role' : 'No crew yet',
+              _roleFilter != 'ALL' || _licenceFilter != 'ALL' ? 'No crew matching this role' : 'No crew yet',
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AbraColors.textPrimary),
             ),
             const SizedBox(height: 4),
             Text(
-              _roleFilter != 'ALL' ? 'Try selecting another role filter' : 'Add drivers so you can assign them to trips.',
+              _roleFilter != 'ALL' ? 'Try selecting another role filter' : 'Add captains so you can assign them to trips.',
               style: const TextStyle(fontSize: 13, color: AbraColors.textSecondary),
             ),
             if (_roleFilter == 'ALL') ...[
@@ -699,7 +725,7 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _detailRow('Full name', c.name),
-              _detailRow('Role', c.role),
+              _detailRow('Role', _roleWord(c.role)),
               _detailRow('Phone', c.phone),
               _detailRow('Status', c.status),
               if (c.licenseNumber != null && c.licenseNumber!.isNotEmpty)
@@ -787,7 +813,7 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
                     initialValue: role,
                     decoration: const InputDecoration(labelText: 'Role'),
                     items: const [
-                      DropdownMenuItem(value: 'DRIVER', child: Text('Driver')),
+                      DropdownMenuItem(value: 'DRIVER', child: Text('Captain')),
                       DropdownMenuItem(value: 'CONDUCTOR', child: Text('Conductor')),
                       DropdownMenuItem(value: 'MANAGER', child: Text('Manager')),
                     ],
@@ -801,15 +827,13 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
                   const SizedBox(height: 12),
                   TextField(
                     controller: licCtrl,
-                    decoration: const InputDecoration(labelText: 'Driving licence number', hintText: 'Drivers only'),
+                    decoration: const InputDecoration(labelText: 'Driving licence number', hintText: 'Captains only'),
                   ),
                   const SizedBox(height: 12),
-                  TextField(
+                  AbraDatePickerField(
+                    labelText: 'Licence valid till (YYYY-MM-DD)',
+                    hintText: '2026-12-31',
                     controller: licExpCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Licence valid till (YYYY-MM-DD)',
-                      hintText: '2026-12-31',
-                    ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -821,7 +845,7 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
                     CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
                       controlAffinity: ListTileControlAffinity.leading,
-                      title: const Text('Create the driver app login'),
+                      title: const Text('Create the captain app login'),
                       subtitle: const Text(
                         'Signs in with the phone number and a temporary password shown once.',
                         style: TextStyle(fontSize: 12),
@@ -849,9 +873,7 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
                 final name = nameCtrl.text.trim();
                 final phone = phoneCtrl.text.trim();
                 if (name.isEmpty || phone.isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Please fill all required fields')),
-                  );
+                  AbraToast.warning(context, 'Please fill all required fields');
                   return;
                 }
 
@@ -878,12 +900,10 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
                   if (context.mounted) {
                     Navigator.pop(ctx);
                     _refresh();
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          loginProblem == null ? 'Added' : 'Added, but the login was not created: $loginProblem',
-                        ),
-                      ),
+                    AbraToast.show(
+                      context,
+                      loginProblem == null ? AbraToastKind.success : AbraToastKind.warning,
+                      loginProblem == null ? 'Added' : 'Added, but the login was not created: $loginProblem',
                     );
                     if (credentials != null) {
                       await showCrewCredentials(context, name, credentials);
@@ -891,7 +911,7 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
                   }
                 } catch (err) {
                   if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_errorText(err))));
+                    AbraToast.error(context, _errorText(err));
                   }
                 }
               },
@@ -929,7 +949,7 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
                     initialValue: role,
                     decoration: const InputDecoration(labelText: 'Role'),
                     items: const [
-                      DropdownMenuItem(value: 'DRIVER', child: Text('Driver')),
+                      DropdownMenuItem(value: 'DRIVER', child: Text('Captain')),
                       DropdownMenuItem(value: 'CONDUCTOR', child: Text('Conductor')),
                       DropdownMenuItem(value: 'MANAGER', child: Text('Manager')),
                     ],
@@ -940,12 +960,12 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
                   const SizedBox(height: 12),
                   TextField(
                     controller: licCtrl,
-                    decoration: const InputDecoration(labelText: 'Driving licence number', hintText: 'Drivers only'),
+                    decoration: const InputDecoration(labelText: 'Driving licence number', hintText: 'Captains only'),
                   ),
                   const SizedBox(height: 12),
-                  TextField(
+                  AbraDatePickerField(
+                    labelText: 'Licence valid till (YYYY-MM-DD)',
                     controller: licExpCtrl,
-                    decoration: const InputDecoration(labelText: 'Licence valid till (YYYY-MM-DD)'),
                   ),
                   const SizedBox(height: 12),
                   TextField(controller: badgeCtrl, decoration: const InputDecoration(labelText: 'Badge number')),
@@ -984,11 +1004,11 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
                   if (context.mounted) {
                     Navigator.pop(ctx);
                     _refresh();
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Saved')));
+                    AbraToast.success(context, 'Saved');
                   }
                 } catch (err) {
                   if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_errorText(err))));
+                    AbraToast.error(context, _errorText(err));
                   }
                 }
               },
@@ -1017,27 +1037,25 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
                 if (context.mounted) {
                   Navigator.pop(ctx);
                   _refresh();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Deleted ${c.name}'),
-                      action: SnackBarAction(
-                        label: 'Undo',
-                        onPressed: () async {
-                          await client.post('client/crew/${c.id}/restore');
-                          _refresh();
-                        },
-                      ),
+                  AbraToast.success(
+                    context,
+                    'Deleted ${c.name}',
+                    action: AbraToastAction(
+                      label: 'Undo',
+                      onPressed: () async {
+                        await client.post('client/crew/${c.id}/restore');
+                        _refresh();
+                      },
                     ),
+                    duration: const Duration(seconds: 8),
                   );
                 }
               } catch (err) {
                 if (context.mounted) {
                   Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Cannot delete ${c.name}: likely assigned to upcoming trips'),
-                      backgroundColor: AbraColors.danger,
-                    ),
+                  AbraToast.error(
+                    context,
+                    'Cannot delete ${c.name}: likely assigned to upcoming trips',
                   );
                 }
               }
@@ -1052,6 +1070,9 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
 
 // ===== 4. THE TABLE =====
 
+/// The crew role as people read it. The saved code stays DRIVER.
+String _roleWord(String role) => role == 'DRIVER' ? 'CAPTAIN' : role;
+
 class _RoleChip extends StatelessWidget {
   const _RoleChip({required this.role});
 
@@ -1063,7 +1084,7 @@ class _RoleChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(color: AbraColors.skyContainer, borderRadius: BorderRadius.circular(4)),
       child: Text(
-        role,
+        _roleWord(role),
         style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AbraColors.deepBlue),
       ),
     );
@@ -1135,7 +1156,7 @@ class _ActionButtons extends StatelessWidget {
         ),
         _IconAction(
           icon: Icons.vpn_key_outlined,
-          tooltip: 'Driver app login',
+          tooltip: 'Captain app login',
           fg: const Color(0xFFB45309),
           bg: const Color(0xFFFEF3C7),
           onTap: onLogin,
@@ -1198,7 +1219,7 @@ class _CrewGridState extends State<_CrewGrid> {
     'Licence',
     'Licence valid till',
     'Documents',
-    'Driver app',
+    'Captain app',
     'Trips in 7 days',
     'Status',
     'Actions',
@@ -1208,6 +1229,9 @@ class _CrewGridState extends State<_CrewGrid> {
   final _right = ScrollController();
   final _across = ScrollController();
   bool _syncing = false;
+
+  /// The row under the mouse, lit in both halves.
+  final _hovered = ValueNotifier<int?>(null);
 
   @override
   void initState() {
@@ -1230,11 +1254,11 @@ class _CrewGridState extends State<_CrewGrid> {
     _left.dispose();
     _right.dispose();
     _across.dispose();
+    _hovered.dispose();
     super.dispose();
   }
 
-  static const _headGradient = LinearGradient(colors: [AbraColors.deepBlue, AbraColors.blue]);
-
+  /// One header cell; the gradient is drawn behind the whole header row.
   Widget _head(String text, double width, {bool last = false, bool center = false}) {
     return Container(
       width: width,
@@ -1242,8 +1266,7 @@ class _CrewGridState extends State<_CrewGrid> {
       alignment: center ? Alignment.center : Alignment.centerLeft,
       padding: const EdgeInsets.symmetric(horizontal: 14),
       decoration: BoxDecoration(
-        gradient: _headGradient,
-        border: last ? null : const Border(right: BorderSide(color: Color(0x26FFFFFF))),
+        border: last ? null : const Border(right: BorderSide(color: PortalTableStyle.headerColumnLine)),
       ),
       child: Text(
         text,
@@ -1254,7 +1277,7 @@ class _CrewGridState extends State<_CrewGrid> {
     );
   }
 
-  Widget _cell(double width, Widget child, {Color? background}) {
+  Widget _cell(double width, Widget child, {Color? background, bool last = false}) {
     return Container(
       width: width,
       height: _rowHeight,
@@ -1262,11 +1285,40 @@ class _CrewGridState extends State<_CrewGrid> {
       padding: const EdgeInsets.symmetric(horizontal: 14),
       decoration: BoxDecoration(
         color: background ?? Colors.white,
-        border: const Border(bottom: BorderSide(color: Color(0xFFF1F5F9))),
+        border: Border(
+          bottom: const BorderSide(color: PortalTableStyle.rowLine),
+          right: last ? BorderSide.none : const BorderSide(color: PortalTableStyle.columnLine),
+        ),
       ),
       child: child,
     );
   }
+
+  /// Striped rows, the one under the mouse lit.
+  Color _rowColor(int i, int? hovered) =>
+      i == hovered ? PortalTableStyle.hover : (i.isOdd ? PortalTableStyle.stripe : Colors.white);
+
+  /// A row that lights up under the mouse (in both halves of the grid).
+  Widget _hoverRow(int i, List<Widget> Function(Color background) cells) => MouseRegion(
+    onEnter: (_) => _hovered.value = i,
+    onExit: (_) {
+      if (_hovered.value == i) _hovered.value = null;
+    },
+    child: ValueListenableBuilder<int?>(
+      valueListenable: _hovered,
+      builder: (context, hovered, _) => Row(children: cells(_rowColor(i, hovered))),
+    ),
+  );
+
+  /// The header gradient across the whole grid, [from] to [to] of its width.
+  static BoxDecoration _headBand(double from, double to) => BoxDecoration(
+    gradient: LinearGradient(
+      colors: [
+        Color.lerp(PortalTableStyle.headerStart, PortalTableStyle.headerEnd, from)!,
+        Color.lerp(PortalTableStyle.headerStart, PortalTableStyle.headerEnd, to)!,
+      ],
+    ),
+  );
 
   Widget _loginCell(ClientCrewItem c) {
     if (c.role != 'DRIVER' && c.role != 'CONDUCTOR') {
@@ -1350,10 +1402,10 @@ class _CrewGridState extends State<_CrewGrid> {
     );
   }
 
-  List<Widget> _rightCells(ClientCrewItem c, List<double> w) {
+  List<Widget> _rightCells(ClientCrewItem c, List<double> w, Color bg) {
     return [
-      _cell(w[0], Text(c.phone, style: const TextStyle(fontSize: 13))),
-      _cell(w[1], _RoleChip(role: c.role)),
+      _cell(w[0], Text(c.phone, style: const TextStyle(fontSize: 13)), background: bg),
+      _cell(w[1], _RoleChip(role: c.role), background: bg),
       _cell(
         w[2],
         Text(
@@ -1361,14 +1413,17 @@ class _CrewGridState extends State<_CrewGrid> {
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 13),
         ),
+        background: bg,
       ),
-      _cell(w[3], _licenceDateCell(c)),
-      _cell(w[4], _documentsCell(c)),
-      _cell(w[5], _loginCell(c)),
-      _cell(w[6], Text('${c.tripsCount7Days}', style: const TextStyle(fontSize: 13))),
-      _cell(w[7], PortalStatusChip(status: c.status)),
+      _cell(w[3], _licenceDateCell(c), background: bg),
+      _cell(w[4], _documentsCell(c), background: bg),
+      _cell(w[5], _loginCell(c), background: bg),
+      _cell(w[6], Text('${c.tripsCount7Days}', style: const TextStyle(fontSize: 13)), background: bg),
+      _cell(w[7], PortalStatusChip(status: c.status), background: bg),
       _cell(
         w[8],
+        background: bg,
+        last: true,
         _ActionButtons(
           onView: () => widget.onView(c),
           onDocuments: () => widget.onDocuments(c),
@@ -1421,11 +1476,14 @@ class _CrewGridState extends State<_CrewGrid> {
                           width: rightWidth,
                           child: Column(
                             children: [
-                              Row(
-                                children: [
-                                  for (var i = 0; i < _heads.length; i++)
-                                    _head(_heads[i], widths[i], last: i == _heads.length - 1),
-                                ],
+                              DecoratedBox(
+                                decoration: _headBand(frozenWidth / (frozenWidth + rightWidth), 1),
+                                child: Row(
+                                  children: [
+                                    for (var i = 0; i < _heads.length; i++)
+                                      _head(_heads[i], widths[i], last: i == _heads.length - 1),
+                                  ],
+                                ),
                               ),
                               Expanded(
                                 child: ListView.builder(
@@ -1433,7 +1491,7 @@ class _CrewGridState extends State<_CrewGrid> {
                                   padding: const EdgeInsets.only(bottom: 14),
                                   itemExtent: _rowHeight,
                                   itemCount: widget.rows.length,
-                                  itemBuilder: (context, i) => Row(children: _rightCells(widget.rows[i], widths)),
+                                  itemBuilder: (context, i) => _hoverRow(i, (bg) => _rightCells(widget.rows[i], widths, bg)),
                                 ),
                               ),
                             ],
@@ -1456,11 +1514,14 @@ class _CrewGridState extends State<_CrewGrid> {
                     ),
                     child: Column(
                       children: [
-                        Row(
-                          children: [
-                            _head('SI/NO', slWidth, center: true),
-                            _head('Name', nameWidth, last: true),
-                          ],
+                        DecoratedBox(
+                          decoration: _headBand(0, frozenWidth / (frozenWidth + rightWidth)),
+                          child: Row(
+                            children: [
+                              _head('SI/NO', slWidth, center: true),
+                              _head('Name', nameWidth),
+                            ],
+                          ),
                         ),
                         Expanded(
                           child: ListView.builder(
@@ -1470,9 +1531,9 @@ class _CrewGridState extends State<_CrewGrid> {
                             itemCount: widget.rows.length,
                             itemBuilder: (context, i) {
                               final c = widget.rows[i];
-                              return Row(
-                                children: [
+                              return _hoverRow(i, (bg) => [
                                   _cell(
+                                    background: bg,
                                     slWidth,
                                     Center(
                                       child: Text(
@@ -1485,6 +1546,7 @@ class _CrewGridState extends State<_CrewGrid> {
                                     ),
                                   ),
                                   _cell(
+                                    background: bg,
                                     nameWidth,
                                     Text(
                                       c.name,
@@ -1497,8 +1559,7 @@ class _CrewGridState extends State<_CrewGrid> {
                                       ),
                                     ),
                                   ),
-                                ],
-                              );
+                                ]);
                             },
                           ),
                         ),
@@ -1544,8 +1605,8 @@ class _CrewDocumentsDialogState extends ConsumerState<_CrewDocumentsDialog> {
 
   void _reload() => ref.invalidate(crewDocumentsProvider(widget.crew.id));
 
-  void _toast(String text) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _toast(String text, {required AbraToastKind kind}) {
+    if (mounted) AbraToast.show(context, kind, text);
   }
 
   bool _allowed(String name) {
@@ -1589,7 +1650,7 @@ class _CrewDocumentsDialogState extends ConsumerState<_CrewDocumentsDialog> {
 
   Future<void> _pickDate({DateTime? initial, required void Function(DateTime) onPicked}) async {
     final now = DateTime.now();
-    final date = await showDatePicker(
+    final date = await showAbraDatePicker(
       context: context,
       initialDate: initial ?? now,
       firstDate: DateTime(now.year - 5),
@@ -1635,7 +1696,7 @@ class _CrewDocumentsDialogState extends ConsumerState<_CrewDocumentsDialog> {
         _docType = 'DRIVING_LICENCE';
       });
       _reload();
-      _toast('Document added');
+      _toast('Document added', kind: AbraToastKind.success);
     } catch (err) {
       if (mounted) setState(() => _error = _errorText(err));
     } finally {
@@ -1648,7 +1709,7 @@ class _CrewDocumentsDialogState extends ConsumerState<_CrewDocumentsDialog> {
     if (files.isEmpty) return;
     final problem = _check(files, doc.files.length);
     if (problem != null) {
-      _toast(problem);
+      _toast(problem, kind: AbraToastKind.warning);
       return;
     }
     try {
@@ -1659,9 +1720,9 @@ class _CrewDocumentsDialogState extends ConsumerState<_CrewDocumentsDialog> {
         () => FormData.fromMap(<String, Object?>{'files': _parts(files)}),
       );
       _reload();
-      _toast('Files added');
+      _toast('Files added', kind: AbraToastKind.success);
     } catch (err) {
-      _toast(_errorText(err));
+      _toast(_errorText(err), kind: AbraToastKind.error);
     }
   }
 
@@ -1670,9 +1731,12 @@ class _CrewDocumentsDialogState extends ConsumerState<_CrewDocumentsDialog> {
       final client = ref.read(appDependenciesProvider).apiClient;
       await client.patch('$_base/${doc.id}', body: <String, Object?>{'validTill': date == null ? null : _day(date)});
       _reload();
-      _toast(date == null ? 'Validity date removed' : 'Validity date saved');
+      _toast(
+        date == null ? 'Validity date removed' : 'Validity date saved',
+        kind: AbraToastKind.success,
+      );
     } catch (err) {
-      _toast(_errorText(err));
+      _toast(_errorText(err), kind: AbraToastKind.error);
     }
   }
 
@@ -1696,9 +1760,9 @@ class _CrewDocumentsDialogState extends ConsumerState<_CrewDocumentsDialog> {
     try {
       await ref.read(appDependenciesProvider).apiClient.delete(path);
       _reload();
-      _toast('Deleted');
+      _toast('Deleted', kind: AbraToastKind.success);
     } catch (err) {
-      _toast(_errorText(err));
+      _toast(_errorText(err), kind: AbraToastKind.error);
     }
   }
 
@@ -1712,7 +1776,7 @@ class _CrewDocumentsDialogState extends ConsumerState<_CrewDocumentsDialog> {
         openFileInBrowser(bytes, file.mimeType);
       }
     } catch (err) {
-      _toast(_errorText(err));
+      _toast(_errorText(err), kind: AbraToastKind.error);
     }
   }
 
@@ -2129,7 +2193,7 @@ class _CrewImportDialogState extends ConsumerState<_CrewImportDialog> {
               SizedBox(height: 6),
               Text(
                 'Required: Name, Phone.\n'
-                'Optional: Role (DRIVER, CONDUCTOR or MANAGER; empty means DRIVER), Licence Number, '
+                'Optional: Role (DRIVER for a captain, CONDUCTOR or MANAGER; empty means DRIVER), Licence Number, '
                 'Licence Valid Till (YYYY-MM-DD), Badge Number, Status (ACTIVE, ON_LEAVE or INACTIVE).\n'
                 'A phone number that already exists is skipped and listed in the summary. At most 500 people per file. '
                 'Documents are added afterwards, from each person.',
@@ -2281,7 +2345,7 @@ Future<void> showCrewCredentials(BuildContext context, String name, CrewCredenti
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: value));
                 if (ctx.mounted) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text('$label copied')));
+                  AbraToast.success(ctx, '$label copied');
                 }
               },
             ),
@@ -2292,7 +2356,7 @@ Future<void> showCrewCredentials(BuildContext context, String name, CrewCredenti
     context: context,
     barrierDismissible: false,
     builder: (ctx) => AlertDialog(
-      title: Text('Driver app login - $name'),
+      title: Text('Captain app login - $name'),
       content: SizedBox(
         width: 420,
         child: Column(
@@ -2308,8 +2372,8 @@ Future<void> showCrewCredentials(BuildContext context, String name, CrewCredenti
                 borderRadius: BorderRadius.circular(8),
               ),
               child: const Text(
-                'This password is shown only now. Give it to the driver; they choose their own '
-                'password the first time they sign in to the driver app. If it is lost, use '
+                'This password is shown only now. Give it to the captain; they choose their own '
+                'password the first time they sign in to the captain app. If it is lost, use '
                 '"Reset password" to make a new one.',
                 style: TextStyle(fontSize: 12, color: AbraColors.orangeDark),
               ),
@@ -2375,7 +2439,7 @@ class _CrewLoginDialogState extends ConsumerState<_CrewLoginDialog> {
       _ => ('No login yet', AbraColors.textSecondary, AbraColors.lightGray),
     };
     return AlertDialog(
-      title: Text('Driver app login - ${widget.crew.name}'),
+      title: Text('Captain app login - ${widget.crew.name}'),
       content: SizedBox(
         width: 420,
         child: Column(
@@ -2392,12 +2456,12 @@ class _CrewLoginDialogState extends ConsumerState<_CrewLoginDialog> {
             const SizedBox(height: 12),
             if (!_canHaveLogin)
               const Text(
-                'Only drivers and conductors sign in to the driver app.',
+                'Only captains and conductors sign in to the captain app.',
                 style: TextStyle(color: AbraColors.textSecondary),
               )
             else
               const Text(
-                'The driver signs in to the driver app with the phone number and a temporary '
+                'The captain signs in to the captain app with the phone number and a temporary '
                 'password, then chooses their own password.',
                 style: TextStyle(fontSize: 12, color: AbraColors.textSecondary),
               ),

@@ -9,6 +9,7 @@ import { WhatsAppModule } from '../../integrations/whatsapp/whatsapp.module';
 import { ChatbotModule } from '../chatbot/assistant_chat';
 import { MessagesModule } from '../messages/messages_admin_manage';
 import { UsersModule } from '../users/users.module';
+import { WhatsAppApprovalActionsModule } from '../whatsapp-approvals/approval_actions.module';
 import { type InboundOutcome, WhatsAppAssistantService } from './whatsapp_assistant.service';
 import {
   WHATSAPP_CONVERSATION_MODEL,
@@ -85,6 +86,7 @@ export class WhatsAppWebhookController {
     MessagesModule,
     UsersModule,
     RateLimitModule,
+    WhatsAppApprovalActionsModule,
   ],
   controllers: [WhatsAppWebhookController],
   providers: [WhatsAppAssistantService],

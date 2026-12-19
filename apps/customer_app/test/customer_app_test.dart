@@ -367,7 +367,7 @@ void main() {
         '/booking-success',
         '/cancel-booking',
         '/live-tracking',
-        '/women-safety',
+        // '/women-safety' is not here: since 15 Dec it opens My trips (each trip has its own safety page)
         '/settings',
         '/support/contact',
       ]) {

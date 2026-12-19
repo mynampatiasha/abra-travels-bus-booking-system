@@ -109,12 +109,12 @@ export class DriverCoreDriverService {
 
   /** What the driver's Profile screen shows: their own account, company and driving licence. */
   async getProfile(userId: string): Promise<DriverProfileView> {
-    if (!Types.ObjectId.isValid(userId)) throw new ApiException('RESOURCE_NOT_FOUND', 'Driver not found.');
+    if (!Types.ObjectId.isValid(userId)) throw new ApiException('RESOURCE_NOT_FOUND', 'Captain not found.');
     const db = this.trips.db;
     const user = await db
       .collection<{ _id: Types.ObjectId; name?: string; phone?: string; email?: string; operatorId?: Types.ObjectId }>('users')
       .findOne({ _id: new Types.ObjectId(userId) });
-    if (!user) throw new ApiException('RESOURCE_NOT_FOUND', 'Driver not found.');
+    if (!user) throw new ApiException('RESOURCE_NOT_FOUND', 'Captain not found.');
     const crew = await db
       .collection<{
         _id: Types.ObjectId;

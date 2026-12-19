@@ -193,6 +193,23 @@ export const CUSTOMER_MESSAGE_TEMPLATES = [
     sms: 'Abra Travels: Boarding started. Bus {busRegistration} at {boardingPoint}. PNR {pnr} -ABRA',
   },
   {
+    key: 'trip_started',
+    kind: 'TRIP_STARTED',
+    category: 'UTILITY',
+    subject: 'Your bus has started: {pnr}',
+    text: [
+      'Hi {contactName}, your bus has started its journey! 🚌',
+      '',
+      '🎫 *PNR:* {pnr}',
+      '📍 *Route:* {route}',
+      '🚍 *Bus:* {busRegistration}',
+      '',
+      'You can follow your bus live in the Abra Travels app. Have a safe and comfortable journey!',
+      SIGN_OFF,
+    ].join('\n'),
+    sms: 'Abra Travels: Your bus {busRegistration} has started. PNR {pnr}, {route}. Track in the app -ABRA',
+  },
+  {
     key: 'bus_delayed',
     kind: 'TRIP_DELAYED',
     category: 'UTILITY',
@@ -264,6 +281,22 @@ export const CUSTOMER_MESSAGE_TEMPLATES = [
 
   // ----- support and safety -----
   {
+    // Told as soon as the customer raises a ticket; to be created in Meta
+    key: 'support_received',
+    kind: 'SUPPORT_RECEIVED',
+    category: 'UTILITY',
+    subject: 'We have your request {ticketRef}',
+    text: [
+      'Hi {contactName}, we have received your support request. ✅',
+      '',
+      '🎟️ *Ticket:* {ticketRef}',
+      '📝 *Subject:* {subject}',
+      '',
+      'Our team will reply soon. You can follow your ticket in the Abra Travels app, under Support.',
+      SIGN_OFF,
+    ].join('\n'),
+  },
+  {
     key: 'support_replied',
     kind: 'SUPPORT_REPLIED',
     category: 'UTILITY',
@@ -309,6 +342,23 @@ export const CUSTOMER_MESSAGE_TEMPLATES = [
       '– Abra Travels Safety Team',
     ].join('\n'),
     sms: 'ALERT: {customerName} raised an SOS on bus {busRegistration} ({route}). Live location: {trackingUrl}. Abra safety team is on it. -ABRA',
+  },
+  {
+    // Sent to the Abra safety team's own phone numbers (safety settings); needs a Meta template
+    key: 'sos_safety_team',
+    kind: 'SOS_ALERT',
+    category: 'UTILITY',
+    subject: 'SOS alert {alertNumber}',
+    text: [
+      'URGENT: SOS alert {alertNumber} from {customerName}.',
+      'Bus: {busRegistration}',
+      'Route: {route}',
+      'Live location: {trackingUrl}',
+      '',
+      'Please act now in the Abra admin app.',
+      '– Abra Travels Safety',
+    ].join('\n'),
+    sms: 'URGENT: SOS {alertNumber} from {customerName}, bus {busRegistration} ({route}). Location: {trackingUrl}. Act now in the admin app. -ABRA',
   },
   {
     // Phase 5 owns the trip.shared event; {trackingUrl} must be the real tracking link
@@ -475,11 +525,15 @@ export const CUSTOMER_MESSAGE_TEMPLATES = [
 ] as const satisfies readonly CustomerMessageTemplate[];
 
 /**
- * The 14 templates approved in Meta (WhatsApp Manager, 2 Nov 2026, Downloads/Abra_Travels_WhatsApp_
- * Template_Reference.md) with their body variables in Meta's order. The test checks that each text
+ * The templates created in Meta, with their body variables in Meta's order. The first 14 were
+ * approved on 2 Nov 2026 (Downloads/Abra_Travels_WhatsApp_Template_Reference.md). The test checks that each text
  * above gives exactly this order, so the parameters sent always line up with Meta's {{1}}, {{2}}.
  */
 export const META_TEMPLATE_PARAMETERS: Readonly<Record<string, readonly string[]>> = {
+  // To be created in Meta
+  trip_started: ['contactName', 'pnr', 'route', 'busRegistration'],
+  sos_safety_team: ['alertNumber', 'customerName', 'busRegistration', 'route', 'trackingUrl'],
+  support_received: ['contactName', 'ticketRef', 'subject'],
   booking_confirmed: [
     'contactName',
     'pnr',
@@ -523,6 +577,16 @@ export const META_TEMPLATE_PARAMETERS: Readonly<Record<string, readonly string[]
   trip_cancelled: ['contactName', 'route', 'departureText', 'pnr', 'refundAmountText'],
   trip_share: ['customerName', 'route', 'busRegistration', 'trackingUrl'],
   sos_acknowledged: [],
+  // Added in Meta later and still in review on 3 Dec 2026: tick one only once Meta shows it Active
+  trip_published_operator: ['operatorName', 'route', 'departureText', 'busRegistration'],
+  trip_cancelled_operator: ['route', 'departureText', 'reason'],
+  trip_cancelled_driver: ['driverName', 'route', 'departureText', 'reason'],
+  driver_assigned_driver: ['driverName', 'route', 'departureText', 'busRegistration'],
+  driver_assigned_operator: ['driverName', 'route', 'departureText', 'busRegistration'],
+  trip_delayed_operator: ['route', 'departureText', 'minutes', 'reason'],
+  trip_delayed_driver: ['driverName', 'route', 'minutes', 'reason'],
+  sos_emergency_contact: ['customerName', 'busRegistration', 'route', 'trackingUrl'],
+  welcome_offer: ['offer', 'code', 'link'],
 };
 
 export type CustomerTemplateKey = (typeof CUSTOMER_MESSAGE_TEMPLATES)[number]['key'];

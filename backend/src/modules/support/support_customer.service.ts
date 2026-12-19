@@ -5,6 +5,7 @@ import { ApiException } from '../../common/errors/api-exception';
 import { isDuplicateKeyError } from '../../common/errors/duplicate-key';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
 import { TransactionRunner } from '../../database/transaction-runner.service';
+import { OutboxService } from '../../events/outbox.service';
 import { UsersService } from '../users/services/users.service';
 import {
   fieldError,
@@ -40,6 +41,7 @@ export class SupportCustomerService {
     private readonly admin: SupportAdminService,
     private readonly transactions: TransactionRunner,
     private readonly users: UsersService,
+    private readonly outbox: OutboxService,
   ) {}
 
   async create(actor: AuthenticatedUserActor, input: NewTicketInput): Promise<TicketDetailView> {
@@ -88,6 +90,22 @@ export class SupportCustomerService {
           await this.admin.proofFiles.attach(
             input.proofFileIds,
             { type: PROOF_SUBJECT, id: doc._id, shareWith: [me] },
+            session,
+          );
+          // Support is told in the same transaction that stores the ticket
+          await this.outbox.record(
+            {
+              type: 'ticket.created',
+              aggregateType: 'support_ticket',
+              aggregateId: doc._id.toHexString(),
+              payload: {
+                ticketId: doc._id.toHexString(),
+                ticketRef: `TK-${seq}`,
+                customerId: me.toHexString(),
+                contactName: name,
+                subject: (input.subject ?? '').trim().slice(0, 120) || message.split(/\r?\n/)[0]?.slice(0, 80) || '',
+              },
+            },
             session,
           );
           return doc.toObject() as StoredTicket;
@@ -147,6 +165,21 @@ export class SupportCustomerService {
           { session },
         )
         .exec();
+      // The assigned agent and support are told in the same transaction
+      await this.outbox.record(
+        {
+          type: 'ticket.customer-replied',
+          aggregateType: 'support_ticket',
+          aggregateId: ticket._id.toHexString(),
+          payload: {
+            ticketId: ticket._id.toHexString(),
+            ticketRef: ticket.shortId,
+            customerId: ticket.customerId.toHexString(),
+            subject: ticket.subject || ticket.message.split(/\r?\n/)[0]?.slice(0, 80) || '',
+          },
+        },
+        session,
+      );
     });
     return this.get(actor, id);
   }

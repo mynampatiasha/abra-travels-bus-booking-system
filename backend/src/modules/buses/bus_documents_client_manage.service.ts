@@ -619,7 +619,7 @@ export class BusDocumentsClientManageService {
   /** The crew record behind a signed-in driver or conductor account. */
   private async crewOfDriver(actor: AuthenticatedUserActor): Promise<CrewRow | null> {
     if (actor.userType !== 'DRIVER') {
-      throw new ApiException('PERMISSION_DENIED', 'Only drivers and conductors can open this.');
+      throw new ApiException('PERMISSION_DENIED', 'Only captains and conductors can open this.');
     }
     const crew = this.connection.collection<CrewRow>('operator_crew');
     const byUser = await crew.findOne({ userId: new Types.ObjectId(actor.userId), isDeleted: { $ne: true } } as object);

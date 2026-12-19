@@ -47,7 +47,7 @@ void main() {
     expect(find.text('Assistant insights'), findsWidgets);
     expect(find.text('96'), findsOneWidget);
     expect(find.text('90% of 20'), findsOneWidget);
-    expect(find.text('where_is_my_bus'), findsOneWidget);
+    expect(find.text('Where is my bus'), findsOneWidget);
     expect(find.text('70 questions, 2 failed'), findsOneWidget);
     expect(find.text('The assistant is busy. Try again in a moment.'), findsOneWidget);
     await tester.tap(find.text('30 days'));

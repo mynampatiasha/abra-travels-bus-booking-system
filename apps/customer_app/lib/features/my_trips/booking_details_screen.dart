@@ -21,6 +21,7 @@ import 'models/trip_models.dart';
 import 'widgets/booking_card.dart';
 import 'widgets/trip_timeline.dart';
 import '../ratings/rating_repository.dart';
+import '../../routing/booking_reference.dart';
 
 /// One booking: its journey, a timeline, the e-ticket and what can be done
 /// (track the bus, cancel seats, get help).
@@ -60,7 +61,7 @@ class BookingDetailsScreen extends ConsumerWidget {
               actionLabel: l10n.text(CustomerStrings.tdTrackBus),
               actionIcon: Icons.directions_bus_rounded,
               onAction: tracking
-                  ? () => context.push(AppRoutes.myTripTrack(bookingId))
+                  ? () => context.push(AppRoutes.myTripTrack(currentBookingAddressPart(context, bookingId)))
                   : null,
             ),
       body: AsyncValueView<Booking>(
@@ -136,10 +137,19 @@ class _Details extends StatelessWidget {
         title: l10n.text(CustomerStrings.tdArrival, <String, Object?>{
           'point': ticket.dropping.name,
         }),
-        subtitle: l10n.text(CustomerStrings.tdArrivalLine, <String, Object?>{
-          'date': dateOf(arrival),
-          'time': text.time(arrival, ticket.timezone),
-        }),
+        // The real arrival is labelled as such, since the header shows the
+        // timetable; a trip closed before its departure says so.
+        subtitle: l10n.text(
+          ticket.arrivedAt == null
+              ? CustomerStrings.tdArrivalLine
+              : ticket.arrivedAt!.isBefore(ticket.departureAt)
+              ? CustomerStrings.tdArrivedEarlyLine
+              : CustomerStrings.tdArrivedLine,
+          <String, Object?>{
+            'date': dateOf(arrival),
+            'time': text.time(arrival, ticket.timezone),
+          },
+        ),
         state: done
             ? TimelineState.done
             : booking.hasDeparted
@@ -154,7 +164,7 @@ class _Details extends StatelessWidget {
       expand: true,
       onPressed: booking.activeSeatIds.isEmpty
           ? null
-          : () => context.push(AppRoutes.myTripCancel(booking.id)),
+          : () => context.push(AppRoutes.myTripCancel(bookingAddressPart(pnr: booking.ticket.pnr, bookingId: booking.id))),
     );
     final helpButton = AbraButton(
       label: l10n.text(CustomerStrings.tdGetHelp),
@@ -322,7 +332,7 @@ class _Details extends StatelessWidget {
               const SizedBox(height: AbraSpacing.sm),
               TextButton(
                 onPressed: () =>
-                    context.push(AppRoutes.myTripRefund(booking.id)),
+                    context.push(AppRoutes.myTripRefund(bookingAddressPart(pnr: booking.ticket.pnr, bookingId: booking.id))),
                 child: Text(
                   l10n.text(CustomerStrings.tdRefundLink, <String, Object?>{
                     'seats': booking.refund!.cancelledSeatIds.join(', '),
@@ -394,7 +404,7 @@ class _RatingCard extends ConsumerWidget {
             constraints: const BoxConstraints(minHeight: 48),
             child: FilledButton.icon(
               key: Key('rate-booking-$bookingId'),
-              onPressed: () => context.push(AppRoutes.myTripRate(bookingId)),
+              onPressed: () => context.push(AppRoutes.myTripRate(currentBookingAddressPart(context, bookingId))),
               icon: const Icon(Icons.star_rate_rounded, size: 18),
               label: Text(
                 l10n.text(

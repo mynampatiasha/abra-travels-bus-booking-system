@@ -8,6 +8,13 @@ import { PaginatedResult } from '../../common/interceptors/response-envelope.int
 import { skipOf } from '../../common/pipes/list-query';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
 import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
+import { DEFAULT_FEE_RATES } from '../bookings/booking_pricing';
+import {
+  type CommissionMode,
+  CommissionService,
+  computePrice,
+  formatCommission,
+} from '../commissions/commission_admin_manage.service';
 
 export const FARE_MODEL = 'Fare';
 
@@ -38,6 +45,16 @@ export interface CustomerPayBreakdown {
   gst: number;
   fee: number;
   total: number;
+}
+
+/** The real commission rule, GST and convenience fee used to preview what a customer pays. */
+export interface ClientFarePricingRates {
+  commissionMode: CommissionMode;
+  commissionValue: number;
+  /** "10%" or "Rs 60 per seat", or null when no commission rule/default applies. */
+  commissionLabel: string | null;
+  gstPct: number;
+  convenienceFeePaise: number;
 }
 
 export interface ClientFareView {
@@ -86,12 +103,35 @@ export interface ClientFareQueryInput {
   pageSize?: number;
 }
 
-export function calculateCustomerPays(fareInPaise: number): CustomerPayBreakdown {
-  const cm = Math.round((fareInPaise * 800) / 10000); // 8% commission
-  const gst = Math.round((fareInPaise + cm) * 0.05); // 5% GST
-  const fee = 500; // Rs 5 convenience fee
-  const total = fareInPaise + cm + gst + fee;
-  return { fare: fareInPaise, cm, gst, fee, total };
+export function calculateCustomerPays(
+  fareInPaise: number,
+  rates: {
+    commissionMode?: CommissionMode | undefined;
+    commissionValue?: number | undefined;
+    gstPct: number;
+    convenienceFeePaise: number;
+  } = {
+    commissionMode: 'PERCENT',
+    commissionValue: 0,
+    gstPct: DEFAULT_FEE_RATES.gstPercent,
+    convenienceFeePaise: DEFAULT_FEE_RATES.convenienceFeePaise,
+  },
+): CustomerPayBreakdown {
+  const result = computePrice({
+    farePerSeatPaise: fareInPaise,
+    seats: 1,
+    mode: rates.commissionMode ?? 'PERCENT',
+    value: rates.commissionValue ?? 0,
+    gstPct: rates.gstPct,
+    convenienceFeePaise: rates.convenienceFeePaise,
+  });
+  return {
+    fare: result.operatorFare,
+    cm: result.commission,
+    gst: result.gst,
+    fee: result.convenienceFee,
+    total: result.customerPays,
+  };
 }
 
 @Injectable()
@@ -100,9 +140,72 @@ export class FaresClientManageService {
     @InjectModel(FARE_MODEL) private readonly fareModel: Model<ClientFare>,
     @InjectConnection() private readonly connection: Connection,
     private readonly auditedChanges: AuditedChangeRunner,
+    private readonly commission: CommissionService,
   ) {}
 
-  private toView(fare: StoredFareDoc): ClientFareView {
+  private async feeRates(): Promise<{ gstPct: number; convenienceFeePaise: number }> {
+    const saved = await this.commission.feeRates();
+    return (
+      saved ?? {
+        gstPct: DEFAULT_FEE_RATES.gstPercent,
+        convenienceFeePaise: DEFAULT_FEE_RATES.convenienceFeePaise,
+      }
+    );
+  }
+
+  private async busTypeKeysFor(names: readonly string[]): Promise<Map<string, string | undefined>> {
+    const unique = [...new Set(names.map((n) => n.trim()).filter((n) => n.length > 0))];
+    const map = new Map<string, string | undefined>();
+    if (unique.length === 0) return map;
+    const rows = await this.connection
+      .collection<{ name?: string; key?: string }>('bus_types')
+      .find({ name: { $in: unique }, isDeleted: { $ne: true } }, { projection: { name: 1, key: 1 } })
+      .toArray();
+    for (const row of rows) {
+      if (row.name) map.set(row.name, row.key);
+    }
+    return map;
+  }
+
+  /** Real commission rule, GST and convenience fee for this operator (and optional route/seat type). */
+  async pricing(
+    actor: AuthenticatedUserActor,
+    query: { routeId?: string | undefined; seatType?: string | undefined },
+  ): Promise<ClientFarePricingRates> {
+    if (!actor.operatorId) {
+      throw new ApiException('PERMISSION_DENIED', 'Operator ID required');
+    }
+    const keys = query.seatType ? await this.busTypeKeysFor([query.seatType]) : new Map<string, string | undefined>();
+    const busTypeKey = query.seatType ? keys.get(query.seatType.trim()) : undefined;
+    const [rate, fees] = await Promise.all([
+      this.commission.seatRate({
+        operatorId: actor.operatorId,
+        routeId: query.routeId,
+        busTypeKey,
+      }),
+      this.feeRates(),
+    ]);
+    return {
+      commissionMode: rate?.mode ?? 'PERCENT',
+      commissionValue: rate?.value ?? 0,
+      commissionLabel: rate ? formatCommission(rate.mode, rate.value) : null,
+      gstPct: fees.gstPct,
+      convenienceFeePaise: fees.convenienceFeePaise,
+    };
+  }
+
+  private async toView(
+    fare: StoredFareDoc,
+    fees?: { gstPct: number; convenienceFeePaise: number },
+    busTypeKeys?: Map<string, string | undefined>,
+  ): Promise<ClientFareView> {
+    const resolvedFees = fees ?? (await this.feeRates());
+    const keys = busTypeKeys ?? (await this.busTypeKeysFor([fare.seatType]));
+    const rate = await this.commission.seatRate({
+      operatorId: fare.operatorId.toHexString(),
+      routeId: fare.routeId.toHexString(),
+      busTypeKey: keys.get(fare.seatType.trim()),
+    });
     return {
       id: fare._id.toString(),
       operatorId: fare.operatorId.toString(),
@@ -116,7 +219,12 @@ export class FaresClientManageService {
       status: fare.status,
       version: fare.version ?? 1,
       fareRuleSetVersionId: (fare.fareRuleSetVersionId ?? fare._id).toString(),
-      customerPaysWeekday: calculateCustomerPays(fare.weekday),
+      customerPaysWeekday: calculateCustomerPays(fare.weekday, {
+        commissionMode: rate?.mode,
+        commissionValue: rate?.value,
+        gstPct: resolvedFees.gstPct,
+        convenienceFeePaise: resolvedFees.convenienceFeePaise,
+      }),
       createdAt: fare.createdAt ? fare.createdAt.toISOString() : undefined,
       updatedAt: fare.updatedAt ? fare.updatedAt.toISOString() : undefined,
     };
@@ -219,7 +327,11 @@ export class FaresClientManageService {
         .exec(),
     ]);
 
-    const items = fares.map((f) => this.toView(f));
+    const [fees, busTypeKeys] = await Promise.all([
+      this.feeRates(),
+      this.busTypeKeysFor(fares.map((f) => f.seatType)),
+    ]);
+    const items = await Promise.all(fares.map((f) => this.toView(f, fees, busTypeKeys)));
     return new PaginatedResult(items, page, pageSize, total);
   }
 
@@ -244,7 +356,7 @@ export class FaresClientManageService {
       throw new ApiException('RESOURCE_NOT_FOUND', 'Fare not found');
     }
 
-    return this.toView(fare);
+    return await this.toView(fare);
   }
 
   async create(
@@ -336,7 +448,7 @@ export class FaresClientManageService {
       operatorIdOf: (record) => record.operatorId,
     });
 
-    return this.toView(created.toObject());
+    return await this.toView(created.toObject());
   }
 
   async update(
@@ -444,7 +556,7 @@ export class FaresClientManageService {
       operatorIdOf: (record) => record.operatorId,
     });
 
-    return this.toView(updated.toObject());
+    return await this.toView(updated.toObject());
   }
 
   async deleteFare(
@@ -524,6 +636,6 @@ export class FaresClientManageService {
       describe: (record) => ({ id: record._id.toHexString(), route: record.route, deleted: false }),
       operatorIdOf: (record) => record.operatorId,
     });
-    return this.toView(restored.toObject());
+    return await this.toView(restored.toObject());
   }
 }

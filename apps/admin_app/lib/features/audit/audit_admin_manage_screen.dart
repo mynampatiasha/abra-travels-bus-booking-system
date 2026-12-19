@@ -282,16 +282,15 @@ class AuditAdminManageScreen extends ConsumerStatefulWidget {
 class _AuditAdminManageScreenState
     extends ConsumerState<AuditAdminManageScreen> {
   AuditQuery _query = const AuditQuery();
+  final TextEditingController _searchController = TextEditingController();
   // The viewer's Table/List choice; null until they pick one (then the width decides)
   AbraView? _view;
   Timer? _searchPause;
 
-  /// The filter fields keep their own text; a new key gives them a fresh start.
-  int _filterEpoch = 0;
-
   @override
   void dispose() {
     _searchPause?.cancel();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -299,8 +298,8 @@ class _AuditAdminManageScreenState
       setState(() => _query = update(_query));
 
   void _clear() => setState(() {
+    _searchController.clear();
     _query = AuditQuery(newestFirst: _query.newestFirst);
-    _filterEpoch += 1;
   });
 
   void _reload() {
@@ -311,31 +310,20 @@ class _AuditAdminManageScreenState
 
   Future<void> _download(String format) async {
     final l10n = AbraLocalizations.of(context);
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.showSnackBar(
-      SnackBar(content: Text(l10n.text(AdminStrings.listExporting))),
-    );
+    final messenger = AbraToast.of(context);
+    messenger.info(l10n.text(AdminStrings.listExporting));
     try {
       final bytes = await ref
           .read(auditLogApiProvider)
-          .download(_query, format);
-      final stamp = DateTime.now().toIso8601String().substring(0, 10);
+          .download(_query, 'csv');
       downloadBytesFile(
-        'audit-log-$stamp.$format',
-        bytes,
-        mimeType: format == 'csv'
-            ? 'text/csv'
-            : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        AbraExcel.fileName('audit-log'),
+        AbraExcel.fromCsv(utf8.decode(bytes, allowMalformed: true)),
+        mimeType: AbraExcel.mimeType,
       );
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text(l10n.text(AdminStrings.listExportReady))),
-        );
+      messenger.success(l10n.text(AdminStrings.listExportReady));
     } on Object catch (error) {
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(failureText(l10n, error))));
+      messenger.error(failureText(l10n, error));
     }
   }
 
@@ -403,304 +391,203 @@ class _AuditAdminManageScreenState
 
     // The filters, entries and page buttons scroll together.
     final hasRows = !showFailure && page != null && page.items.isNotEmpty;
-    return SingleChildScrollView(
-      key: const Key('auditPageScroll'),
-      padding: EdgeInsets.all(isCompact ? AbraSpacing.md : AbraSpacing.xl),
-      child: DecoratedBox(
-        decoration: const BoxDecoration(
-          color: AbraColors.white,
-          borderRadius: AbraRadius.large,
-          border: Border.fromBorderSide(BorderSide(color: AbraColors.divider)),
-          boxShadow: AbraShadows.soft,
-        ),
-        child: ClipRRect(
-          borderRadius: AbraRadius.large,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.all(AbraSpacing.lg),
-                child: Wrap(
-                  spacing: AbraSpacing.md,
-                  runSpacing: AbraSpacing.md,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  alignment: WrapAlignment.spaceBetween,
-                  children: <Widget>[
-                    _Filters(
-                      key: ValueKey<int>(_filterEpoch),
-                      query: _query,
-                      isCompact: isCompact,
-                      onSearch: (text) {
-                        _searchPause?.cancel();
-                        _searchPause = Timer(
-                          const Duration(milliseconds: 350),
-                          () => mounted
-                              ? _change(
-                                  (q) =>
-                                      q.copyWith(search: text.trim(), page: 1),
-                                )
-                              : null,
-                        );
-                      },
-                      onChange: _change,
-                      onClear: _clear,
-                    ),
-                    Wrap(
-                      spacing: AbraSpacing.sm,
-                      runSpacing: AbraSpacing.sm,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: <Widget>[
-                        AbraViewSwitch(
-                          key: const Key('auditViewSwitch'),
-                          view: AbraViewSwitch.resolveFor(context, _view),
-                          onChanged: (v) => setState(() => _view = v),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.refresh),
-                          tooltip: l10n.text(AdminStrings.listRefresh),
-                          onPressed: _reload,
-                        ),
-                        if (access.can(PermissionKeys.auditExport))
-                          PopupMenuButton<String>(
-                            tooltip: '',
-                            onSelected: _download,
-                            itemBuilder: (context) => <PopupMenuEntry<String>>[
-                              PopupMenuItem<String>(
-                                value: 'csv',
-                                child: Text(
-                                  l10n.text(AdminStrings.listExportCsv),
-                                ),
-                              ),
-                              PopupMenuItem<String>(
-                                value: 'xlsx',
-                                child: Text(
-                                  l10n.text(AdminStrings.listExportExcel),
-                                ),
-                              ),
-                            ],
-                            child: IgnorePointer(
-                              child: AbraButton(
-                                label: l10n.text(AdminStrings.listExport),
-                                icon: Icons.file_download_outlined,
-                                variant: AbraButtonVariant.secondary,
-                                onPressed: () {},
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              SizedBox(
-                height: 2,
-                child: list.isLoading && page != null
-                    ? Semantics(
-                        label: l10n.text(AdminStrings.listUpdating),
-                        child: const LinearProgressIndicator(minHeight: 2),
-                      )
-                    : const ColoredBox(color: AbraColors.divider),
-              ),
-              // A message or the loading shape needs a height of its own.
-              if (hasRows) content else SizedBox(height: 360, child: content),
-              if (page != null && page.total > 0) ...<Widget>[
-                const Divider(),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AbraSpacing.lg,
-                    vertical: AbraSpacing.xs,
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            l10n.text(AdminStrings.listRange, <String, Object?>{
-                              'from': l10n.formatters.number(page.firstIndex),
-                              'to': l10n.formatters.number(page.lastIndex),
-                              'total': l10n.formatters.number(page.total),
-                            }),
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.chevron_left),
-                        tooltip: l10n.text(AdminStrings.listPrevious),
-                        onPressed: page.hasPrevious
-                            ? () => _change((q) => q.copyWith(page: q.page - 1))
-                            : null,
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.chevron_right),
-                        tooltip: l10n.text(AdminStrings.listNext),
-                        onPressed: page.hasNext
-                            ? () => _change((q) => q.copyWith(page: q.page + 1))
-                            : null,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Search, Person, Type, Action, the two dates and Clear.
-class _Filters extends ConsumerWidget {
-  const _Filters({
-    required this.query,
-    required this.isCompact,
-    required this.onSearch,
-    required this.onChange,
-    required this.onClear,
-    super.key,
-  });
-
-  final AuditQuery query;
-  final bool isCompact;
-  final ValueChanged<String> onSearch;
-  final void Function(AuditQuery Function(AuditQuery)) onChange;
-  final VoidCallback onClear;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l10n = AbraLocalizations.of(context);
     final choices =
         ref.watch(auditFilterChoicesProvider).value ??
         const AuditFilterChoices.empty();
-    final all = l10n.text(AdminStrings.listAll);
-
-    Widget dropdown(
-      String label,
-      String value,
-      Map<String, String> items,
-      ValueChanged<String> onPicked,
-    ) => SizedBox(
-      width: isCompact ? double.infinity : 200,
-      child: DropdownButtonFormField<String>(
-        initialValue: items.containsKey(value) ? value : '',
-        isExpanded: true,
-        decoration: InputDecoration(labelText: label, isDense: true),
-        items: <DropdownMenuItem<String>>[
-          DropdownMenuItem<String>(value: '', child: Text(all)),
-          for (final entry in items.entries)
-            DropdownMenuItem<String>(
-              value: entry.key,
-              child: Text(entry.value, overflow: TextOverflow.ellipsis),
+    return SingleChildScrollView(
+      key: const Key('auditPageScroll'),
+      padding: EdgeInsets.all(isCompact ? AbraSpacing.md : AbraSpacing.xl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          AbraFilterBar(
+            filters: <Widget>[
+              AbraFilterSearch(
+                controller: _searchController,
+                hint: l10n.text(AdminStrings.auditSearch),
+                onChanged: (text) {
+                  _searchPause?.cancel();
+                  _searchPause = Timer(
+                    const Duration(milliseconds: 350),
+                    () => mounted
+                        ? _change(
+                            (q) => q.copyWith(search: text.trim(), page: 1),
+                          )
+                        : null,
+                  );
+                },
+              ),
+              AbraFilterDropdown<String>(
+                label: l10n.text(AdminStrings.auditFilterPerson),
+                value: choices.people.containsKey(_query.personId)
+                    ? _query.personId
+                    : '',
+                width: 190,
+                items: <String?, String>{
+                  '': l10n.text(AdminStrings.listAll),
+                  ...choices.people,
+                },
+                onChanged: (value) => _change(
+                  (q) => q.copyWith(personId: value ?? '', page: 1),
+                ),
+              ),
+              AbraFilterDropdown<String>(
+                label: l10n.text(AdminStrings.auditFilterType),
+                value: _query.sensitiveOnly ? 'sensitive' : '',
+                width: 165,
+                items: <String?, String>{
+                  '': l10n.text(AdminStrings.listAll),
+                  'sensitive': l10n.text(AdminStrings.auditTypeSensitive),
+                },
+                onChanged: (value) => _change(
+                  (q) => q.copyWith(
+                    sensitiveOnly: value == 'sensitive',
+                    page: 1,
+                  ),
+                ),
+              ),
+              AbraFilterDropdown<String>(
+                label: l10n.text(AdminStrings.auditFilterAction),
+                value: choices.actions.containsKey(_query.action)
+                    ? _query.action
+                    : '',
+                width: 190,
+                items: <String?, String>{
+                  '': l10n.text(AdminStrings.listAll),
+                  ...choices.actions,
+                },
+                onChanged: (value) => _change(
+                  (q) => q.copyWith(action: value ?? '', page: 1),
+                ),
+              ),
+              AbraFilterDate(
+                label: l10n.text(AdminStrings.listDateFrom),
+                value: DateTime.tryParse(_query.from),
+                onChanged: (day) => _change(
+                  (q) => q.copyWith(
+                    from: day?.toIso8601String().substring(0, 10) ?? '',
+                    page: 1,
+                  ),
+                ),
+              ),
+              AbraFilterDate(
+                label: l10n.text(AdminStrings.listDateTo),
+                value: DateTime.tryParse(_query.to),
+                onChanged: (day) => _change(
+                  (q) => q.copyWith(
+                    to: day?.toIso8601String().substring(0, 10) ?? '',
+                    page: 1,
+                  ),
+                ),
+              ),
+            ],
+            onClear: _query.isFiltered ? _clear : null,
+            actions: <Widget>[
+              IconButton(
+                icon: const Icon(Icons.refresh),
+                tooltip: l10n.text(AdminStrings.listRefresh),
+                onPressed: _reload,
+              ),
+              if (access.can(PermissionKeys.auditExport))
+                AbraBarButton.export(
+                  key: const Key('auditExportExcel'),
+                  onPressed: () => _download('csv'),
+                ),
+              AbraViewSwitch(
+                key: const Key('auditViewSwitch'),
+                view: AbraViewSwitch.resolveFor(context, _view),
+                onChanged: (v) => setState(() => _view = v),
+              ),
+            ],
+            chips: AbraFilterChips(
+              chips: <AbraFilterChipData>[
+                if (_query.search.isNotEmpty)
+                  AbraFilterChipData('Search', _query.search),
+                if (_query.personId.isNotEmpty)
+                  AbraFilterChipData(
+                    l10n.text(AdminStrings.auditFilterPerson),
+                    choices.people[_query.personId] ?? _query.personId,
+                  ),
+                if (_query.sensitiveOnly)
+                  AbraFilterChipData(
+                    l10n.text(AdminStrings.auditFilterType),
+                    l10n.text(AdminStrings.auditTypeSensitive),
+                  ),
+                if (_query.action.isNotEmpty)
+                  AbraFilterChipData(
+                    l10n.text(AdminStrings.auditFilterAction),
+                    choices.actions[_query.action] ?? _query.action,
+                  ),
+                if (_query.from.isNotEmpty)
+                  AbraFilterChipData(l10n.text(AdminStrings.listDateFrom), _query.from),
+                if (_query.to.isNotEmpty)
+                  AbraFilterChipData(l10n.text(AdminStrings.listDateTo), _query.to),
+              ],
             ),
+          ),
+          const SizedBox(height: 16),
+          AbraTableFrame(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                SizedBox(
+                  height: 2,
+                  child: list.isLoading && page != null
+                      ? Semantics(
+                          label: l10n.text(AdminStrings.listUpdating),
+                          child: const LinearProgressIndicator(minHeight: 2),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+                // A message or the loading shape needs a height of its own.
+                if (hasRows) content else SizedBox(height: 360, child: content),
+                if (page != null && page.total > 0) ...<Widget>[
+                  const Divider(height: 1, color: AbraTableStyle.rowLine),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AbraSpacing.lg,
+                      vertical: AbraSpacing.xs,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              l10n.text(AdminStrings.listRange, <String, Object?>{
+                                'from': l10n.formatters.number(page.firstIndex),
+                                'to': l10n.formatters.number(page.lastIndex),
+                                'total': l10n.formatters.number(page.total),
+                              }),
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.chevron_left),
+                          tooltip: l10n.text(AdminStrings.listPrevious),
+                          onPressed: page.hasPrevious
+                              ? () => _change((q) => q.copyWith(page: q.page - 1))
+                              : null,
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.chevron_right),
+                          tooltip: l10n.text(AdminStrings.listNext),
+                          onPressed: page.hasNext
+                              ? () => _change((q) => q.copyWith(page: q.page + 1))
+                              : null,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ],
-        onChanged: (picked) => onPicked(picked ?? ''),
       ),
-    );
-
-    return Wrap(
-      spacing: AbraSpacing.md,
-      runSpacing: AbraSpacing.md,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: <Widget>[
-        SizedBox(
-          width: isCompact ? double.infinity : 240,
-          child: TextField(
-            decoration: InputDecoration(
-              labelText: l10n.text(AdminStrings.auditSearch),
-              prefixIcon: const Icon(Icons.search),
-              isDense: true,
-            ),
-            onChanged: onSearch,
-          ),
-        ),
-        dropdown(
-          l10n.text(AdminStrings.auditFilterPerson),
-          query.personId,
-          choices.people,
-          (value) => onChange((q) => q.copyWith(personId: value, page: 1)),
-        ),
-        dropdown(
-          l10n.text(AdminStrings.auditFilterType),
-          query.sensitiveOnly ? 'sensitive' : '',
-          <String, String>{
-            'sensitive': l10n.text(AdminStrings.auditTypeSensitive),
-          },
-          (value) => onChange(
-            (q) => q.copyWith(sensitiveOnly: value == 'sensitive', page: 1),
-          ),
-        ),
-        dropdown(
-          l10n.text(AdminStrings.auditFilterAction),
-          query.action,
-          choices.actions,
-          (value) => onChange((q) => q.copyWith(action: value, page: 1)),
-        ),
-        _DateField(
-          label: l10n.text(AdminStrings.listDateFrom),
-          value: query.from,
-          onPicked: (day) => onChange((q) => q.copyWith(from: day, page: 1)),
-        ),
-        _DateField(
-          label: l10n.text(AdminStrings.listDateTo),
-          value: query.to,
-          onPicked: (day) => onChange((q) => q.copyWith(to: day, page: 1)),
-        ),
-        if (query.isFiltered)
-          AbraButton(
-            label: l10n.text(AdminStrings.listClearFilters),
-            icon: Icons.filter_alt_off_outlined,
-            variant: AbraButtonVariant.text,
-            onPressed: onClear,
-          ),
-      ],
     );
   }
-}
-
-/// A day picked from a calendar, as `YYYY-MM-DD`; the cross clears it.
-class _DateField extends StatelessWidget {
-  const _DateField({
-    required this.label,
-    required this.value,
-    required this.onPicked,
-  });
-
-  final String label;
-  final String value;
-  final ValueChanged<String> onPicked;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 168,
-    child: InkWell(
-      borderRadius: AbraRadius.medium,
-      onTap: () async {
-        final now = DateTime.now();
-        final picked = await showDatePicker(
-          context: context,
-          initialDate: DateTime.tryParse(value) ?? now,
-          firstDate: DateTime(2020),
-          lastDate: DateTime(now.year + 1),
-        );
-        if (picked != null) onPicked(picked.toIso8601String().substring(0, 10));
-      },
-      child: InputDecorator(
-        decoration: InputDecoration(
-          labelText: label,
-          isDense: true,
-          suffixIcon: value.isEmpty
-              ? const Icon(Icons.calendar_today_outlined, size: 18)
-              : IconButton(
-                  icon: const Icon(Icons.close, size: 18),
-                  onPressed: () => onPicked(''),
-                ),
-        ),
-        child: Text(value),
-      ),
-    ),
-  );
 }
 
 /// The words of the "Sensitive" mark.
@@ -733,11 +620,7 @@ class _AuditTable extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AbraLocalizations.of(context);
-    final theme = Theme.of(context);
-    final heading = theme.textTheme.labelLarge?.copyWith(
-      color: AbraColors.textSecondary,
-      fontWeight: FontWeight.w800,
-    );
+    const heading = AbraTableStyle.headerTextStyle;
 
     Widget cell(int index, Widget child) =>
         Expanded(flex: _widths[index], child: child);
@@ -748,7 +631,9 @@ class _AuditTable extends StatelessWidget {
         Container(
           height: 44,
           padding: const EdgeInsets.symmetric(horizontal: AbraSpacing.lg),
-          color: AbraColors.lightGray,
+          decoration: const BoxDecoration(
+            gradient: AbraTableStyle.headerGradient,
+          ),
           child: Row(
             children: <Widget>[
               cell(
@@ -769,7 +654,7 @@ class _AuditTable extends StatelessWidget {
                               ? Icons.arrow_downward
                               : Icons.arrow_upward,
                           size: 16,
-                          color: AbraColors.textSecondary,
+                          color: AbraTableStyle.headerText,
                         ),
                       ],
                     ),
@@ -792,16 +677,19 @@ class _AuditTable extends StatelessWidget {
             ],
           ),
         ),
-        const Divider(height: 1),
         ListView.separated(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             itemCount: entries.length,
-            separatorBuilder: (context, index) => const Divider(height: 1),
+            separatorBuilder: (context, index) =>
+                const Divider(height: 1, color: AbraTableStyle.rowLine),
             itemBuilder: (context, index) {
               final entry = entries[index];
-              return InkWell(
-                onTap: () => onOpen(entry),
+              return Material(
+                color: index.isOdd ? AbraTableStyle.stripe : Colors.white,
+                child: InkWell(
+                  hoverColor: AbraTableStyle.hover,
+                  onTap: () => onOpen(entry),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: AbraSpacing.lg,
@@ -842,6 +730,7 @@ class _AuditTable extends StatelessWidget {
                     ],
                   ),
                 ),
+              ),
               );
             },
         ),

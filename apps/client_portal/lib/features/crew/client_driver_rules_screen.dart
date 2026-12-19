@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import '../../shell/portal_refresh_provider.dart';
@@ -6,12 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_core/shared_core.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_permissions/shared_permissions.dart';
-import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
-import '../../l10n/portal_strings.dart';
 import '../../core/browser_files.dart';
+import '../../core/widgets/portal_filter_bar.dart';
 
 /// Driver rules (bus owner side): the checklists drivers answer and the reports they send.
 /// Talks to `client/driver-rules` (Phase 9, driver_rules). Every change returns the whole rule set.
@@ -74,6 +74,7 @@ class ClientDriverRulesScreen extends ConsumerStatefulWidget {
 
 class _State extends ConsumerState<ClientDriverRulesScreen> with SingleTickerProviderStateMixin {
   late final TabController _tabs = TabController(length: 3, vsync: this);
+  final _searchCtrl = TextEditingController();
   Map<String, dynamic>? _rules;
   String? _loadError;
   bool _busy = false;
@@ -88,6 +89,7 @@ class _State extends ConsumerState<ClientDriverRulesScreen> with SingleTickerPro
 
   @override
   void dispose() {
+    _searchCtrl.dispose();
     _tabs.dispose();
     super.dispose();
   }
@@ -102,31 +104,50 @@ class _State extends ConsumerState<ClientDriverRulesScreen> with SingleTickerPro
     }
   }
 
-  void _say(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _say(String text, {required AbraToastKind kind}) =>
+      AbraToast.show(context, kind, text);
 
   Future<void> _run(Future<Map<String, dynamic>> Function() call, String done) async {
     setState(() => _busy = true);
     try {
       final rules = await call();
       if (mounted) setState(() => _rules = rules);
-      _say(done);
+      _say(done, kind: AbraToastKind.success);
     } catch (e) {
-      _say(_failure(e));
+      _say(_failure(e), kind: AbraToastKind.error);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  List<Map<String, dynamic>> _items(String kind) =>
-      ((_rules?[kind] as List?) ?? const <Object?>[]).whereType<Map<dynamic, dynamic>>().map((m) => m.cast<String, dynamic>()).toList();
+  List<Map<String, dynamic>> _items(String kind) {
+    final all = ((_rules?[kind] as List?) ?? const <Object?>[])
+        .whereType<Map<dynamic, dynamic>>()
+        .map((m) => m.cast<String, dynamic>())
+        .toList();
+    final q = _searchCtrl.text.trim().toLowerCase();
+    if (q.isEmpty) return all;
+    return all.where((m) {
+      final hay = '${m['label'] ?? m['name'] ?? ''}'.toLowerCase();
+      return hay.contains(q);
+    }).toList();
+  }
 
   Future<void> _export() async {
     try {
       final bytes = await _api.export();
-      downloadBytesFile('driver-rules.csv', Uint8List.fromList(bytes), 'text/csv');
-      _say('Export downloaded.');
+      final excelBytes = AbraExcel.fromCsv(
+        utf8.decode(bytes),
+        sheetName: 'Driver rules',
+      );
+      downloadBytesFile(
+        AbraExcel.fileName('driver-rules'),
+        excelBytes,
+        AbraExcel.mimeType,
+      );
+      _say('Export downloaded.', kind: AbraToastKind.success);
     } catch (e) {
-      _say(_failure(e));
+      _say(_failure(e), kind: AbraToastKind.error);
     }
   }
 
@@ -147,9 +168,12 @@ class _State extends ConsumerState<ClientDriverRulesScreen> with SingleTickerPro
     try {
       await _api.bulkAction();
       await _load();
-      _say('Your rules are back to the Abra defaults.');
+      _say(
+        'Your rules are back to the Abra defaults.',
+        kind: AbraToastKind.success,
+      );
     } catch (e) {
-      _say(_failure(e));
+      _say(_failure(e), kind: AbraToastKind.error);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -248,7 +272,7 @@ class _State extends ConsumerState<ClientDriverRulesScreen> with SingleTickerPro
               items: [for (final e in _questionTypes.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
               onChanged: (v) => setLocal(() => type = v ?? type),
             ),
-            CheckboxListTile(contentPadding: EdgeInsets.zero, title: const Text('The driver must answer'), value: required, onChanged: (v) => setLocal(() => required = v ?? false)),
+            CheckboxListTile(contentPadding: EdgeInsets.zero, title: const Text('The captain must answer'), value: required, onChanged: (v) => setLocal(() => required = v ?? false)),
           ]),
           actions: [
             TextButton(onPressed: () => Navigator.of(d).pop(), child: const Text('Cancel')),
@@ -419,48 +443,77 @@ class _State extends ConsumerState<ClientDriverRulesScreen> with SingleTickerPro
     final access = ref.watch(accessProvider);
     final canManage = access.can(PermissionKeys.driverRulesManage);
     final canExport = access.can(PermissionKeys.driverRulesExport);
+    final search = _searchCtrl.text.trim();
     return PortalPageRefreshHook(
       onRefresh: _load,
       child: SingleChildScrollView(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
-          child: Row(children: [
-            Expanded(
-              child: Text(
-                AbraLocalizations.of(context).text(PortalStrings.crewRulesPageSubtitle),
-                style: const TextStyle(color: AbraColors.textSecondary),
+        padding: PortalListLayout.padding(context),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          // The API returns the whole rule set (no paging), so search filters
+          // checklist questions and report names locally across the full set.
+          PortalFilterBar(
+            search: TextField(
+              controller: _searchCtrl,
+              decoration: portalSearchDecoration(
+                hint: 'Search questions or reports',
+                onClear: search.isEmpty
+                    ? null
+                    : () => setState(() => _searchCtrl.clear()),
               ),
+              onChanged: (_) => setState(() {}),
             ),
-            if (canExport) OutlinedButton.icon(key: const Key('export-csv'), icon: const Icon(Icons.download, size: 18), label: const Text('Export CSV'), onPressed: _export),
-            if (canManage) ...[
-              const SizedBox(width: 8),
-              FilledButton(key: const Key('bulk-action'), onPressed: _busy ? null : _bulk, child: const Text('Reset to Abra defaults')),
+            onClear: search.isEmpty
+                ? null
+                : () => setState(() => _searchCtrl.clear()),
+            actions: [
+              if (canExport)
+                OutlinedButton.icon(
+                  key: const Key('export-csv'),
+                  icon: const Icon(Icons.download, size: 18),
+                  label: const Text('Export Excel'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 44),
+                  ),
+                  onPressed: _export,
+                ),
+              if (canManage)
+                FilledButton(
+                  key: const Key('bulk-action'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 44),
+                  ),
+                  onPressed: _busy ? null : _bulk,
+                  child: const Text('Reset to Abra defaults'),
+                ),
             ],
-          ]),
-        ),
-        TabBar(
-          controller: _tabs,
-          labelColor: AbraColors.navy,
-          tabs: const [Tab(text: 'Before the trip'), Tab(text: 'After the trip'), Tab(text: 'Reports')],
-        ),
-        if (_loadError != null)
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: Row(children: [Expanded(child: Text(_loadError!)), TextButton(onPressed: _load, child: const Text('Try again'))]),
-          )
-        else if (_rules == null)
-          const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
-        else
-          ListenableBuilder(
-            listenable: _tabs,
-            builder: (context, _) => switch (_tabs.index) {
-              0 => _checklist('pre', canManage),
-              1 => _checklist('end', canManage),
-              _ => _reports(canManage),
-            },
+            chips: [
+              if (search.isNotEmpty) PortalFilterChipData('Search', search),
+            ],
           ),
-      ]),
-    ));
+          const SizedBox(height: PortalListLayout.gap),
+          TabBar(
+            controller: _tabs,
+            labelColor: AbraColors.navy,
+            tabs: const [Tab(text: 'Before the trip'), Tab(text: 'After the trip'), Tab(text: 'Reports')],
+          ),
+          if (_loadError != null)
+            Padding(
+              padding: const EdgeInsets.all(24),
+              child: Row(children: [Expanded(child: Text(_loadError!)), TextButton(onPressed: _load, child: const Text('Try again'))]),
+            )
+          else if (_rules == null)
+            const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
+          else
+            ListenableBuilder(
+              listenable: _tabs,
+              builder: (context, _) => switch (_tabs.index) {
+                0 => _checklist('pre', canManage),
+                1 => _checklist('end', canManage),
+                _ => _reports(canManage),
+              },
+            ),
+        ]),
+      ),
+    );
   }
 }

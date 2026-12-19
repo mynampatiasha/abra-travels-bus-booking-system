@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import '../../shell/admin_refresh_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_localization/shared_localization.dart' show formatIndiaDayTime;
 import 'package:shared_models/shared_models.dart';
 import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
@@ -31,28 +33,33 @@ const List<_ReportTab> _tabs = <_ReportTab>[
     ('Passenger', 'passenger', 'text'),
     ('Route', 'route', 'text'),
     ('Operator', 'operator', 'text'),
-    ('Amount', 'amountPaise', 'paise'),
+    ('Paid', 'amountPaise', 'paise'),
+    ('Refunded', 'refundedPaise', 'paise'),
+    ('After refunds', 'netPaise', 'paise'),
     ('Commission', 'commissionPaise', 'paise'),
     ('Status', 'status', 'text'),
+    ('Booked at', 'bookedAt', 'time'),
   ], 'pnr'),
   _ReportTab('operators', 'Operators', <(String, String, String)>[
     ('Operator', 'operator', 'text'),
     ('Bookings', 'bookings', 'count'),
-    ('Sales', 'salesPaise', 'paise'),
+    ('Sales after refunds', 'salesPaise', 'paise'),
     ('Cancelled', 'cancelled', 'count'),
   ], 'key'),
   _ReportTab('routes', 'Routes', <(String, String, String)>[
     ('Route', 'route', 'text'),
     ('Bookings', 'bookings', 'count'),
-    ('Sales', 'salesPaise', 'paise'),
+    ('Sales after refunds', 'salesPaise', 'paise'),
     ('Occupancy', 'occupancyPercent', 'percent'),
   ], 'key'),
   _ReportTab('cancellations', 'Cancellations', <(String, String, String)>[
     ('PNR', 'pnr', 'text'),
     ('Route', 'route', 'text'),
     ('Operator', 'operator', 'text'),
-    ('Amount', 'amountPaise', 'paise'),
-    ('Booked', 'bookedAt', 'text'),
+    ('Paid', 'amountPaise', 'paise'),
+    ('Refunded', 'refundedPaise', 'paise'),
+    ('Status', 'status', 'text'),
+    ('Booked at', 'bookedAt', 'time'),
   ], 'pnr'),
   _ReportTab('refunds', 'Refunds', <(String, String, String)>[
     ('Refund', 'refundNo', 'text'),
@@ -60,6 +67,7 @@ const List<_ReportTab> _tabs = <_ReportTab>[
     ('Amount', 'amountPaise', 'paise'),
     ('Paid by', 'paidBy', 'text'),
     ('Status', 'status', 'text'),
+    ('Created at', 'createdAt', 'time'),
   ], 'pnr'),
   _ReportTab('occupancy', 'Occupancy', <(String, String, String)>[
     ('Trip', 'trip', 'text'),
@@ -82,6 +90,8 @@ String _cell(JsonMap row, String field, String kind) {
   return switch (kind) {
     'paise' => rupeesText(value is num ? value : 0),
     'percent' => '$value%',
+    // India time, "9 Dec 2026, 10:07 am" (never the raw UTC text)
+    'time' => value is String && value.isNotEmpty ? formatIndiaDayTime(value) : '-',
     _ =>
       field.endsWith('At') && value is String && value.length > 10
           ? value.substring(0, 10)
@@ -148,15 +158,20 @@ class _AdminReportsPageState extends ConsumerState<AdminReportsPage> {
         .reportRows(_current.type, _range, '${row[_current.rowKey]}');
   });
 
-  Future<void> _download(Future<Uint8List> Function() make, String name) async {
+  Future<void> _downloadExcel(
+    Future<Uint8List> Function() make,
+    String slug,
+  ) async {
     try {
       final bytes = await make();
-      downloadBytesFile(name, bytes, mimeType: 'text/csv');
+      downloadBytesFile(
+        AbraExcel.fileName(slug),
+        AbraExcel.fromCsv(utf8.decode(bytes, allowMalformed: true)),
+        mimeType: AbraExcel.mimeType,
+      );
     } on Object catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(problemText(error))));
+        AbraToast.error(context, problemText(error));
       }
     }
   }
@@ -165,18 +180,76 @@ class _AdminReportsPageState extends ConsumerState<AdminReportsPage> {
   Widget build(BuildContext context) {
     final api = ref.read(insightsApiProvider);
     return AdminPageRefreshHook(
-      onRefresh: _reload,
+      onRefresh: () {
+        final open = _open;
+        _reload();
+        // The row that was open stays open, with its lines loaded again.
+        if (open != null) _openRow(open);
+      },
       child: Scaffold(
       backgroundColor: const Color(0xFFF3F5F7),
       body: ListView(
         padding: const EdgeInsets.all(AbraSpacing.xl),
         children: <Widget>[
-
-          const Text(
-            'Counted from the bookings, refunds and trips at the moment you open them.',
-            style: TextStyle(color: AbraColors.textSecondary),
+          AbraFilterBar(
+            filters: <Widget>[
+              AbraFilterSearch(
+                fieldKey: const Key('report-search'),
+                controller: _search,
+                hint: 'Search…',
+                onChanged: (_) {},
+                onSubmitted: (_) => _reload(),
+              ),
+              AbraFilterDropdown<String>(
+                label: 'Range',
+                value: _range,
+                width: 145,
+                items: const <String?, String>{
+                  '7d': '7 days',
+                  '30d': '30 days',
+                  '90d': '90 days',
+                },
+                onChanged: (v) {
+                  if (v != null && v.isNotEmpty) {
+                    _range = v;
+                    _reload();
+                  }
+                },
+              ),
+            ],
+            onClear: _search.text.trim().isNotEmpty
+                ? () {
+                    _search.clear();
+                    _reload();
+                  }
+                : null,
+            actions: <Widget>[
+              AbraBarButton.export(
+                key: const Key('export-excel'),
+                onPressed: () => _downloadExcel(
+                  () => api.reportCsv(_current.type, _range, _search.text),
+                  'report-${_current.type}-$_range',
+                ),
+              ),
+              AbraBarButton(
+                label: 'Print',
+                icon: Icons.print,
+                onPressed: printPage,
+              ),
+              AbraViewSwitch(
+                key: const Key('reportsViewSwitch'),
+                view: AbraViewSwitch.resolveFor(context, _shown),
+                onChanged: (v) => setState(() => _shown = v),
+              ),
+            ],
+            chips: AbraFilterChips(
+              chips: <AbraFilterChipData>[
+                if (_search.text.trim().isNotEmpty)
+                  AbraFilterChipData('Search', _search.text.trim()),
+              ],
+            ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -191,74 +264,6 @@ class _AdminReportsPageState extends ConsumerState<AdminReportsPage> {
                     _reload();
                   },
                 ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: <Widget>[
-              for (final r in const <(String, String)>[
-                ('7d', '7 days'),
-                ('30d', '30 days'),
-                ('90d', '90 days'),
-              ])
-                ChoiceChip(
-                  key: Key('range-${r.$1}'),
-                  label: Text(r.$2),
-                  selected: _range == r.$1,
-                  onSelected: (_) {
-                    _range = r.$1;
-                    _reload();
-                  },
-                ),
-              SizedBox(
-                width: 240,
-                child: TextField(
-                  key: const Key('report-search'),
-                  controller: _search,
-                  decoration: const InputDecoration(
-                    labelText: 'Search',
-                    prefixIcon: Icon(Icons.search),
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
-                  onSubmitted: (_) => _reload(),
-                ),
-              ),
-              AbraViewSwitch(
-                key: const Key('reportsViewSwitch'),
-                view: AbraViewSwitch.resolveFor(context, _shown),
-                onChanged: (v) => setState(() => _shown = v),
-              ),
-              OutlinedButton.icon(
-                key: const Key('export-csv'),
-                onPressed: () => _download(
-                  () => api.reportCsv(_current.type, _range, _search.text),
-                  'report-${_current.type}-$_range.csv',
-                ),
-                icon: const Icon(Icons.download, size: 18),
-                label: const Text('Export CSV'),
-              ),
-              OutlinedButton(
-                key: const Key('export-excel'),
-                onPressed: () => _download(
-                  () => api.reportCsv(
-                    _current.type,
-                    _range,
-                    _search.text,
-                    format: 'xlsx',
-                  ),
-                  'report-${_current.type}-$_range.csv',
-                ),
-                child: const Text('Excel (CSV)'),
-              ),
-              OutlinedButton.icon(
-                onPressed: printPage,
-                icon: const Icon(Icons.print, size: 18),
-                label: const Text('Print'),
-              ),
             ],
           ),
           const SizedBox(height: 16),
@@ -290,34 +295,43 @@ class _AdminReportsPageState extends ConsumerState<AdminReportsPage> {
                   _Totals(totals: data.totals),
                   if (_current.type == 'sales' && data.byDay.isNotEmpty)
                     _SalesByDay(points: data.byDay),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 12),
                   if (data.rows.isEmpty)
                     const Padding(
                       padding: EdgeInsets.all(24),
                       child: Text('Nothing in this period.'),
                     )
                   else if (AbraViewSwitch.resolveFor(context, _shown) == AbraView.table)
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: DataTable(
-                        showCheckboxColumn: false,
-                        columns: <DataColumn>[
-                          for (final c in _current.columns)
-                            DataColumn(label: Text(c.$1)),
-                        ],
-                        rows: <DataRow>[
-                          for (final row in data.rows)
-                            DataRow(
-                              key: ValueKey<String>(
-                                'row-${row[_current.rowKey]}',
+                    AbraTableFrame(
+                      child: LayoutBuilder(
+                        builder: (context, box) => SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(minWidth: box.maxWidth),
+                            child: AbraGridTable(
+                              table: DataTable(
+                                showCheckboxColumn: false,
+                                columns: <DataColumn>[
+                                  for (final c in _current.columns)
+                                    DataColumn(label: Text(c.$1)),
+                                ],
+                                rows: <DataRow>[
+                                  for (final row in data.rows)
+                                    DataRow(
+                                      key: ValueKey<String>(
+                                        'row-${row[_current.rowKey]}',
+                                      ),
+                                      onSelectChanged: (_) => _openRow(row),
+                                      cells: <DataCell>[
+                                        for (final c in _current.columns)
+                                          DataCell(Text(_cell(row, c.$2, c.$3))),
+                                      ],
+                                    ),
+                                ],
                               ),
-                              onSelectChanged: (_) => _openRow(row),
-                              cells: <DataCell>[
-                                for (final c in _current.columns)
-                                  DataCell(Text(_cell(row, c.$2, c.$3))),
-                              ],
                             ),
-                        ],
+                          ),
+                        ),
                       ),
                     )
                   else
@@ -357,13 +371,13 @@ class _AdminReportsPageState extends ConsumerState<AdminReportsPage> {
                         _open = null;
                         _detail = null;
                       }),
-                      onExport: () => _download(
+                      onExport: () => _downloadExcel(
                         () => api.reportRowsCsv(
                           _current.type,
                           _range,
                           '${_open![_current.rowKey]}',
                         ),
-                        'report-${_current.type}-rows.csv',
+                        'report-${_current.type}-rows',
                       ),
                     ),
                   ],
@@ -399,9 +413,12 @@ class _Totals extends StatelessWidget {
 
   static const Map<String, String> _labels = <String, String>{
     'bookings': 'Bookings',
-    'grossPaise': 'Gross sales',
+    'grossPaise': 'Customers paid',
+    'refundedPaise': 'Refunded',
+    'netPaise': 'Sales after refunds',
+    'cancelled': 'Cancelled in full',
     'commissionPaise': 'Commission',
-    'salesPaise': 'Sales',
+    'salesPaise': 'Sales after refunds',
     'amountPaise': 'Amount',
     'refunds': 'Refunds',
     'trips': 'Trips',
@@ -418,7 +435,7 @@ class _SalesByDay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final top = points
-        .map((p) => p.grossPaise)
+        .map((p) => p.netPaise)
         .fold<int>(0, (a, b) => a > b ? a : b);
     return Container(
       margin: const EdgeInsets.only(top: 12),
@@ -431,7 +448,7 @@ class _SalesByDay extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           const Text(
-            'Gross sales by day',
+            'Sales after refunds, by day booked',
             style: TextStyle(fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 8),
@@ -443,10 +460,10 @@ class _SalesByDay extends StatelessWidget {
                 for (final p in points)
                   Expanded(
                     child: Tooltip(
-                      message: '${p.day}: ${rupeesText(p.grossPaise)}',
+                      message: '${p.day}: ${rupeesText(p.netPaise)} (paid ${rupeesText(p.grossPaise)}, refunded ${rupeesText(p.refundedPaise)})',
                       child: Container(
                         margin: const EdgeInsets.symmetric(horizontal: 1),
-                        height: top == 0 ? 1 : 90 * p.grossPaise / top + 1,
+                        height: top == 0 ? 1 : 90 * p.netPaise / top + 1,
                         color: AbraColors.blue,
                       ),
                     ),

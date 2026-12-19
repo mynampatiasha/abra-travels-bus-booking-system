@@ -267,6 +267,15 @@ void main() {
           'codeLength': 6,
           'channel': 'EMAIL',
         }).channel,
+        OtpDeliveryChannel.email,
+      );
+      expect(
+        OtpDispatch.fromJson(const <String, Object?>{
+          'expiresInSeconds': 300,
+          'resendAfterSeconds': 30,
+          'codeLength': 6,
+          'channel': 'PIGEON',
+        }).channel,
         OtpDeliveryChannel.unknown,
       );
 

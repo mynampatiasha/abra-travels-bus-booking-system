@@ -138,7 +138,7 @@ export function indiaDayRange(at: Date = new Date()): { from: Date; to: Date; da
   return { from, to: new Date(from.getTime() + 86_400_000), day };
 }
 
-/** "Sat 22 Nov, 21:30" in India time, the way people read a departure. */
+/** "Sat 22 Nov, 9:30 pm" in India time. 12-hour: "14:00" was read back as 4 PM. */
 export function indiaDateTime(value: string | Date | null | undefined): string | null {
   if (!value) return null;
   const at = typeof value === 'string' ? new Date(value) : value;
@@ -148,9 +148,9 @@ export function indiaDateTime(value: string | Date | null | undefined): string |
     weekday: 'short',
     day: 'numeric',
     month: 'short',
-    hour: '2-digit',
+    hour: 'numeric',
     minute: '2-digit',
-    hour12: false,
+    hour12: true,
   });
 }
 

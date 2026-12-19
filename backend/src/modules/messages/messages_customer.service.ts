@@ -25,11 +25,13 @@ export interface CustomerMessageView {
   /** Where it was sent: their own number or email. */
   address: string;
   bookingId: string | null;
+  /** The booking's PNR: the app opens the booking by it, so addresses never show the id. */
+  pnr: string | null;
 }
 
 type StoredMessage = Message & { _id: Types.ObjectId; createdAt: Date };
 
-function toCustomerView(message: StoredMessage): CustomerMessageView {
+function toCustomerView(message: StoredMessage, pnr: string | null = null): CustomerMessageView {
   return {
     id: message._id.toHexString(),
     at: message.createdAt.toISOString(),
@@ -39,6 +41,7 @@ function toCustomerView(message: StoredMessage): CustomerMessageView {
     body: message.body,
     address: message.address,
     bookingId: message.bookingId ? message.bookingId.toHexString() : null,
+    pnr,
   };
 }
 
@@ -72,7 +75,13 @@ export class MessagesCustomerService {
         .exec(),
       this.model.countDocuments(filter).exec(),
     ]);
-    return new PaginatedResult(items.map(toCustomerView), query.page, query.pageSize, total);
+    const pnrs = await this.pnrsOf(items);
+    return new PaginatedResult(
+      items.map((m) => toCustomerView(m, m.bookingId ? (pnrs.get(m.bookingId.toHexString()) ?? null) : null)),
+      query.page,
+      query.pageSize,
+      total,
+    );
   }
 
   async get(actor: AuthenticatedUserActor, id: string): Promise<CustomerMessageView> {
@@ -84,6 +93,18 @@ export class MessagesCustomerService {
       : null;
     // Someone else's message looks exactly like one that does not exist
     if (!message) throw new ApiException('RESOURCE_NOT_FOUND', 'That message was not found');
-    return toCustomerView(message);
+    const pnrs = await this.pnrsOf([message]);
+    return toCustomerView(message, message.bookingId ? (pnrs.get(message.bookingId.toHexString()) ?? null) : null);
+  }
+
+  /** PNRs of the bookings these messages are about, by booking id text. */
+  private async pnrsOf(messages: Array<{ bookingId?: Types.ObjectId }>): Promise<Map<string, string>> {
+    const ids = messages.map((m) => m.bookingId).filter((id): id is Types.ObjectId => !!id);
+    if (ids.length === 0) return new Map();
+    const rows = await this.model.db
+      .collection<{ _id: Types.ObjectId; pnr?: string }>('bookings')
+      .find({ _id: { $in: ids } }, { projection: { pnr: 1 } })
+      .toArray();
+    return new Map(rows.filter((r) => r.pnr).map((r) => [r._id.toHexString(), r.pnr!]));
   }
 }

@@ -301,7 +301,7 @@ export class DriversAssistantTools implements OnModuleInit {
             tripId: trip.id,
             minutes,
             reason,
-            proofNote: `Told to the assistant by the driver: ${proofNote}`,
+            proofNote: `Told to the assistant by the captain: ${proofNote}`,
           },
         };
       },

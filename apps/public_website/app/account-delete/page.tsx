@@ -40,7 +40,7 @@ export default function AccountDeletePage() {
 
         <h3>Without the app</h3>
         <p>
-          Send a request through our <Link href="/contact">contact form</Link> with the subject &quot;Delete my
+          Send a request through our <Link href="/contact">contact form</Link> with the message &quot;Delete my
           account&quot; and the mobile number of your account. We confirm the request with a code sent to that
           number and delete the account within 30 days.
         </p>

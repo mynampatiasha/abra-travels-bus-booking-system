@@ -94,7 +94,7 @@ describe('client bus import rows', () => {
     expect(text).toMatch(/Bus Type: "Flying Carpet" is not an active bus type/);
     expect(text).toMatch(/Layout: "3\+3" is not a seat arrangement/);
     expect(text).toMatch(/Amenities: "Jacuzzi" is not an amenity/);
-    expect(text).toMatch(/Default Driver: Suresh is not a driver/);
+    expect(text).toMatch(/Default Driver: Suresh is not a captain/);
     expect(text).toMatch(/^Registration:/m);
     expect(text).toMatch(/^Seats:/m);
     expect(text).toMatch(/^Insurance Expiry:/m);
@@ -105,9 +105,9 @@ describe('client bus import rows', () => {
     const mine = await prepare({ operator_id: otherOperator.toHexString() });
     expect('errors' in mine && mine.errors).toEqual(['Operator ID: you can only add buses to your own company.']);
     const stranger = await prepare({ default_driver: new Types.ObjectId().toHexString() });
-    expect('errors' in stranger && stranger.errors[0]).toMatch(/choose a driver from your crew list/);
+    expect('errors' in stranger && stranger.errors[0]).toMatch(/choose a captain from your crew list/);
     const strangerPhone = await prepare({ default_driver: '9000000001' });
-    expect('errors' in strangerPhone && strangerPhone.errors[0]).toMatch(/choose a driver from your crew list/);
+    expect('errors' in strangerPhone && strangerPhone.errors[0]).toMatch(/choose a captain from your crew list/);
   });
 
   it('a registration that exists, or repeats in the file, is refused', async () => {

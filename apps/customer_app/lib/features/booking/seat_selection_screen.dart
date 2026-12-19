@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,10 +12,8 @@ import '../../app/providers.dart';
 import '../../core/async_value_view.dart';
 import '../../core/format/rupees.dart';
 import '../../core/page_refresh.dart';
-import '../../core/ui/chips.dart';
 import '../../core/ui/responsive.dart';
 import '../../core/ui/state_views.dart';
-import '../../core/ui/sticky_action_bar.dart';
 import '../../l10n/customer_strings.dart';
 import '../../routing/app_routes.dart';
 import '../authentication/gate/require_sign_in.dart';
@@ -32,6 +28,7 @@ import 'controllers/seat_selection_rules.dart';
 import 'models/seat_models.dart';
 import 'repositories/booking_repository.dart';
 import 'widgets/seat_grid.dart';
+import 'widgets/seat_summary.dart';
 import 'widgets/seat_legend.dart';
 import 'widgets/trip_summary_card.dart';
 
@@ -219,7 +216,12 @@ class _SeatSelectionScreenState extends ConsumerState<SeatSelectionScreen> {
                 onSeatTap: _onSeatTap,
                 onRetry: () => ref.invalidate(seatMapProvider(_tripId)),
                 sideSummary: sideSummary
-                    ? _SummaryCard(
+                    ? SeatBookingSummary(
+                        asCard: true,
+                        operatorName: trip.operator.name,
+                        busType: trip.bus.typeName,
+                        rating: map?.operatorRating,
+                        ratingCount: map?.operatorRatingCount,
                         summary: summary,
                         total: total,
                         onContinue: canContinue ? () => _continue(chosen) : null,
@@ -253,12 +255,14 @@ class _SeatSelectionScreenState extends ConsumerState<SeatSelectionScreen> {
           ),
           bottomNavigationBar: sideSummary || trip == null || trip.isSoldOut
               ? null
-              : StickyActionBar(
-                  title: total,
-                  subtitle: summary,
-                  captionFirst: true,
-                  actionLabel: l10n.text(CustomerStrings.seatContinue),
-                  onAction: canContinue ? () => _continue(chosen) : null,
+              : SeatBookingSummary(
+                  operatorName: trip.operator.name,
+                  busType: trip.bus.typeName,
+                  rating: map?.operatorRating,
+                  ratingCount: map?.operatorRatingCount,
+                  summary: summary,
+                  total: total,
+                  onContinue: canContinue ? () => _continue(chosen) : null,
                 ),
           body: body,
         ),
@@ -297,7 +301,8 @@ class _SeatBody extends StatefulWidget {
 }
 
 class _SeatBodyState extends State<_SeatBody> {
-  SeatPlaceType? _filterPlaceType;
+  /// The price chip chosen: seats at other prices are dimmed.
+  int? _highlightFare;
 
   @override
   Widget build(BuildContext context) {
@@ -307,58 +312,21 @@ class _SeatBodyState extends State<_SeatBody> {
         ? SeatLayoutKind.fromBerthType(widget.trip.bus.berthType) ==
               SeatLayoutKind.sleeper
         : map.hasDecks;
-
-    final hasSeater = map != null && map.seats.any((s) => !s.isSleeper);
-    final hasSleeperSeat = map != null && map.seats.any((s) => s.isSleeper);
-    final int? minSeaterFare = hasSeater
-        ? map.seats
-            .where((s) => !s.isSleeper && s.farePaise > 0)
-            .map((s) => s.farePaise)
-            .fold<int?>(null, (a, b) => a == null ? b : math.min(a, b))
-        : null;
-    final int? minSleeperFare = hasSleeperSeat
-        ? map.seats
-            .where((s) => s.isSleeper && s.farePaise > 0)
-            .map((s) => s.farePaise)
-            .fold<int?>(null, (a, b) => a == null ? b : math.min(a, b))
+    final bands = map?.priceBands ?? const <({int farePaise, int freeSeats})>[];
+    // A price that no free seat has any more (seats were booked meanwhile)
+    final highlight = bands.any((b) => b.farePaise == _highlightFare)
+        ? _highlightFare
         : null;
 
     final content = <Widget>[
       TripSummaryCard(trip: widget.trip),
-      if (hasSeater && hasSleeperSeat)
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: <Widget>[
-              FilterChip(
-                label: Text(l10n.text(CustomerStrings.seatFilterAll)),
-                selected: _filterPlaceType == null,
-                onSelected: (_) => setState(() => _filterPlaceType = null),
-              ),
-              const SizedBox(width: 8),
-              FilterChip(
-                label: Text(minSeaterFare != null
-                    ? l10n.text(CustomerStrings.seatFilterSeatFare, <String, Object?>{
-                        'fare': formatRupees(l10n, minSeaterFare, currencyCode: widget.trip.currency),
-                      })
-                    : l10n.text(CustomerStrings.seatFilterSeat)),
-                selected: _filterPlaceType == SeatPlaceType.seat,
-                onSelected: (_) => setState(() => _filterPlaceType = SeatPlaceType.seat),
-              ),
-              const SizedBox(width: 8),
-              FilterChip(
-                label: Text(minSleeperFare != null
-                    ? l10n.text(CustomerStrings.seatFilterSleeperFare, <String, Object?>{
-                        'fare': formatRupees(l10n, minSleeperFare, currencyCode: widget.trip.currency),
-                      })
-                    : l10n.text(CustomerStrings.seatFilterSleeper)),
-                selected: _filterPlaceType == SeatPlaceType.sleeper,
-                onSelected: (_) => setState(() => _filterPlaceType = SeatPlaceType.sleeper),
-              ),
-            ],
-          ),
+      if (bands.isNotEmpty)
+        SeatPriceChips(
+          bands: bands,
+          selected: highlight,
+          currencyCode: widget.trip.currency,
+          onSelected: (fare) => setState(() => _highlightFare = fare),
         ),
-      if (isSleeper) _DeckTabs(deck: widget.deck, onChanged: widget.onDeck),
       AbraCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -375,44 +343,37 @@ class _SeatBodyState extends State<_SeatBody> {
           ],
         ),
       ),
-      AbraCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            _DeckHeader(showDeck: isSleeper, deck: widget.deck),
-            const SizedBox(height: AbraSpacing.sm),
-            if (widget.mapValue.isLoading && map == null)
-              SeatGridSkeleton(berths: isSleeper)
-            else
-              AsyncValueView<SeatMap>(
-                value: widget.mapValue,
-                onRetry: widget.onRetry,
-                data: (context, map) => map.seats.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            vertical: AbraSpacing.xxl,
-                          ),
-                          child: Text(
-                            // A trip whose seat map has no seats: nothing can be booked
-                            l10n.text(CustomerStrings.seatSoldOutTitle),
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(color: AbraColors.textSecondary),
-                          ),
-                        ),
-                      )
-                    : SeatGrid(
-                        map: map,
-                        deck: map.hasDecks ? widget.deck : SeatDeck.lower,
-                        chosenIds: widget.chosenIds,
-                        currencyCode: widget.trip.currency,
-                        onSeatTap: widget.onSeatTap,
-                        filterPlaceType: _filterPlaceType,
-                      ),
-              ),
-          ],
+      if (widget.mapValue.isLoading && map == null)
+        AbraCard(child: SeatGridSkeleton(berths: isSleeper))
+      else
+        AsyncValueView<SeatMap>(
+          value: widget.mapValue,
+          onRetry: widget.onRetry,
+          data: (context, map) => map.seats.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: AbraSpacing.xxl,
+                    ),
+                    child: Text(
+                      // A trip whose seat map has no seats: nothing can be booked
+                      l10n.text(CustomerStrings.seatSoldOutTitle),
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(color: AbraColors.textSecondary),
+                    ),
+                  ),
+                )
+              : SeatMapPanels(
+                  map: map,
+                  chosenIds: widget.chosenIds,
+                  currencyCode: widget.trip.currency,
+                  onSeatTap: widget.onSeatTap,
+                  deck: widget.deck,
+                  onDeck: widget.onDeck,
+                  highlightFarePaise: highlight,
+                  busTypeName: widget.trip.bus.typeName,
+                ),
         ),
-      ),
     ];
 
     final gutter = AbraResponsive.gutter(context);
@@ -469,129 +430,6 @@ class _SeatBodyState extends State<_SeatBody> {
 /// the seat map keeps enough room next to it on a small tablet.
 double _summaryWidth(BuildContext context) =>
     (MediaQuery.sizeOf(context).width * 0.3).clamp(240.0, 320.0);
-
-/// "Lower deck" / "Upper deck", as a two-part switch.
-class _DeckTabs extends StatelessWidget {
-  const _DeckTabs({required this.deck, required this.onChanged});
-
-  final SeatDeck deck;
-  final ValueChanged<SeatDeck> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AbraLocalizations.of(context);
-    return SegmentTabs<SeatDeck>(
-      segments: <(SeatDeck, String)>[
-        (SeatDeck.lower, l10n.text(CustomerStrings.seatDeckLower)),
-        (SeatDeck.upper, l10n.text(CustomerStrings.seatDeckUpper)),
-      ],
-      selected: deck,
-      onChanged: onChanged,
-    );
-  }
-}
-
-/// The line above the seats: which deck, and where the front of the bus is.
-class _DeckHeader extends StatelessWidget {
-  const _DeckHeader({required this.showDeck, required this.deck});
-
-  final bool showDeck;
-  final SeatDeck deck;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AbraLocalizations.of(context);
-    final style = Theme.of(context).textTheme.bodySmall;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: <Widget>[
-        Flexible(
-          child: Text(
-            showDeck
-                ? l10n.text(
-                    deck == SeatDeck.lower
-                        ? CustomerStrings.seatDeckLower
-                        : CustomerStrings.seatDeckUpper,
-                  )
-                : '',
-            style: style?.copyWith(fontWeight: FontWeight.w700),
-          ),
-        ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: AbraColors.navy.withValues(alpha: 0.06),
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: AbraColors.border),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              const Icon(
-                Icons.drive_eta_rounded,
-                size: 16,
-                color: AbraColors.navy,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                l10n.text(CustomerStrings.seatFront).toUpperCase(),
-                style: const TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w800,
-                  color: AbraColors.navy,
-                  letterSpacing: 0.5,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// The summary and price beside the seat map on wider screens: what is
-/// chosen and the amount on the left, "Continue" on the right.
-class _SummaryCard extends StatelessWidget {
-  const _SummaryCard({
-    required this.summary,
-    required this.total,
-    required this.onContinue,
-  });
-
-  final String summary;
-  final String total;
-  final VoidCallback? onContinue;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AbraLocalizations.of(context);
-    final textTheme = Theme.of(context).textTheme;
-    return AbraCard(
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: AbraSpacing.lg,
-        runSpacing: AbraSpacing.md,
-        children: <Widget>[
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(summary, style: textTheme.bodySmall),
-              Text(total, style: textTheme.titleLarge),
-            ],
-          ),
-          AbraButton(
-            label: l10n.text(CustomerStrings.seatContinue),
-            variant: AbraButtonVariant.callToAction,
-            onPressed: onContinue,
-          ),
-        ],
-      ),
-    );
-  }
-}
 
 /// How long a message stays on screen: short, so it never keeps covering the
 /// form (the prototype's toast also lasts two seconds).

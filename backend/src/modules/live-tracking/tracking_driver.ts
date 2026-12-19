@@ -49,7 +49,7 @@ export class TrackingDriverController {
     @Body() body: LocationUpdateDto,
   ) {
     if (actor.userType !== 'DRIVER') {
-      throw new ApiException('PERMISSION_DENIED', 'Only drivers can send GPS location.');
+      throw new ApiException('PERMISSION_DENIED', 'Only captains can send GPS location.');
     }
     return this.trackingService.recordLocation(id, actor.userId, body);
   }
@@ -78,7 +78,7 @@ export class TrackingDriverController {
 
   private assertDriver(actor: AuthenticatedUserActor): void {
     if (actor.userType !== 'DRIVER') {
-      throw new ApiException('PERMISSION_DENIED', 'Only drivers can use driver tracking.');
+      throw new ApiException('PERMISSION_DENIED', 'Only captains can use captain tracking.');
     }
   }
 }

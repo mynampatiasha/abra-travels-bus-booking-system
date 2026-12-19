@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_permissions/shared_permissions.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 
@@ -39,6 +40,18 @@ class _AdminSafetySettingsPageState extends ConsumerState<AdminSafetySettingsPag
   bool _whatsOn = true;
   bool _notifyOperator = true;
   bool _isLoaded = false;
+
+  /// The form as it was filled from the server, to tell whether it was changed.
+  String _loadedForm = '';
+  String get _formText => <Object>[
+    _ackController.text,
+    _escController.text,
+    _policeController.text,
+    _templateController.text,
+    _smsOn,
+    _whatsOn,
+    _notifyOperator,
+  ].join('|');
   List<Map<String, dynamic>> _team = [];
 
   @override
@@ -71,8 +84,33 @@ class _AdminSafetySettingsPageState extends ConsumerState<AdminSafetySettingsPag
     if (data['notifyOperatorOnSos'] != null) {
       _notifyOperator = data['notifyOperatorOnSos'] == true;
     }
-    if (data['team'] is List) {
-      _team = (data['team'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    final team = _teamOf(data);
+    if (team != null) _team = team;
+    _loadedForm = _formText;
+  }
+
+  /// The server keeps the team as `safetyTeam`; `team` is read too for older replies.
+  static List<Map<String, dynamic>>? _teamOf(Map<dynamic, dynamic> data) {
+    final raw = data['safetyTeam'] ?? data['team'];
+    if (raw is! List) return null;
+    return raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  Future<void> _removeTeamMember(Map<String, dynamic> member) async {
+    final id = '${member['id'] ?? ''}';
+    if (id.isEmpty) return;
+    try {
+      final client = ref.read(appDependenciesProvider).apiClient;
+      await client.delete('admin/safety/team/$id');
+      setState(() => _team.removeWhere((m) => '${m['id']}' == id));
+      ref.invalidate(adminSafetySettingsProvider);
+      if (mounted) {
+        AbraToast.success(context, 'Team member removed');
+      }
+    } catch (e) {
+      if (mounted) {
+        AbraToast.error(context, 'Could not remove: $e');
+      }
     }
   }
 
@@ -81,14 +119,13 @@ class _AdminSafetySettingsPageState extends ConsumerState<AdminSafetySettingsPag
     final esc = int.tryParse(_escController.text.trim()) ?? 0;
 
     if (ack < 1) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Acknowledge time must be at least 1 minute')),
-      );
+      AbraToast.warning(context, 'Acknowledge time must be at least 1 minute');
       return;
     }
     if (esc <= ack) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Escalate time must be longer than the acknowledge time')),
+      AbraToast.warning(
+        context,
+        'Escalate time must be longer than the acknowledge time',
       );
       return;
     }
@@ -99,19 +136,14 @@ class _AdminSafetySettingsPageState extends ConsumerState<AdminSafetySettingsPag
         'acknowledgeWithinMinutes': ack,
         'escalateAfterMinutes': esc,
         'policeNumber': _policeController.text.trim(),
-        'autoAlertPoliceOnSos': _smsOn,
       });
       ref.invalidate(adminSafetySettingsProvider);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Safety settings saved')),
-        );
+        AbraToast.success(context, 'Safety settings saved');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to save settings: $e')),
-        );
+        AbraToast.error(context, 'Failed to save settings: $e');
       }
     }
   }
@@ -167,15 +199,11 @@ class _AdminSafetySettingsPageState extends ConsumerState<AdminSafetySettingsPag
                 });
                 ref.invalidate(adminSafetySettingsProvider);
                 if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Team member added')),
-                  );
+                  AbraToast.success(context, 'Team member added');
                 }
               } catch (e) {
                 if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Failed: $e')),
-                  );
+                  AbraToast.error(context, 'Failed: $e');
                 }
               }
             },
@@ -196,7 +224,23 @@ class _AdminSafetySettingsPageState extends ConsumerState<AdminSafetySettingsPag
 
     final settingsAsync = ref.watch(adminSafetySettingsProvider);
     settingsAsync.whenData(_syncData);
+    // Reloaded values replace the form, unless it was changed here. The team is
+    // not typed into this form, so it is always replaced.
+    ref.listen(adminSafetySettingsProvider, (_, next) {
+      final data = next.value;
+      if (next.isLoading || data == null) return;
+      setState(() {
+        if (_formText == _loadedForm) {
+          _isLoaded = false;
+          _syncData(data);
+        } else {
+          final team = _teamOf(data);
+          if (team != null) _team = team;
+        }
+      });
+    });
 
+    final narrow = MediaQuery.sizeOf(context).width < 760;
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: SingleChildScrollView(
@@ -222,13 +266,15 @@ class _AdminSafetySettingsPageState extends ConsumerState<AdminSafetySettingsPag
             ),
             const SizedBox(height: 20),
 
-            // 2 Column Grid
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            // Two cards side by side; one above the other on a phone, so words are not broken
+            Flex(
+              direction: narrow ? Axis.vertical : Axis.horizontal,
+              crossAxisAlignment: narrow ? CrossAxisAlignment.stretch : CrossAxisAlignment.start,
               children: [
                 // Column 1: Escalation timing
-                Expanded(
-                  child: Container(
+                _half(
+                  narrow,
+                  Container(
                     padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(
                       color: surfaceColor,
@@ -281,11 +327,12 @@ class _AdminSafetySettingsPageState extends ConsumerState<AdminSafetySettingsPag
                     ),
                   ),
                 ),
-                const SizedBox(width: 16),
+                const SizedBox(width: 16, height: 16),
 
                 // Column 2: Who is alerted
-                Expanded(
-                  child: Container(
+                _half(
+                  narrow,
+                  Container(
                     padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(
                       color: surfaceColor,
@@ -303,22 +350,25 @@ class _AdminSafetySettingsPageState extends ConsumerState<AdminSafetySettingsPag
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
                           title: const Text('SMS to emergency contacts', style: TextStyle(fontSize: 14)),
-                          value: _smsOn,
-                          onChanged: canManage ? (val) => setState(() => _smsOn = val) : null,
+                          subtitle: const Text('Always on', style: TextStyle(fontSize: 12)),
+                          value: true,
+                          onChanged: null,
                         ),
                         const Divider(),
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
                           title: const Text('WhatsApp to emergency contacts', style: TextStyle(fontSize: 14)),
-                          value: _whatsOn,
-                          onChanged: canManage ? (val) => setState(() => _whatsOn = val) : null,
+                          subtitle: const Text('Always on', style: TextStyle(fontSize: 12)),
+                          value: true,
+                          onChanged: null,
                         ),
                         const Divider(),
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
                           title: const Text('Tell the operator', style: TextStyle(fontSize: 14)),
-                          value: _notifyOperator,
-                          onChanged: canManage ? (val) => setState(() => _notifyOperator = val) : null,
+                          subtitle: const Text('Always on', style: TextStyle(fontSize: 12)),
+                          value: true,
+                          onChanged: null,
                         ),
                       ],
                     ),
@@ -340,8 +390,11 @@ class _AdminSafetySettingsPageState extends ConsumerState<AdminSafetySettingsPag
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 12,
+                    runSpacing: 8,
                     children: [
                       const Text('Safety team (receives alerts)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                       if (canManage)
@@ -357,7 +410,6 @@ class _AdminSafetySettingsPageState extends ConsumerState<AdminSafetySettingsPag
                     const Text('No designated safety team members. Default admin on duty receives alerts.', style: TextStyle(color: AbraColors.textSecondary, fontSize: 13))
                   else
                     ..._team.asMap().entries.map((entry) {
-                      final idx = entry.key;
                       final member = entry.value;
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 8),
@@ -371,27 +423,32 @@ class _AdminSafetySettingsPageState extends ConsumerState<AdminSafetySettingsPag
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Row(
-                                children: [
-                                  const Icon(Icons.person_outline, size: 18, color: AbraColors.blue),
-                                  const SizedBox(width: 10),
-                                  Text(
-                                    '${member['name']} (${member['role'] ?? 'Member'}) - ${member['phone'] ?? ''}',
-                                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-                                  ),
-                                ],
+                              Expanded(
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.person_outline, size: 18, color: AbraColors.blue),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        '${member['name']} (${member['role'] ?? 'Member'}) - ${member['phone'] ?? ''}',
+                                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                               if (canManage)
                                 IconButton(
                                   icon: const Icon(Icons.delete_outline, size: 18, color: AbraColors.danger),
                                   onPressed: () {
                                     if (_team.length <= 1) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(content: Text('Keep at least one person')),
+                                      AbraToast.warning(
+                                        context,
+                                        'Keep at least one person',
                                       );
                                       return;
                                     }
-                                    setState(() => _team.removeAt(idx));
+                                    _removeTeamMember(member);
                                   },
                                 ),
                             ],
@@ -432,3 +489,6 @@ class _AdminSafetySettingsPageState extends ConsumerState<AdminSafetySettingsPag
     );
   }
 }
+
+/// Half the row on a wide screen; the full width on a phone.
+Widget _half(bool narrow, Widget child) => narrow ? child : Expanded(child: child);

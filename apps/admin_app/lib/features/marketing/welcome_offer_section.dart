@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_permissions/shared_permissions.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 import '../../l10n/admin_strings.dart';
@@ -64,15 +65,10 @@ class _WelcomeOfferSectionState extends ConsumerState<WelcomeOfferSection> {
       if (!mounted) return;
       _dirty = false;
       ref.invalidate(adminWelcomeOfferProvider);
-      ScaffoldMessenger.of(context)
-        ..clearSnackBars()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              AbraLocalizations.of(context).text(AdminStrings.welcomeOfferSaved),
-            ),
-          ),
-        );
+      AbraToast.success(
+        context,
+        AbraLocalizations.of(context).text(AdminStrings.welcomeOfferSaved),
+      );
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = e.toString());

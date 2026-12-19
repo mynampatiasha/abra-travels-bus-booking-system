@@ -9,7 +9,12 @@ import 'package:shared_ui/shared_ui.dart';
 import 'support/test_admin.dart';
 
 Finder formField(String label) => find.widgetWithText(TextFormField, label);
-Finder button(String label) => find.widgetWithText(AbraButton, label);
+Finder button(String label) {
+  final abra = find.widgetWithText(AbraButton, label);
+  return abra.evaluate().isNotEmpty
+      ? abra
+      : find.widgetWithText(AbraBarButton, label);
+}
 
 /// The word in a table row, not in a summary card that may use the same word.
 Finder inTable(String text) =>
@@ -350,19 +355,18 @@ void main() {
       // the cards count by state
       expect(find.text('Active'), findsWidgets);
 
-      // Export is a menu: CSV or Excel
-      await tapOn(tester, button('Export'));
-      expect(find.text('CSV file'), findsOneWidget);
-      expect(find.text('Excel file'), findsOneWidget);
-      await tapOn(tester, find.text('CSV file'));
+      // Export Excel downloads the server export as a real .xlsx file
+      await tapOn(tester, button('Export Excel'));
 
       expect(
         app.requestsTo('catalogue/document-types/export?format=csv', 'GET'),
         hasLength(1),
       );
       expect(browser.lastDownloadName, startsWith('document-types-'));
-      expect(browser.lastDownloadName, endsWith('.csv'));
-      expect(String.fromCharCodes(browser.lastDownloadBytes!), csv);
+      expect(browser.lastDownloadName, endsWith('.xlsx'));
+      final rows = AbraExcel.read(browser.lastDownloadBytes!);
+      expect(rows.first, <Object?>['Document', 'Key']);
+      expect(rows[1], <Object?>['GST certificate', 'GST']);
       expect(find.text('The file is ready.'), findsOneWidget);
     });
   });

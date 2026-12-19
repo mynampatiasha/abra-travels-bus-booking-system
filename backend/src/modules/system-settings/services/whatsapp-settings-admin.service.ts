@@ -19,6 +19,7 @@ import {
 import { EffectivePermissionsService } from '../../rbac/services/effective-permissions.service';
 import { type SettingsTestResult } from './email-settings-admin.service';
 import { checkWhatsAppConnection } from './whatsapp-connection-check';
+import { APPROVAL_TEMPLATE_KEYS } from '../../whatsapp-approvals/approval_store';
 
 /** READY: can send. DISABLED: turned off by an administrator. INCOMPLETE: something is missing. */
 export type WhatsAppStatus = 'READY' | 'DISABLED' | 'INCOMPLETE';
@@ -52,7 +53,7 @@ export interface WhatsAppSettingsView {
   approvedTemplateKeys: string[];
   /** Meta's language code per template key. */
   templateLanguages: Record<string, string>;
-  /** Every customer template sent by WhatsApp: the names an administrator can mark approved. */
+  /** Every template sent by WhatsApp: the names an administrator can mark approved. */
   templateKeys: string[];
   graphApiVersion: string | null;
   updatedAt: string | null;
@@ -61,9 +62,13 @@ export interface WhatsAppSettingsView {
 
 // The login code has its own template (otpTemplateName), so it is not offered here
 // Only the 14 templates approved in Meta are offered (META_TEMPLATE_PARAMETERS)
-const WHATSAPP_TEMPLATE_KEYS = CUSTOMER_MESSAGE_TEMPLATES.filter(
-  (template) => template.key in META_TEMPLATE_PARAMETERS,
-).map((template) => template.key);
+// The staff approval templates (Approve / Reject / Acknowledge buttons) are offered after them
+const WHATSAPP_TEMPLATE_KEYS: string[] = [
+  ...CUSTOMER_MESSAGE_TEMPLATES.filter((template) => template.key in META_TEMPLATE_PARAMETERS).map(
+    (template) => template.key,
+  ),
+  ...APPROVAL_TEMPLATE_KEYS,
+];
 
 const CHANGE_FIELDS = [
   'enabled',

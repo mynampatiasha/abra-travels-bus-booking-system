@@ -169,6 +169,17 @@ abstract final class AbraTheme {
         headerBackgroundColor: AbraColors.navy,
         headerForegroundColor: AbraColors.white,
       ),
+      timePickerTheme: const TimePickerThemeData(
+        backgroundColor: AbraColors.white,
+        hourMinuteShape: RoundedRectangleBorder(borderRadius: AbraRadius.medium),
+        dayPeriodShape: RoundedRectangleBorder(borderRadius: AbraRadius.small),
+        shape: RoundedRectangleBorder(borderRadius: AbraRadius.extraLarge),
+        dialBackgroundColor: AbraColors.lightGray,
+        dialHandColor: AbraColors.navy,
+        dialTextColor: AbraColors.navy,
+        hourMinuteColor: AbraColors.blueContainer,
+        hourMinuteTextColor: AbraColors.navy,
+      ),
       scrollbarTheme: const ScrollbarThemeData(
         thumbColor: WidgetStatePropertyAll<Color>(Color(0x6612304A)),
         radius: Radius.circular(AbraRadius.pill),

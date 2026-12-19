@@ -11,6 +11,7 @@ import '../../app/providers.dart';
 import '../../core/async_value_view.dart';
 import '../../core/failure_text.dart';
 import '../../l10n/admin_strings.dart';
+import '../../shell/admin_refresh_provider.dart';
 import 'settings_repository.dart';
 
 /// Settings and integrations: matches prototypes/admin_demo_model.html (reg('settings')).
@@ -115,27 +116,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   Future<void> _testChannel(SettingsChannel channel) async {
     final l10n = AbraLocalizations.of(context);
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.showSnackBar(
-      SnackBar(content: Text(l10n.text(AdminStrings.settingsTestRunning))),
-    );
+    final messenger = AbraToast.of(context);
+    messenger.info(l10n.text(AdminStrings.settingsTestRunning));
     try {
       final res = await ref.read(settingsRepositoryProvider).test(channel);
       setState(() => _testedAt[channel] = DateTime.now());
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            res['message']?.toString() ??
-                (res['ok'] == true
-                    ? l10n.text(AdminStrings.settingsConnectionWorks)
-                    : 'Failed'),
-          ),
-        ),
+      messenger.show(
+        res['ok'] == true ? AbraToastKind.success : AbraToastKind.error,
+        res['message']?.toString() ??
+            (res['ok'] == true
+                ? l10n.text(AdminStrings.settingsConnectionWorks)
+                : 'Failed'),
       );
     } catch (e) {
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(SnackBar(content: Text(failureText(l10n, e))));
+      messenger.error(failureText(l10n, e));
     }
   }
 
@@ -433,14 +427,17 @@ class _ChannelTab extends ConsumerWidget {
         alignment: Alignment.topLeft,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
-          child: switch (channel) {
-            SettingsChannel.whatsapp => _WhatsAppForm(initial: view),
-            SettingsChannel.email => _EmailForm(initial: view),
-            SettingsChannel.sms => _SmsForm(initial: view),
-            SettingsChannel.razorpay => _RazorpayForm(initial: view),
-            SettingsChannel.maps => _MapsForm(initial: view),
-            SettingsChannel.push => _PushForm(initial: view),
-          },
+          child: FollowsServer(
+            data: view,
+            child: switch (channel) {
+              SettingsChannel.whatsapp => _WhatsAppForm(initial: view),
+              SettingsChannel.email => _EmailForm(initial: view),
+              SettingsChannel.sms => _SmsForm(initial: view),
+              SettingsChannel.razorpay => _RazorpayForm(initial: view),
+              SettingsChannel.maps => _MapsForm(initial: view),
+              SettingsChannel.push => _PushForm(initial: view),
+            },
+          ),
         ),
       ),
     ),
@@ -1358,7 +1355,6 @@ class _SmsFormState extends ConsumerState<_SmsForm> with _FormSupport<_SmsForm> 
   @override
   SettingsChannel get channel => SettingsChannel.sms;
 
-  String _provider = 'MSG91';
   final _senderId = TextEditingController();
   bool _enabled = true;
 
@@ -1367,7 +1363,6 @@ class _SmsFormState extends ConsumerState<_SmsForm> with _FormSupport<_SmsForm> 
     super.initState();
     initSupport(widget.initial);
     _enabled = view['enabled'] != false;
-    _provider = text('provider') ?? 'MSG91';
     _senderId.text = text('senderId') ?? '';
   }
 
@@ -1400,17 +1395,6 @@ class _SmsFormState extends ConsumerState<_SmsForm> with _FormSupport<_SmsForm> 
           onChanged: editable ? (v) => setState(() => _enabled = v) : null,
         ),
         _gap(),
-        DropdownButtonFormField<String>(
-          initialValue: _provider,
-          decoration: const InputDecoration(labelText: 'Provider'),
-          items: const [
-            DropdownMenuItem(value: 'MSG91', child: Text('MSG91')),
-            DropdownMenuItem(value: 'Twilio', child: Text('Twilio')),
-            DropdownMenuItem(value: 'Gupshup', child: Text('Gupshup')),
-          ],
-          onChanged: editable ? (v) => setState(() => _provider = v ?? 'MSG91') : null,
-        ),
-        _gap(),
         TextField(
           controller: _senderId,
           enabled: editable,
@@ -1440,7 +1424,6 @@ class _SmsFormState extends ConsumerState<_SmsForm> with _FormSupport<_SmsForm> 
                 isLoading: busy,
                 onPressed: () => run(() => save(<String, Object?>{
                   'enabled': _enabled,
-                  'provider': _provider,
                   'senderId': orNull(_senderId),
                   if (secret.text.isNotEmpty) 'apiKey': secret.text,
                 })),
@@ -1621,7 +1604,13 @@ class _MapsFormState extends ConsumerState<_MapsForm>
   @override
   SettingsChannel get channel => SettingsChannel.maps;
 
-  String _provider = 'Google Maps';
+  static const _providers = <String, String>{
+    'google': 'Google Maps',
+    'osm': 'OpenStreetMap',
+    'development': 'Test mode',
+  };
+
+  String _provider = 'google';
   bool _enabled = true;
 
   @override
@@ -1629,7 +1618,8 @@ class _MapsFormState extends ConsumerState<_MapsForm>
     super.initState();
     initSupport(widget.initial);
     _enabled = view['enabled'] != false;
-    _provider = text('provider') ?? 'Google Maps';
+    final saved = text('provider');
+    _provider = _providers.containsKey(saved) ? saved! : 'google';
   }
 
   @override
@@ -1657,11 +1647,11 @@ class _MapsFormState extends ConsumerState<_MapsForm>
         DropdownButtonFormField<String>(
           initialValue: _provider,
           decoration: const InputDecoration(labelText: 'Provider'),
-          items: const [
-            DropdownMenuItem(value: 'Google Maps', child: Text('Google Maps')),
-            DropdownMenuItem(value: 'Mappls', child: Text('Mappls')),
+          items: [
+            for (final entry in _providers.entries)
+              DropdownMenuItem(value: entry.key, child: Text(entry.value)),
           ],
-          onChanged: editable ? (v) => setState(() => _provider = v ?? 'Google Maps') : null,
+          onChanged: editable ? (v) => setState(() => _provider = v ?? 'google') : null,
         ),
         _gap(),
         TextField(

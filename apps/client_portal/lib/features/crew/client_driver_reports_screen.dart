@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import '../../shell/portal_refresh_provider.dart';
@@ -6,12 +6,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_core/shared_core.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_permissions/shared_permissions.dart';
-import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
-import '../../l10n/portal_strings.dart';
 import '../../core/browser_files.dart';
+import '../../core/widgets/portal_filter_bar.dart';
+import '../../core/widgets/portal_kpi_card.dart';
 
 /// Driver reports (bus owner side): the system numbers are frozen when the driver sends, the owner approves or sends back.
 /// Talks to `client/driver-reports` and `client/trip-checks` (Phase 9, driver_reports).
@@ -165,15 +166,24 @@ class _State extends ConsumerState<ClientDriverReportsScreen> {
         _reload();
       });
 
-  void _say(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _say(String text, {required AbraToastKind kind}) =>
+      AbraToast.show(context, kind, text);
 
   Future<void> _export() async {
     try {
       final bytes = await _api.export(_filters);
-      downloadBytesFile('driver-reports.csv', Uint8List.fromList(bytes), 'text/csv');
-      _say('Export downloaded.');
+      final excelBytes = AbraExcel.fromCsv(
+        utf8.decode(bytes),
+        sheetName: 'Driver reports',
+      );
+      downloadBytesFile(
+        AbraExcel.fileName('driver-reports'),
+        excelBytes,
+        AbraExcel.mimeType,
+      );
+      _say('Export downloaded.', kind: AbraToastKind.success);
     } catch (e) {
-      _say(_failure(e));
+      _say(_failure(e), kind: AbraToastKind.error);
     }
   }
 
@@ -185,20 +195,20 @@ class _State extends ConsumerState<ClientDriverReportsScreen> {
         'reportType': '${m['reportType']}',
         'period': '${m['period'] ?? '${m['due']}'.split(' ').first}',
       });
-      _say('The driver has been reminded.');
+      _say('The captain has been reminded.', kind: AbraToastKind.success);
     } catch (e) {
-      _say(_failure(e));
+      _say(_failure(e), kind: AbraToastKind.error);
     }
   }
 
   Future<bool> _approve(String id) async {
     try {
       await _api.approve(id);
-      _say('Report approved.');
+      _say('Report approved.', kind: AbraToastKind.success);
       setState(_reload);
       return true;
     } catch (e) {
-      _say(_failure(e));
+      _say(_failure(e), kind: AbraToastKind.error);
       return false;
     }
   }
@@ -213,7 +223,7 @@ class _State extends ConsumerState<ClientDriverReportsScreen> {
           key: const Key('send-back-reason'),
           controller: reason,
           maxLines: 3,
-          decoration: const InputDecoration(labelText: 'What should the driver fix?', border: OutlineInputBorder()),
+          decoration: const InputDecoration(labelText: 'What should the captain fix?', border: OutlineInputBorder()),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(dialog).pop(), child: const Text('Cancel')),
@@ -224,11 +234,14 @@ class _State extends ConsumerState<ClientDriverReportsScreen> {
     if (comment == null || comment.isEmpty) return false;
     try {
       await _api.sendBack(id, comment);
-      _say('Report sent back to the driver.');
+      _say(
+        'Report sent back to the captain.',
+        kind: AbraToastKind.success,
+      );
       setState(_reload);
       return true;
     } catch (e) {
-      _say(_failure(e));
+      _say(_failure(e), kind: AbraToastKind.error);
       return false;
     }
   }
@@ -243,32 +256,27 @@ class _State extends ConsumerState<ClientDriverReportsScreen> {
         builder: (_) => _ReportDialog(report: report, canReview: ref.read(accessProvider).can(PermissionKeys.driverReportsManage) && true, onApprove: _approve, onReturn: _sendBack),
       );
     } catch (e) {
-      _say(_failure(e));
+      _say(_failure(e), kind: AbraToastKind.error);
     }
   }
 
-  Widget _card(String key, String title, Object? value, Color color, VoidCallback onTap, bool selected) => Expanded(
-        child: Card(
-          key: Key('card-$key'),
-          elevation: selected ? 2 : 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(color: selected ? color : const Color(0xFFE2E8F0), width: selected ? 2 : 1),
-          ),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('$value', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: color)),
-                const SizedBox(height: 4),
-                Text(title, style: const TextStyle(color: AbraColors.textSecondary, fontSize: 13)),
-              ]),
-            ),
-          ),
-        ),
-      );
+  Widget _card(
+    String key,
+    String title,
+    Object? value,
+    IconData icon,
+    PortalKpiTone tone,
+    VoidCallback onTap,
+    bool selected,
+  ) => PortalKpiCard(
+    key: Key('card-$key'),
+    icon: icon,
+    value: '${value ?? 0}',
+    label: title,
+    tone: tone,
+    isHighlighted: selected,
+    onTap: onTap,
+  );
 
   Widget _chip(String status) {
     final color = _statusColors[status] ?? AbraColors.textSecondary;
@@ -309,72 +317,101 @@ class _State extends ConsumerState<ClientDriverReportsScreen> {
     final types = <String, String>{
       for (final r in _everyone) '${r['typeId']}': '${r['typeName']}',
     };
+    final hasFilters = _filters != const ReportFilters();
+    final q = _filters.q.trim();
     return PortalPageRefreshHook(
-      onRefresh: _reload,
+      onRefresh: () => setState(_reload),
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Expanded(
-            child: Text(
-              AbraLocalizations.of(context).text(PortalStrings.crewReportsPageSubtitle),
-              style: const TextStyle(color: AbraColors.textSecondary),
+        padding: PortalListLayout.padding(context),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          PortalFilterBar(
+            search: TextField(
+              key: const Key('filter-search'),
+              controller: _search,
+              decoration: portalSearchDecoration(
+                hint: 'Captain or report',
+                onClear: q.isEmpty
+                    ? null
+                    : () {
+                        _search.clear();
+                        _setFilters(_filters.copyWith(q: ''));
+                      },
+              ),
+              onSubmitted: (v) => _setFilters(_filters.copyWith(q: v)),
+            ),
+            filters: [
+              PortalFilter(
+                width: 180,
+                child: _drop('filter-status', 'Status', _filters.status, <String, String>{'ALL': 'All', ..._statusWords}, (v) => _setFilters(_filters.copyWith(status: v))),
+              ),
+              PortalFilter(
+                width: 180,
+                child: _drop('filter-report', 'Report', _filters.typeId, <String, String>{'ALL': 'All', ...types}, (v) => _setFilters(_filters.copyWith(typeId: v))),
+              ),
+              PortalFilter(
+                width: 180,
+                child: _drop('filter-driver', 'Captain', _filters.driverId, <String, String>{'ALL': 'All', ...drivers}, (v) => _setFilters(_filters.copyWith(driverId: v))),
+              ),
+            ],
+            onClear: hasFilters
+                ? () {
+                    _search.clear();
+                    _setFilters(const ReportFilters());
+                  }
+                : null,
+            actions: [
+              if (canExport)
+                OutlinedButton.icon(
+                  key: const Key('export-csv'),
+                  icon: const Icon(Icons.download, size: 18),
+                  label: const Text('Export Excel'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 44),
+                  ),
+                  onPressed: _export,
+                ),
+            ],
+            chips: [
+              if (q.isNotEmpty) PortalFilterChipData('Search', q),
+              if (_filters.status != 'ALL')
+                PortalFilterChipData(
+                  'Status',
+                  _statusWords[_filters.status] ?? _filters.status,
+                ),
+              if (_filters.typeId != 'ALL')
+                PortalFilterChipData(
+                  'Report',
+                  types[_filters.typeId] ?? _filters.typeId,
+                ),
+              if (_filters.driverId != 'ALL')
+                PortalFilterChipData(
+                  'Captain',
+                  drivers[_filters.driverId] ?? _filters.driverId,
+                ),
+            ],
+          ),
+          const SizedBox(height: PortalListLayout.gap),
+          _async<Map<String, dynamic>>(
+            _stats,
+            (s) => PortalKpiRow(
+              cards: [
+                _card('late', 'Due or late', s['dueOrLate'], Icons.warning_amber_rounded, PortalKpiTone.blue, () => setState(() {
+                      _view = _View.missing;
+                      _missing = _api.missing();
+                    }), _view == _View.missing),
+                _card('waiting', 'Waiting for review', s['waitingReview'], Icons.hourglass_top_outlined, PortalKpiTone.amber, () => _setFilters(_filters.copyWith(status: 'SUBMITTED')), _view == _View.reports && _filters.status == 'SUBMITTED'),
+                _card('returned', 'Sent back', s['sentBack'], Icons.assignment_return_outlined, PortalKpiTone.violet, () => _setFilters(_filters.copyWith(status: 'RETURNED')), _view == _View.reports && _filters.status == 'RETURNED'),
+                _card('checks', 'Trips past a failed check', s['tripsPastFailedCheck'], Icons.fact_check_outlined, PortalKpiTone.green, () => setState(() {
+                      _view = _View.checks;
+                      _checkResult = 'OVERRIDDEN';
+                      _checks = _api.checks(result: 'OVERRIDDEN');
+                    }), _view == _View.checks),
+              ],
             ),
           ),
-          if (canExport)
-            OutlinedButton.icon(
-              key: const Key('export-csv'),
-              icon: const Icon(Icons.download, size: 18),
-              label: const Text('Export CSV'),
-              onPressed: _export,
-            ),
-        ]),
-        const SizedBox(height: 16),
-        _async<Map<String, dynamic>>(
-          _stats,
-          (s) => Row(children: [
-            _card('late', 'Due or late', s['dueOrLate'], const Color(0xFFDC2626), () => setState(() {
-                  _view = _View.missing;
-                  _missing = _api.missing();
-                }), _view == _View.missing),
-            const SizedBox(width: 12),
-            _card('waiting', 'Waiting for review', s['waitingReview'], const Color(0xFFD97706), () => _setFilters(_filters.copyWith(status: 'SUBMITTED')), _view == _View.reports && _filters.status == 'SUBMITTED'),
-            const SizedBox(width: 12),
-            _card('returned', 'Sent back', s['sentBack'], const Color(0xFF7C3AED), () => _setFilters(_filters.copyWith(status: 'RETURNED')), _view == _View.reports && _filters.status == 'RETURNED'),
-            const SizedBox(width: 12),
-            _card('checks', 'Trips past a failed check', s['tripsPastFailedCheck'], const Color(0xFF0F766E), () => setState(() {
-                  _view = _View.checks;
-                  _checkResult = 'OVERRIDDEN';
-                  _checks = _api.checks(result: 'OVERRIDDEN');
-                }), _view == _View.checks),
-          ]),
-        ),
-        const SizedBox(height: 16),
-        if (_view == _View.reports) ...[
-          Wrap(spacing: 12, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            SizedBox(
-              width: 260,
-              child: TextField(
-                key: const Key('filter-search'),
-                controller: _search,
-                decoration: const InputDecoration(labelText: 'Driver or report', prefixIcon: Icon(Icons.search), border: OutlineInputBorder(), isDense: true),
-                onSubmitted: (v) => _setFilters(_filters.copyWith(q: v)),
-              ),
-            ),
-            _drop('filter-status', 'Status', _filters.status, <String, String>{'ALL': 'All', ..._statusWords}, (v) => _setFilters(_filters.copyWith(status: v))),
-            _drop('filter-report', 'Report', _filters.typeId, <String, String>{'ALL': 'All', ...types}, (v) => _setFilters(_filters.copyWith(typeId: v))),
-            _drop('filter-driver', 'Driver', _filters.driverId, <String, String>{'ALL': 'All', ...drivers}, (v) => _setFilters(_filters.copyWith(driverId: v))),
-            if (_filters != const ReportFilters())
-              TextButton(
-                onPressed: () {
-                  _search.clear();
-                  _setFilters(const ReportFilters());
-                },
-                child: const Text('Clear filters'),
-              ),
-          ]),
-          const SizedBox(height: 12),
-          _async<List<Map<String, dynamic>>>(_reports, (rows) {
+          const SizedBox(height: PortalListLayout.gap),
+          if (_view == _View.reports) ...[
+            _async<List<Map<String, dynamic>>>(_reports, (rows) {
             if (rows.isEmpty) {
               return const Padding(padding: EdgeInsets.all(24), child: Text('No reports match.'));
             }
@@ -409,7 +446,7 @@ class _State extends ConsumerState<ClientDriverReportsScreen> {
                       Text(m['state'] == 'OVERDUE' ? 'Late' : 'Due', style: TextStyle(color: m['state'] == 'OVERDUE' ? const Color(0xFFDC2626) : const Color(0xFF2563EB), fontWeight: FontWeight.w700)),
                       if (canManage) ...[
                         const SizedBox(width: 12),
-                        OutlinedButton(key: Key('remind-${m['driverId']}'), onPressed: () => _remind(m), child: const Text('Remind the driver')),
+                        OutlinedButton(key: Key('remind-${m['driverId']}'), onPressed: () => _remind(m), child: const Text('Remind the captain')),
                       ],
                     ]),
                   ),
@@ -438,13 +475,13 @@ class _State extends ConsumerState<ClientDriverReportsScreen> {
 
   Widget _drop(String key, String label, String value, Map<String, String> options, ValueChanged<String> onChanged) {
     final safe = options.containsKey(value) ? value : 'ALL';
-    return SizedBox(
-      width: 200,
+    return KeyedSubtree(
+      key: Key(key),
       child: DropdownButtonFormField<String>(
-        key: Key(key),
+        key: ValueKey('$key-$safe'),
         initialValue: safe,
         isExpanded: true,
-        decoration: InputDecoration(labelText: label, border: const OutlineInputBorder(), isDense: true),
+        decoration: portalFilterDecoration(label: label),
         items: [for (final e in options.entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
         onChanged: (v) {
           if (v != null) onChanged(v);
@@ -499,7 +536,7 @@ class _ReportDialog extends StatelessWidget {
               for (final e in _snapshotLabels.entries)
                 if (snapshot.containsKey(e.key)) Text('${e.value}: ${snapshot[e.key] ?? 'no data'}', key: Key('snap-${e.key}')),
             const SizedBox(height: 12),
-            const Text('What the driver wrote', style: TextStyle(fontWeight: FontWeight.w800)),
+            const Text('What the captain wrote', style: TextStyle(fontWeight: FontWeight.w800)),
             if (answers.isEmpty) const Text('Nothing yet.') else for (final e in answers.entries) Text('${e.key}: ${displayText(e.value, fallback: '-')}'),
           ]),
         ),

@@ -10,8 +10,8 @@ import { renderTicketPdf } from './ticket_pdf';
 
 /*
  * The ticket of a confirmed booking: everything the e-ticket shows, and the QR text the
- * conductor's scanner reads. The QR carries the booking and the PNR with a signature, so a made-up
- * code is refused at check-in without looking anything up.
+ * conductor's scanner reads. The QR carries the PNR with a signature (never a database id), so a
+ * made-up code is refused at check-in without looking anything up.
  */
 
 const QR_PREFIX = 'ABR1';
@@ -63,7 +63,7 @@ interface TripPoint {
   time: Date;
 }
 
-interface TripDoc {
+export interface TripDoc {
   operatorId?: Types.ObjectId;
   travelDate?: string;
   timezone?: string;
@@ -78,24 +78,70 @@ interface TripDoc {
   droppingPoints?: TripPoint[];
 }
 
+/**
+ * When this passenger arrives: the time at their dropping point, which the ticket also prints
+ * next to that point. The trip's own arrival is the end of the route and can be later (for
+ * ABRTQJ44AG it said 3:30 am while Tin Factory, where the passenger gets off, is 3:00 am), so
+ * the header, the timeline and the PDF disagreed. Without dropping points it is the trip's.
+ */
+export function passengerArrival(
+  trip: Pick<TripDoc, 'departureAt' | 'arrivalAt' | 'durationMinutes' | 'droppingPoints'>,
+  dropping: TicketPointView,
+): { arrivalAt: Date; durationMinutes: number } {
+  const minutesBetween = (from: Date, to: Date) => Math.round((to.getTime() - from.getTime()) / 60_000);
+  const atPoint = (trip.droppingPoints ?? []).length > 0 ? new Date(dropping.time) : undefined;
+  if (atPoint && !Number.isNaN(atPoint.getTime()) && atPoint > trip.departureAt) {
+    return { arrivalAt: atPoint, durationMinutes: minutesBetween(trip.departureAt, atPoint) };
+  }
+  const arrivalAt = trip.arrivalAt ?? trip.departureAt;
+  return {
+    arrivalAt,
+    durationMinutes: trip.durationMinutes ?? minutesBetween(trip.departureAt, arrivalAt),
+  };
+}
+
 export function qrSignature(secret: string, bookingId: string, pnr: string): string {
   return hmacSha256Hex(`${secret}:ticket-qr`, `${bookingId}|${pnr}`).slice(0, 24);
 }
 
-export function buildQr(secret: string, bookingId: string, pnr: string): string {
+/** Signature of the current QR, which carries only the PNR (no database id). */
+export function pnrQrSignature(secret: string, pnr: string): string {
+  return hmacSha256Hex(`${secret}:ticket-qr`, `pnr|${pnr}`).slice(0, 24);
+}
+
+/**
+ * The QR text: `ABR1.<PNR>.<signature>`. The prefix stays `ABR1.` because driver apps already on
+ * phones only check that prefix before sending the code to the server.
+ */
+export function buildQr(secret: string, pnr: string): string {
+  return `${QR_PREFIX}.${pnr}.${pnrQrSignature(secret, pnr)}`;
+}
+
+/** The QR text tickets carried before 9 Dec 2026 (`ABR1.<booking id>.<PNR>.<signature>`), still accepted. */
+export function buildLegacyQr(secret: string, bookingId: string, pnr: string): string {
   return `${QR_PREFIX}.${bookingId}.${pnr}.${qrSignature(secret, bookingId, pnr)}`;
 }
 
-/** The booking and PNR a scanned code carries, or null when the code is not one of ours. */
-export function readQr(secret: string, text: string): { bookingId: string; pnr: string } | null {
+function sameSignature(expected: string, given: string): boolean {
+  return safeEqualHex(Buffer.from(expected).toString('hex'), Buffer.from(given).toString('hex'));
+}
+
+/**
+ * The PNR (and, on older tickets, the booking id) a scanned code carries, or null when the code
+ * is not one of ours.
+ */
+export function readQr(secret: string, text: string): { bookingId?: string; pnr: string } | null {
   const parts = text.trim().split('.');
-  if (parts.length !== 4 || parts[0] !== QR_PREFIX) return null;
+  if (parts[0] !== QR_PREFIX) return null;
+  if (parts.length === 3) {
+    const [, pnr = '', signature = ''] = parts;
+    if (!pnr) return null;
+    return sameSignature(pnrQrSignature(secret, pnr), signature) ? { pnr } : null;
+  }
+  if (parts.length !== 4) return null;
   const [, bookingId = '', pnr = '', signature = ''] = parts;
   if (!Types.ObjectId.isValid(bookingId)) return null;
-  const expected = qrSignature(secret, bookingId, pnr);
-  return safeEqualHex(Buffer.from(expected).toString('hex'), Buffer.from(signature).toString('hex'))
-    ? { bookingId, pnr }
-    : null;
+  return sameSignature(qrSignature(secret, bookingId, pnr), signature) ? { bookingId, pnr } : null;
 }
 
 @Injectable()
@@ -201,7 +247,8 @@ export class TicketsCustomerService {
       };
     };
     const bookingId = booking._id.toHexString();
-    const arrivalAt = trip.arrivalAt ?? trip.departureAt;
+    const dropping = point(trip.droppingPoints, booking.droppingPointId);
+    const { arrivalAt, durationMinutes } = passengerArrival(trip, dropping);
     return {
       bookingId,
       tripId: booking.tripId.toHexString(),
@@ -217,9 +264,7 @@ export class TicketsCustomerService {
       departureAt: trip.departureAt.toISOString(),
       arrivalAt: arrivalAt.toISOString(),
       ...(trip.arrivedAt ? { arrivedAt: trip.arrivedAt.toISOString() } : {}),
-      durationMinutes:
-        trip.durationMinutes ??
-        Math.round((arrivalAt.getTime() - trip.departureAt.getTime()) / 60_000),
+      durationMinutes,
       passengers: booking.passengers
         .filter((p) => withCancelled || p.status !== 'CANCELLED')
         .map((p) => ({
@@ -230,7 +275,7 @@ export class TicketsCustomerService {
           status: p.status ?? 'ACTIVE',
         })),
       boarding: point(trip.boardingPoints, booking.boardingPointId),
-      dropping: point(trip.droppingPoints, booking.droppingPointId),
+      dropping,
       baseFarePaise: booking.baseFarePaise,
       gstPaise: booking.gstPaise ?? 0,
       convenienceFeePaise: booking.convenienceFeePaise ?? 0,
@@ -240,7 +285,7 @@ export class TicketsCustomerService {
       contactEmail: booking.contact.email,
       // A booking with no seat left has no ticket to show at the door
       qrPayload: TICKET_STATUSES.includes(booking.status)
-        ? buildQr(this.config.get('OTP_HASH_SECRET'), bookingId, booking.pnr)
+        ? buildQr(this.config.get('OTP_HASH_SECRET'), booking.pnr)
         : '',
     };
   }

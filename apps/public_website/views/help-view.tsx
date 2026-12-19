@@ -1,3 +1,4 @@
+import { textFor } from '../lib/text';
 import Link from 'next/link';
 import { getPublicApiClient } from '../lib/abra-public-api-client';
 import { StructuredDataScript } from '../components/structured-data-script';
@@ -8,6 +9,7 @@ interface HelpViewProps {
 }
 
 export async function HelpView({ locale = 'en' }: HelpViewProps) {
+  const tx = textFor(locale);
   const api = getPublicApiClient();
   const faqs = await api.faqs();
 
@@ -33,10 +35,16 @@ export async function HelpView({ locale = 'en' }: HelpViewProps) {
 
       <section>
         <div className="w" style={{ maxWidth: '820px' }}>
-          <h2>Help centre</h2>
+          <h2>{tx('Help centre')}</h2>
           <p className="lead">
-            Answers about bookings, cancellations, payments, travel and safety.
+            {tx('Answers about bookings, cancellations, payments, travel and safety.')}
           </p>
+
+          {faqs.length === 0 && (
+            <div className="c">
+              <p className="m">{tx('No questions are published yet.')}</p>
+            </div>
+          )}
 
           {categories.map((cat) => (
             <div key={cat} style={{ marginTop: '24px' }}>
@@ -57,12 +65,12 @@ export async function HelpView({ locale = 'en' }: HelpViewProps) {
           ))}
 
           <p className="mt" style={{ marginTop: '28px' }}>
-            Still need help?{' '}
+            {tx('Still need help?')}{' '}
             <Link
               href={getLocalizedHref('/contact')}
               style={{ color: 'var(--b)', fontWeight: 600 }}
             >
-              Contact us
+              {tx('Contact us')}
             </Link>
           </p>
         </div>

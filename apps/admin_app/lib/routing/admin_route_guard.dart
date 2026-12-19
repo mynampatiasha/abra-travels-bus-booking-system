@@ -16,9 +16,14 @@ abstract final class AdminRouteGuard {
     required AccessState access,
     required String path,
     String? from,
+    String? tab,
     bool welcomeFirst = true,
+    bool choosePending = false,
   }) {
     if (path == AdminRoutes.staffInvitation) return null;
+    // The page asked for, with its tab when it is one record's page (the
+    // "View Details" link of a WhatsApp message).
+    final here = tab != null && _isRecord(path) ? '$path?tab=$tab' : path;
     switch (access.level) {
       case AccessLevel.signedOut:
         // The welcome page comes first ([welcomeFirst]: someone who opened
@@ -28,19 +33,30 @@ abstract final class AdminRouteGuard {
             ? null
             : _remembering(
                 welcomeFirst ? AdminRoutes.welcome : AdminRoutes.signIn,
-                _sectionOf(path) ?? from,
+                _sectionOf(here) ?? from,
               );
       case AccessLevel.pending:
         // Waiting for the session check or the permissions.
         return path == AdminRoutes.splash
             ? null
-            : _remembering(AdminRoutes.splash, _sectionOf(path) ?? from);
+            : _remembering(AdminRoutes.splash, _sectionOf(here) ?? from);
       case AccessLevel.notStaff:
       case AccessLevel.mfaSetupRequired:
       case AccessLevel.failed:
         // One explanatory screen; no management screen is reachable.
         return path == AdminRoutes.home ? null : AdminRoutes.home;
       case AccessLevel.granted:
+        // One admin sign-in: right after sign-in, an admin who may open more
+        // than one system chooses first. The choice page itself decides (it
+        // passes straight on when there is only one).
+        if (path == AdminRoutes.chooseSystem) return null;
+        if (choosePending &&
+            (path == AdminRoutes.splash ||
+                path == AdminRoutes.signIn ||
+                path == AdminRoutes.welcome ||
+                path == AdminRoutes.home)) {
+          return AdminRoutes.chooseSystem;
+        }
         if (path == AdminRoutes.splash ||
             path == AdminRoutes.signIn ||
             path == AdminRoutes.welcome) {
@@ -55,10 +71,25 @@ abstract final class AdminRouteGuard {
     }
   }
 
-  /// [path] when it is one of the sections, otherwise null. Anything else
-  /// (an outside address, a made-up path) is never remembered.
-  static String? _sectionOf(String? path) =>
-      AdminRoutes.sections.contains(path) ? path : null;
+  /// [path] when it is one of the sections, or one record's page inside a
+  /// section, otherwise null. Anything else (an outside address, a made-up
+  /// path) is never remembered.
+  static String? _sectionOf(String? path) {
+    if (path == null) return null;
+    if (AdminRoutes.sections.contains(path)) return path;
+    return _record.hasMatch(path) &&
+            AdminRoutes.sections.contains(
+              AdminRoutes.sectionOf(path.split('?').first),
+            )
+        ? path
+        : null;
+  }
+
+  static final RegExp _record = RegExp(
+    r'^/[a-z-]+/[a-f0-9]{24}(\?tab=[a-z]+)?$',
+  );
+
+  static bool _isRecord(String path) => _record.hasMatch(path);
 
   static String _remembering(String location, String? section) =>
       _sectionOf(section) == null

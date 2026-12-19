@@ -11,6 +11,18 @@ import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
 import { confirmationPayload } from './booking_confirmation';
 import { BOOKING_MODEL, type BookingRow, type BookingStatus } from './bookings_customer.service';
 import { operatorName } from '../operators/operator-name';
+import { isTripOver } from '../trips/trip_over';
+import {
+  bucketFilter,
+  bucketLabel,
+  bucketOf,
+  bucketTotals,
+  LIVE_STATUSES,
+  netPaid,
+  overTrips,
+  refundedByBooking,
+  seatSplit,
+} from '../reports/booking_buckets';
 
 /*
  * The admin Bookings page: every booking with who, where, when and how much, one booking in
@@ -23,7 +35,16 @@ type Stored = BookingRow & { _id: Types.ObjectId };
 export interface AdminBookingRow {
   id: string;
   pnr: string;
+  /** The status stored on the booking. */
   status: BookingStatus;
+  /**
+   * What the booking really is now (reports/booking_buckets.ts): CONFIRMED (upcoming), COMPLETED
+   * (journey over, also when nobody pressed "End trip"), PARTIALLY_CANCELLED (some seats
+   * cancelled), or a cancelled status. Lists and counts use this one.
+   */
+  displayStatus: string;
+  /** The words for displayStatus, e.g. "Part cancelled". */
+  statusLabel: string;
   customerName: string;
   /** Where the booking came from: MOBILE_APP (also older rows) or PARTNER_API. */
   channel: string;
@@ -32,24 +53,54 @@ export interface AdminBookingRow {
   route: string;
   operatorName: string;
   departureAt: string | null;
+  /** Every seat of the booking, cancelled ones included. */
   seats: string;
   seatCount: number;
+  /** The seats that stand (not cancelled). */
+  activeSeats: string;
+  /** The cancelled seats, empty when none. */
+  cancelledSeats: string;
+  /** What the customer paid. */
   amountPaise: number;
+  /** Refund money for this booking (paid or on its way; refunds rejected by an admin not counted). */
+  refundedPaise: number;
+  /** amountPaise less refundedPaise: what the customer has paid and keeps paid. */
+  netPaidPaise: number;
   paymentStatus: string;
   createdAt: string;
 }
 
 export interface OperatorBookingSummary {
+  /** Paid bookings (upcoming + completed + partCancelled + cancelled). */
   total: number;
-  confirmed: number;
+  /** Upcoming: no seat cancelled, journey not over. */
+  upcoming: number;
+  /** Journey over, no seat cancelled. */
+  completed: number;
+  /** Some seats cancelled, the others stand. */
+  partCancelled: number;
+  /** The whole booking cancelled. */
   cancelled: number;
-  /** What customers paid for the bookings that stand, in paise. Abra's commission is taken off later, in settlements. */
+  /** Bookings that stand (upcoming + completed + partCancelled). Kept for older apps. */
+  confirmed: number;
+  /** What customers paid for all paid bookings, in paise. */
+  paidPaise: number;
+  /** Refund money of those bookings (paid or on its way). */
+  refundedPaise: number;
+  /** paidPaise less refundedPaise: what customers paid and kept paid. Abra's commission is taken off later, in settlements. */
+  netPaidPaise: number;
+  /** Same as netPaidPaise. Kept for older apps. */
   confirmedAmountPaise: number;
 }
 
 export interface AdminBookingDetail extends AdminBookingRow {
   tripId: string;
+  /** Seat prices added up: operator fare plus Abra commission (before GST, fee and discount). */
   baseFarePaise: number;
+  /** Abra commission inside baseFarePaise. */
+  commissionPaise: number;
+  /** The operator's fare inside baseFarePaise (baseFarePaise less commission). */
+  operatorFarePaise: number;
   gstPaise: number;
   convenienceFeePaise: number;
   discountPaise: number;
@@ -59,6 +110,8 @@ export interface AdminBookingDetail extends AdminBookingRow {
   gstin: string | null;
   passengers: Array<{ seatId: string; name: string; age: number; gender: string; farePaise: number; status: string }>;
   payments: Array<{ id: string; status: string; amountPaise: number; gateway: string; refundedPaise: number; createdAt: string }>;
+  /** The refunds of this booking, newest first (rejected ones included, marked). */
+  refunds: Array<{ refundNo: string; seatIds: string[]; amountPaise: number; status: string; rejected: boolean; createdAt: string }>;
 }
 
 export interface BookingListFilters {
@@ -93,6 +146,9 @@ export class BookingsAdminService {
         originCityId?: Types.ObjectId;
         destinationCityId?: Types.ObjectId;
         departureAt?: Date;
+        arrivalAt?: Date;
+        delayMinutes?: number;
+        status?: string;
         boardingPoints?: Array<{ pointId: Types.ObjectId; name: string }>;
         droppingPoints?: Array<{ pointId: Types.ObjectId; name: string }>;
       }>('trips')
@@ -114,17 +170,27 @@ export class BookingsAdminService {
       .sort({ createdAt: -1 })
       .toArray();
     const cityName = (id?: Types.ObjectId) => cities.find((c) => id && c._id.equals(id))?.name ?? '';
-    return { trips, payments, cityName, operators };
+    const refunded = await refundedByBooking(this.connection, rows.map((r) => r._id));
+    const now = new Date();
+    const tripOver = (id: Types.ObjectId) => {
+      const trip = trips.find((t) => t._id.equals(id));
+      return !trip || isTripOver({ status: trip.status ?? '', departureAt: trip.departureAt, arrivalAt: trip.arrivalAt, delayMinutes: trip.delayMinutes }, now);
+    };
+    return { trips, payments, cityName, operators, refunded, tripOver };
   }
 
   private rowOf(row: Stored, ctx: Awaited<ReturnType<BookingsAdminService['lookups']>>): AdminBookingRow {
     const trip = ctx.trips.find((t) => t._id.equals(row.tripId));
     const operator = ctx.operators.find((o) => trip?.operatorId && o._id.equals(trip.operatorId));
     const latest = ctx.payments.find((p) => p.bookingId.equals(row._id));
+    const refundedPaise = ctx.refunded.get(row._id.toHexString()) ?? 0;
+    const displayStatus = bucketOf(row.status, row.passengers.map((p) => p.status), ctx.tripOver(row.tripId));
     return {
       id: row._id.toHexString(),
       pnr: row.pnr,
       status: row.status,
+      displayStatus,
+      statusLabel: bucketLabel(displayStatus),
       customerName: row.passengers[0]?.name ?? '',
       channel: row.channel ?? 'MOBILE_APP',
       customerPhone: row.contact.mobile,
@@ -134,7 +200,10 @@ export class BookingsAdminService {
       departureAt: (row.departureAt ?? trip?.departureAt)?.toISOString() ?? null,
       seats: row.passengers.map((p) => p.seatId).join(', '),
       seatCount: row.passengers.length,
+      ...seatSplit(row.passengers),
       amountPaise: row.amountPaise,
+      refundedPaise,
+      netPaidPaise: netPaid(row.amountPaise, refundedPaise),
       paymentStatus: latest?.status ?? 'NONE',
       createdAt: (row.createdAt ?? new Date(0)).toISOString(),
     };
@@ -160,22 +229,26 @@ export class BookingsAdminService {
     return this.detailOf(row);
   }
 
-  /** The numbers on top of the operator's page. A booking still waiting for payment is not counted. */
+  /**
+   * The numbers on top of the operator's page. A booking still waiting for payment is not counted.
+   * Each paid booking is in one group (upcoming, completed, part cancelled, cancelled), so they add
+   * up to the total; the money is what customers paid less what went (or is going) back.
+   */
   async summaryForOperator(actor: AuthenticatedUserActor): Promise<OperatorBookingSummary> {
     const operatorId = this.operatorOf(actor);
-    const groups = await this.bookings.aggregate<{ _id: BookingStatus; count: number; amountPaise: number }>([
-      { $match: { operatorId, status: { $nin: ['PAYMENT_PENDING', 'FAILED', 'EXPIRED', 'INITIATED', 'SEAT_LOCKED'] } } },
-      { $group: { _id: '$status', count: { $sum: 1 }, amountPaise: { $sum: '$amountPaise' } } },
-    ]);
-    const countOf = (statuses: BookingStatus[]) => groups.filter((g) => statuses.includes(g._id)).reduce((sum, g) => sum + g.count, 0);
-    const paidOf = (statuses: BookingStatus[]) => groups.filter((g) => statuses.includes(g._id)).reduce((sum, g) => sum + g.amountPaise, 0);
-    const live: BookingStatus[] = ['CONFIRMED', 'PARTIALLY_CANCELLED', 'COMPLETED'];
-    const cancelled: BookingStatus[] = ['CANCELLED', 'REFUND_PENDING', 'REFUNDED'];
+    const t = await bucketTotals(this.connection, { operatorId });
+    const cancelled = t.counts.CANCELLED + t.counts.REFUND_PENDING + t.counts.REFUNDED;
     return {
-      total: countOf([...live, ...cancelled]),
-      confirmed: countOf(live),
-      cancelled: countOf(cancelled),
-      confirmedAmountPaise: paidOf(live),
+      total: t.total,
+      upcoming: t.counts.CONFIRMED,
+      completed: t.counts.COMPLETED,
+      partCancelled: t.counts.PARTIALLY_CANCELLED,
+      cancelled,
+      confirmed: t.total - cancelled,
+      paidPaise: t.paidPaise,
+      refundedPaise: t.refundedPaise,
+      netPaidPaise: t.netPaidPaise,
+      confirmedAmountPaise: t.netPaidPaise,
     };
   }
 
@@ -191,7 +264,27 @@ export class BookingsAdminService {
   async rows(filters: BookingListFilters, onlyOperator?: Types.ObjectId): Promise<PaginatedResult<AdminBookingRow>> {
     const where: Record<string, unknown> = {};
     if (onlyOperator) where.operatorId = onlyOperator;
-    if (filters.status) where.status = filters.status;
+    if (filters.status) {
+      // The filter picks what the list shows (Upcoming, Completed, Part cancelled...), not the stored word
+      const overIds =
+        filters.status === 'CONFIRMED' || filters.status === 'COMPLETED'
+          ? [
+              ...(await overTrips(
+                this.connection,
+                (await this.bookings.distinct('tripId', {
+                  ...(onlyOperator ? { operatorId: onlyOperator } : {}),
+                  status: 'CONFIRMED',
+                })) as Types.ObjectId[],
+                new Date(),
+              )),
+            ].map((id) => new Types.ObjectId(id))
+          : [];
+      const condition = (LIVE_STATUSES as readonly string[]).includes(filters.status) || filters.status === 'CANCELLED'
+        ? bucketFilter(filters.status, overIds)
+        : { status: filters.status };
+      if (!where.$and) where.$and = [];
+      (where.$and as unknown[]).push(condition);
+    }
     if (filters.from || filters.to) {
       where.createdAt = {
         ...(filters.from ? { $gte: new Date(`${filters.from}T00:00:00.000Z`) } : {}),
@@ -242,6 +335,8 @@ export class BookingsAdminService {
       ...this.rowOf(row, ctx),
       tripId: row.tripId.toHexString(),
       baseFarePaise: row.baseFarePaise,
+      commissionPaise: row.commissionPaise ?? 0,
+      operatorFarePaise: Math.max(0, row.baseFarePaise - (row.commissionPaise ?? 0)),
       gstPaise: row.gstPaise ?? 0,
       convenienceFeePaise: row.convenienceFeePaise ?? 0,
       discountPaise: row.discountPaise,
@@ -267,6 +362,20 @@ export class BookingsAdminService {
           refundedPaise: p.refundedPaise ?? 0,
           createdAt: (p.createdAt ?? new Date(0)).toISOString(),
         })),
+      refunds: (
+        await this.connection
+          .collection<{ refundNo?: string; seatIds?: string[]; amountPaise?: number; status?: string; rejected?: unknown; createdAt?: Date }>('refunds')
+          .find({ bookingId: row._id })
+          .sort({ createdAt: -1 })
+          .toArray()
+      ).map((r) => ({
+        refundNo: r.refundNo ?? '',
+        seatIds: r.seatIds ?? [],
+        amountPaise: r.amountPaise ?? 0,
+        status: r.status ?? '',
+        rejected: !!r.rejected,
+        createdAt: (r.createdAt ?? new Date(0)).toISOString(),
+      })),
     };
   }
 
@@ -296,10 +405,14 @@ export class BookingsAdminService {
     return { queued: true };
   }
 
+  /** A booking by its PNR (what addresses carry), or by id for older links. */
   private async find(id: string): Promise<Stored> {
-    const row = Types.ObjectId.isValid(id)
-      ? await this.bookings.findById(id).lean<Stored>().exec()
-      : null;
+    const text = id.trim();
+    const row = /^[a-f0-9]{24}$/i.test(text)
+      ? await this.bookings.findById(text).lean<Stored>().exec()
+      : /^[A-Z0-9]{4,20}$/i.test(text)
+        ? await this.bookings.findOne({ pnr: text.toUpperCase() }).lean<Stored>().exec()
+        : null;
     if (!row) throw new ApiException('RESOURCE_NOT_FOUND', 'That booking was not found.');
     return row;
   }

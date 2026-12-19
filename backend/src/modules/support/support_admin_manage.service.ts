@@ -1045,10 +1045,11 @@ export class SupportAdminService implements OnModuleInit, OnModuleDestroy {
 
   // ----- helpers -----
 
+  /** A ticket by its number people read (TK-123), or by id for older links. */
   async find(id: string): Promise<StoredTicket> {
-    const ticket = Types.ObjectId.isValid(id)
+    const ticket = /^[a-f0-9]{24}$/i.test(id)
       ? await this.tickets.findById(id).lean<StoredTicket>().exec()
-      : null;
+      : await this.tickets.findOne({ shortId: id.trim().toUpperCase() }).lean<StoredTicket>().exec();
     if (!ticket) throw new ApiException('RESOURCE_NOT_FOUND', 'This ticket no longer exists.');
     return ticket;
   }

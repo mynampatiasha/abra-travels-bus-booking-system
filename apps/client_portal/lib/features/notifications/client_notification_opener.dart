@@ -5,8 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_notifications/shared_notifications.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
+import '../../routing/portal_route_guard.dart';
 import '../../routing/portal_routes.dart';
 
 /// Single unified helper for opening notifications across the operator client portal.
@@ -56,23 +58,18 @@ abstract final class ClientNotificationOpener {
       } else {
         targetPath = '/kyc';
       }
-    } else if (targetPath == '/live') {
-      targetPath = PortalRoutes.liveTracking;
-    } else if (targetPath.startsWith('/trips')) {
-      targetPath = PortalRoutes.trips;
-    } else if (targetPath.startsWith('/settlements')) {
-      targetPath = PortalRoutes.earnings;
+    } else if (item != null && item.type.startsWith('operator.bank-')) {
+      // The server says "/dashboard", but the bank account is on the profile.
+      targetPath = PortalRoutes.companyProfile;
+    } else {
+      targetPath = PortalRoutes.aliasOf(targetPath) ?? targetPath;
     }
 
     // Check permissions
     final section = PortalRoutes.sectionOf(targetPath);
     final requiredPerm = PortalRoutes.requiredPermission[section];
     if (requiredPerm != null && !access.can(requiredPerm)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(l10n.text(AbraStrings.stateNoPermission)),
-        ),
-      );
+      AbraToast.info(context, l10n.text(AbraStrings.stateNoPermission));
       return;
     }
 
@@ -81,6 +78,36 @@ abstract final class ClientNotificationOpener {
         ? Uri(path: targetPath, queryParameters: dest.queryParams).toString()
         : targetPath;
 
+    // Going to the page already on screen changes nothing, and the tap looks
+    // dead: show the notification itself instead.
+    final current = GoRouter.of(context).routerDelegate.currentConfiguration.uri;
+    final lands =
+        PortalRouteGuard.redirect(access: access, path: targetPath) ??
+        finalRoute;
+    if (item != null && lands == current.toString()) {
+      await _showDetails(context, item);
+      return;
+    }
+
     context.go(finalRoute);
   }
+
+  static Future<void> _showDetails(
+    BuildContext context,
+    NotificationItem item,
+  ) => showDialog<void>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text(item.title),
+      content: SingleChildScrollView(child: Text(item.body)),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: Text(
+            MaterialLocalizations.of(dialogContext).closeButtonLabel,
+          ),
+        ),
+      ],
+    ),
+  );
 }

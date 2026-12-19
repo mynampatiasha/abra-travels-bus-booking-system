@@ -46,12 +46,12 @@ RowAction viewAction({
   record,
 ) async {
   final l10n = AbraLocalizations.of(context);
-  final messenger = ScaffoldMessenger.of(context);
+  final messenger = AbraToast.of(context);
   final JsonMap fresh;
   try {
     fresh = await repository.get('$path/${record['id']}');
   } on Object catch (error) {
-    messenger.showSnackBar(SnackBar(content: Text(failureText(l10n, error))));
+    messenger.error(failureText(l10n, error));
     // The record may be gone since the list was loaded
     return true;
   }
@@ -134,7 +134,7 @@ RowAction deleteAction({
   record,
 ) async {
   final l10n = AbraLocalizations.of(context);
-  final messenger = ScaffoldMessenger.of(context);
+  final messenger = AbraToast.of(context);
   // The list is reloaded after Undo, when this row's widgets may be gone
   final container = ProviderScope.containerOf(context);
   final name = nameOf(record);
@@ -152,38 +152,28 @@ RowAction deleteAction({
   try {
     await repository.delete('$path/$id');
   } on Object catch (error) {
-    messenger.showSnackBar(SnackBar(content: Text(failureText(l10n, error))));
+    messenger.error(failureText(l10n, error));
     return false;
   }
-  messenger.showSnackBar(
-    SnackBar(
-      duration: deleteUndoTime,
-      content: Text(
-        l10n.text(AdminStrings.deleteDone, <String, Object?>{'name': name}),
-      ),
-      action: SnackBarAction(
-        label: l10n.text(AdminStrings.deleteUndo),
-        onPressed: () async {
-          try {
-            await repository.post('$path/$id/restore');
-            container.invalidate(resourceListProvider);
-            messenger.showSnackBar(
-              SnackBar(
-                content: Text(
-                  l10n.text(AdminStrings.deleteRestored, <String, Object?>{
-                    'name': name,
-                  }),
-                ),
-              ),
-            );
-          } on Object catch (error) {
-            messenger.showSnackBar(
-              SnackBar(content: Text(failureText(l10n, error))),
-            );
-          }
-        },
-      ),
+  messenger.success(
+    l10n.text(AdminStrings.deleteDone, <String, Object?>{'name': name}),
+    action: AbraToastAction(
+      label: l10n.text(AdminStrings.deleteUndo),
+      onPressed: () async {
+        try {
+          await repository.post('$path/$id/restore');
+          container.invalidate(resourceListProvider);
+          messenger.success(
+            l10n.text(AdminStrings.deleteRestored, <String, Object?>{
+              'name': name,
+            }),
+          );
+        } on Object catch (error) {
+          messenger.error(failureText(l10n, error));
+        }
+      },
     ),
+    duration: deleteUndoTime,
   );
   return true;
 });

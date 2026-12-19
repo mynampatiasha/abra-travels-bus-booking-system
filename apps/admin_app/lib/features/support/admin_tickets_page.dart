@@ -1,4 +1,3 @@
-import 'package:csv/csv.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_core/shared_core.dart';
@@ -12,6 +11,7 @@ import 'package:shared_ui/shared_ui.dart';
 import '../../app/providers.dart';
 import '../../core/async_value_view.dart' show failureOf;
 import '../../core/browser_files.dart';
+import '../../shell/admin_refresh_provider.dart';
 
 /// Support tickets (`/admin/support`): the list with filters, one ticket with its replies, and
 /// take it, reply, resolve, reopen. Everything comes from and goes to the backend.
@@ -121,12 +121,9 @@ class _AdminTicketsPageState extends ConsumerState<AdminTicketsPage> {
   }
 
   void _showNoLongerAvailable() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          AbraLocalizations.of(context).text(AbraStrings.stateNoLongerAvailable),
-        ),
-      ),
+    AbraToast.info(
+      context,
+      AbraLocalizations.of(context).text(AbraStrings.stateNoLongerAvailable),
     );
   }
 
@@ -165,9 +162,7 @@ class _AdminTicketsPageState extends ConsumerState<AdminTicketsPage> {
       await _load();
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(_say(e))));
+        AbraToast.error(context, _say(e));
       }
     } finally {
       if (mounted) setState(() => _savingAvailability = false);
@@ -208,8 +203,7 @@ class _AdminTicketsPageState extends ConsumerState<AdminTicketsPage> {
     }
   }
 
-  /// Every ticket that matches the filters, as a CSV file. Text that could be read as a formula
-  /// is prefixed so a spreadsheet shows it as text.
+  /// Every ticket that matches the filters, as a real Excel `.xlsx` file.
   Future<void> _export() async {
     setState(() => _exporting = true);
     try {
@@ -227,33 +221,42 @@ class _AdminTicketsPageState extends ConsumerState<AdminTicketsPage> {
         if (rows.isEmpty) break;
         page++;
       } while (all.length < total);
-      String safe(Object? value) {
-        final text = '${value ?? ''}';
-        return RegExp(r'^[=+@\-]').hasMatch(text) ? "'$text" : text;
-      }
-
-      final rows = <List<String>>[
-        ['Ticket', 'Customer', 'Category', 'Subject', 'Status', 'Priority', 'Assigned to', 'Overdue', 'Raised'],
+      final rows = <List<Object?>>[
         for (final t in all)
-          [
-            safe(t['ticketNumber']),
-            safe(t['customerName']),
-            safe(_label(_categories, t['category'])),
-            safe(t['subject']),
-            safe(_label(_statuses, t['status'])),
-            safe(_label(_priorities, t['priority'])),
-            safe(t['assignedToName']),
+          <Object?>[
+            '${t['ticketNumber'] ?? ''}',
+            '${t['customerName'] ?? ''}',
+            _label(_categories, t['category']),
+            '${t['subject'] ?? ''}',
+            _label(_statuses, t['status']),
+            _label(_priorities, t['priority']),
+            '${t['assignedToName'] ?? ''}',
             t['overdue'] == true ? 'Yes' : 'No',
-            safe(t['createdAt']),
+            t['createdAt'],
           ],
       ];
       if (!mounted) return;
-      downloadTextFile('abra-support-tickets.csv', const ListToCsvConverter().convert(rows));
+      downloadBytesFile(
+        AbraExcel.fileName('support-tickets'),
+        AbraExcel.build(
+          header: const <String>[
+            'Ticket',
+            'Customer',
+            'Category',
+            'Subject',
+            'Status',
+            'Priority',
+            'Assigned to',
+            'Overdue',
+            'Raised',
+          ],
+          rows: rows,
+        ),
+        mimeType: AbraExcel.mimeType,
+      );
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(_say(e))));
+        AbraToast.error(context, _say(e));
       }
     } finally {
       if (mounted) setState(() => _exporting = false);
@@ -294,19 +297,6 @@ class _AdminTicketsPageState extends ConsumerState<AdminTicketsPage> {
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _dropdown(String label, String value, Map<String, String> items, ValueChanged<String> onChanged) {
-    return SizedBox(
-      width: 190,
-      child: DropdownButtonFormField<String>(
-        initialValue: value,
-        isExpanded: true,
-        decoration: InputDecoration(labelText: label, border: const OutlineInputBorder(), isDense: true),
-        items: [for (final e in items.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
-        onChanged: (v) => onChanged(v ?? ''),
       ),
     );
   }
@@ -365,7 +355,12 @@ class _AdminTicketsPageState extends ConsumerState<AdminTicketsPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AdminPageRefreshHook(
+    onRefresh: _refreshAll,
+    child: _refreshable(context),
+  );
+
+  Widget _refreshable(BuildContext context) {
     final pages = (_total / _pageSize).ceil().clamp(1, 1 << 30);
     return Scaffold(
       backgroundColor: Colors.grey.shade50,
@@ -389,27 +384,35 @@ class _AdminTicketsPageState extends ConsumerState<AdminTicketsPage> {
               ),
             ),
           const SizedBox(height: AbraSpacing.lg),
-          Wrap(
-            spacing: AbraSpacing.md,
-            runSpacing: AbraSpacing.md,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SizedBox(
-                width: 260,
-                child: TextField(
-                  controller: _search,
-                  decoration: const InputDecoration(
-                    labelText: 'Search ticket, customer or message',
-                    prefixIcon: Icon(Icons.search),
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  onSubmitted: (_) => _filter(() {}),
-                ),
+          AbraFilterBar(
+            filters: [
+              AbraFilterSearch(
+                controller: _search,
+                hint: 'Search ticket, customer or message',
+                onChanged: (_) {},
+                onSubmitted: (_) => _filter(() {}),
               ),
-              _dropdown('Status', _status, _statuses, (v) => _filter(() => _status = v)),
-              _dropdown('Category', _category, _categories, (v) => _filter(() => _category = v)),
-              _dropdown('Priority', _priority, _priorities, (v) => _filter(() => _priority = v)),
+              AbraFilterDropdown<String>(
+                label: 'Status',
+                value: _status,
+                width: 170,
+                items: <String?, String>{..._statuses},
+                onChanged: (v) => _filter(() => _status = v ?? ''),
+              ),
+              AbraFilterDropdown<String>(
+                label: 'Category',
+                value: _category,
+                width: 170,
+                items: <String?, String>{..._categories},
+                onChanged: (v) => _filter(() => _category = v ?? ''),
+              ),
+              AbraFilterDropdown<String>(
+                label: 'Priority',
+                value: _priority,
+                width: 160,
+                items: <String?, String>{..._priorities},
+                onChanged: (v) => _filter(() => _priority = v ?? ''),
+              ),
               FilterChip(
                 label: const Text('Overdue only'),
                 selected: _overdueOnly,
@@ -425,13 +428,45 @@ class _AdminTicketsPageState extends ConsumerState<AdminTicketsPage> {
                 selected: _mineOnly,
                 onSelected: (v) => _filter(() => _mineOnly = v),
               ),
+            ],
+            onClear: (_search.text.trim().isNotEmpty ||
+                    _status.isNotEmpty ||
+                    _category.isNotEmpty ||
+                    _priority.isNotEmpty ||
+                    _overdueOnly ||
+                    _mineOnly ||
+                    _unassignedOnly)
+                ? () {
+                    _search.clear();
+                    _filter(() {
+                      _status = '';
+                      _category = '';
+                      _priority = '';
+                      _overdueOnly = false;
+                      _mineOnly = false;
+                      _unassignedOnly = false;
+                    });
+                  }
+                : null,
+            actions: [
               IconButton(tooltip: 'Refresh', onPressed: _refreshAll, icon: const Icon(Icons.refresh)),
-              OutlinedButton.icon(
+              AbraBarButton.export(
+                key: const Key('ticketsExportExcel'),
+                busy: _exporting,
                 onPressed: _exporting ? null : _export,
-                icon: const Icon(Icons.download),
-                label: Text(_exporting ? 'Exporting...' : 'Export CSV'),
               ),
             ],
+            chips: AbraFilterChips(
+              chips: [
+                if (_search.text.trim().isNotEmpty) AbraFilterChipData('Search', _search.text.trim()),
+                if (_status.isNotEmpty) AbraFilterChipData('Status', _label(_statuses, _status)),
+                if (_category.isNotEmpty) AbraFilterChipData('Category', _label(_categories, _category)),
+                if (_priority.isNotEmpty) AbraFilterChipData('Priority', _label(_priorities, _priority)),
+                if (_overdueOnly) const AbraFilterChipData('Overdue', 'Yes'),
+                if (_unassignedOnly) const AbraFilterChipData('Assigned', 'Unassigned'),
+                if (_mineOnly) const AbraFilterChipData('Assigned', 'Me'),
+              ],
+            ),
           ),
           const SizedBox(height: AbraSpacing.lg),
           if (_busy && _tickets.isEmpty)
@@ -609,7 +644,15 @@ class _TicketDetailState extends ConsumerState<_TicketDetail> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AdminPageRefreshHook(
+    onRefresh: () {
+      _load();
+      _loadCanned();
+    },
+    child: _refreshable(context),
+  );
+
+  Widget _refreshable(BuildContext context) {
     final theme = Theme.of(context);
     final t = _ticket;
     final status = '${t?['status'] ?? ''}';

@@ -45,6 +45,7 @@ export function topicOfMessageKind(kind: string): NotificationTopic | null {
       return 'bookings';
     case 'TRIP_DELAYED':
     case 'BOARDING_STARTED':
+    case 'TRIP_STARTED':
       return 'trips';
     case 'WELCOME_OFFER':
       return 'offers';

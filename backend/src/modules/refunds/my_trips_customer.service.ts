@@ -108,11 +108,14 @@ export class MyTripsCustomerService {
     bookingIdText: string,
     now = new Date(),
   ): Promise<MyTripView> {
-    if (!Types.ObjectId.isValid(bookingIdText))
+    // The app's addresses carry the PNR (ABR7K2M9QX); older links carry the booking id
+    const text = bookingIdText.trim();
+    const byId = /^[a-f0-9]{24}$/i.test(text);
+    if (!byId && !/^[A-Z0-9]{4,20}$/i.test(text))
       throw new ApiException('RESOURCE_NOT_FOUND', 'Booking not found.');
     const row = await this.bookings
       .findOne({
-        _id: new Types.ObjectId(bookingIdText),
+        ...(byId ? { _id: new Types.ObjectId(text) } : { pnr: text.toUpperCase() }),
         customerId: new Types.ObjectId(actor.userId),
         status: { $in: PAID },
       })

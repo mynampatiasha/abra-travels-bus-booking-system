@@ -72,13 +72,13 @@ void main() {
   ) async {
     await _startInHindi(tester);
     await open(tester, AdminRoutes.driverReports);
-    expect(find.text(_hindi['drvReportsPageSubtitle']!), findsOneWidget);
+    // List pages have no description line at the top; the section hint lives in the top bar.
+    expect(find.text(_hindi['drvReportsPageSubtitle']!), findsNothing);
     expect(find.textContaining('All operators: daily'), findsNothing);
-    // The section hint in the top bar too.
     expect(find.text(_hindi['navHintDriverReports']!), findsOneWidget);
 
     await open(tester, AdminRoutes.driverRules);
-    expect(find.text(_hindi['drvRulesPageSubtitle']!), findsOneWidget);
+    expect(find.text(_hindi['drvRulesPageSubtitle']!), findsNothing);
     expect(find.text(_hindi['navHintDriverRules']!), findsOneWidget);
   });
 
@@ -104,7 +104,8 @@ void main() {
     expect(
       find.byTooltip(_hindi['commonSwitchToDarkMode']!).evaluate().length +
           find.byTooltip(_hindi['commonSwitchToLightMode']!).evaluate().length,
-      1,
+      // The light/dark switch is hidden for now (commented out in the shell).
+      0,
     );
     for (final english in <String>[
       'Abra assistant',

@@ -282,7 +282,7 @@ describe('Phase 5 Safety & Operations e2e (abra_phase5_test)', () => {
 
   it('5. Contract C18: Cancelled passenger check-in is rejected', async () => {
     const secret = process.env.OTP_HASH_SECRET ?? 'dev-otp-secret-key-32-chars-long!';
-    const cancQr = buildQr(secret, cancelledBookingId.toHexString(), cancelledPnr);
+    const cancQr = buildQr(secret, cancelledPnr);
 
     // Attempt check-in on cancelled booking
     await client(context)
@@ -294,7 +294,7 @@ describe('Phase 5 Safety & Operations e2e (abra_phase5_test)', () => {
 
   it('6. Check-in: valid ticket QR succeeds, forged QR rejected', async () => {
     const secret = process.env.OTP_HASH_SECRET ?? 'dev-otp-secret-key-32-chars-long!';
-    const validQr = buildQr(secret, bookingId.toHexString(), testPnr);
+    const validQr = buildQr(secret, testPnr);
 
     // Valid check-in for seat 1A
     const okRes = await client(context)

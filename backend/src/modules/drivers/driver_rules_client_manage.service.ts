@@ -179,7 +179,7 @@ export class DriverRulesClientManageService {
       await this.getRules(operatorId);
       doc = await this.driverRules.findOne({ operatorId: opOid }).exec();
     }
-    if (!doc) throw new ApiException('RESOURCE_NOT_FOUND', 'Driver rules not found.');
+    if (!doc) throw new ApiException('RESOURCE_NOT_FOUND', 'Captain rules not found.');
 
     const kind = dto.kind;
     const isAuto = dto.type === 'auto';
@@ -235,7 +235,7 @@ export class DriverRulesClientManageService {
   ): Promise<DriverRule> {
     const doc = await this.driverRules.findOne({ operatorId: new Types.ObjectId(operatorId) }).exec();
     if (!doc) {
-      throw new ApiException('RESOURCE_NOT_FOUND', 'Driver rules not found.');
+      throw new ApiException('RESOURCE_NOT_FOUND', 'Captain rules not found.');
     }
     const item = doc[kind].find((x) => x.id === id);
     if (!item) {
@@ -294,7 +294,7 @@ export class DriverRulesClientManageService {
   ): Promise<DriverRule> {
     const doc = await this.driverRules.findOne({ operatorId: new Types.ObjectId(operatorId) }).exec();
     if (!doc) {
-      throw new ApiException('RESOURCE_NOT_FOUND', 'Driver rules not found.');
+      throw new ApiException('RESOURCE_NOT_FOUND', 'Captain rules not found.');
     }
     const item = doc[kind].find((x) => x.id === id);
     if (!item) {
@@ -329,7 +329,7 @@ export class DriverRulesClientManageService {
   ): Promise<DriverRule> {
     const doc = await this.driverRules.findOne({ operatorId: new Types.ObjectId(operatorId) }).exec();
     if (!doc) {
-      throw new ApiException('RESOURCE_NOT_FOUND', 'Driver rules not found.');
+      throw new ApiException('RESOURCE_NOT_FOUND', 'Captain rules not found.');
     }
 
     const map = new Map(doc[kind].map((i) => [i.id, i]));
@@ -359,7 +359,7 @@ export class DriverRulesClientManageService {
   ): Promise<DriverRule> {
     const doc = await this.driverRules.findOne({ operatorId: new Types.ObjectId(operatorId) }).exec();
     if (!doc) {
-      throw new ApiException('RESOURCE_NOT_FOUND', 'Driver rules not found.');
+      throw new ApiException('RESOURCE_NOT_FOUND', 'Captain rules not found.');
     }
     const idx = doc[kind].findIndex((x) => x.id === id);
     if (idx === -1) {
@@ -402,7 +402,7 @@ export class DriverRulesClientManageService {
       await this.getRules(operatorId);
       doc = await this.driverRules.findOne({ operatorId: opOid }).exec();
     }
-    if (!doc) throw new ApiException('RESOURCE_NOT_FOUND', 'Driver rules not found.');
+    if (!doc) throw new ApiException('RESOURCE_NOT_FOUND', 'Captain rules not found.');
 
     const existing = doc.reports.find(
       (r) => r.name.toLowerCase() === dto.name.trim().toLowerCase(),
@@ -456,7 +456,7 @@ export class DriverRulesClientManageService {
   ): Promise<DriverRule> {
     const doc = await this.driverRules.findOne({ operatorId: new Types.ObjectId(operatorId) }).exec();
     if (!doc) {
-      throw new ApiException('RESOURCE_NOT_FOUND', 'Driver rules not found.');
+      throw new ApiException('RESOURCE_NOT_FOUND', 'Captain rules not found.');
     }
     const rt = doc.reports.find((r) => r.id === id);
     if (!rt) {
@@ -501,7 +501,7 @@ export class DriverRulesClientManageService {
   ): Promise<DriverRule> {
     const doc = await this.driverRules.findOne({ operatorId: new Types.ObjectId(operatorId) }).exec();
     if (!doc) {
-      throw new ApiException('RESOURCE_NOT_FOUND', 'Driver rules not found.');
+      throw new ApiException('RESOURCE_NOT_FOUND', 'Captain rules not found.');
     }
     const rt = doc.reports.find((r) => r.id === id);
     if (!rt) {
@@ -533,7 +533,7 @@ export class DriverRulesClientManageService {
   ): Promise<DriverRule> {
     const doc = await this.driverRules.findOne({ operatorId: new Types.ObjectId(operatorId) }).exec();
     if (!doc) {
-      throw new ApiException('RESOURCE_NOT_FOUND', 'Driver rules not found.');
+      throw new ApiException('RESOURCE_NOT_FOUND', 'Captain rules not found.');
     }
     const idx = doc.reports.findIndex((r) => r.id === id);
     if (idx === -1) {
@@ -569,7 +569,7 @@ export class DriverRulesClientManageService {
   ): Promise<DriverRule> {
     const doc = await this.driverRules.findOne({ operatorId: new Types.ObjectId(operatorId) }).exec();
     if (!doc) {
-      throw new ApiException('RESOURCE_NOT_FOUND', 'Driver rules not found.');
+      throw new ApiException('RESOURCE_NOT_FOUND', 'Captain rules not found.');
     }
     const rt = doc.reports.find((r) => r.id === reportTypeId);
     if (!rt) {
@@ -615,7 +615,7 @@ export class DriverRulesClientManageService {
   ): Promise<DriverRule> {
     const doc = await this.driverRules.findOne({ operatorId: new Types.ObjectId(operatorId) }).exec();
     if (!doc) {
-      throw new ApiException('RESOURCE_NOT_FOUND', 'Driver rules not found.');
+      throw new ApiException('RESOURCE_NOT_FOUND', 'Captain rules not found.');
     }
     const rt = doc.reports.find((r) => r.id === reportTypeId);
     if (!rt) {
@@ -654,7 +654,7 @@ export class DriverRulesClientManageService {
   ): Promise<DriverRule> {
     const doc = await this.driverRules.findOne({ operatorId: new Types.ObjectId(operatorId) }).exec();
     if (!doc) {
-      throw new ApiException('RESOURCE_NOT_FOUND', 'Driver rules not found.');
+      throw new ApiException('RESOURCE_NOT_FOUND', 'Captain rules not found.');
     }
     const rt = doc.reports.find((r) => r.id === reportTypeId);
     if (!rt) {

@@ -8,7 +8,12 @@ import 'package:shared_ui/shared_ui.dart';
 import 'support/test_admin.dart';
 
 Finder formField(String label) => find.widgetWithText(TextFormField, label);
-Finder button(String label) => find.widgetWithText(AbraButton, label);
+Finder button(String label) {
+  final abra = find.widgetWithText(AbraButton, label);
+  return abra.evaluate().isNotEmpty
+      ? abra
+      : find.widgetWithText(AbraBarButton, label);
+}
 
 Future<void> tapOn(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);

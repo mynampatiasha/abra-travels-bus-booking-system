@@ -4,10 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 import '../../app/providers.dart';
 import '../../core/browser_files.dart';
 import '../../core/failure_text.dart';
-import '../../core/widgets/portal_section_title.dart';
+import '../../core/widgets/pinned_actions_table.dart';
+import '../../core/widgets/portal_filter_bar.dart';
+import '../../core/widgets/portal_table_style.dart';
 import '../../core/widgets/portal_status_chip.dart';
 import '../routes/routes_client_manage_screen.dart';
 
@@ -126,37 +129,93 @@ class _ClientSchedulesScreenState extends ConsumerState<ClientSchedulesScreen> {
   }
 
   void _exportCsv(List<ClientScheduleItem> schedules) {
-    final buffer = StringBuffer();
-    buffer.writeln('Route,Bus,Departure Time,Days,Valid From,Valid Till,Status');
-    for (final sc in schedules) {
-      final route = sc.route.replaceAll('"', '""');
-      final bus = sc.bus.replaceAll('"', '""');
-      final days = sc.days.join(';').replaceAll('"', '""');
-      buffer.writeln('"$route","$bus","${sc.time}","$days","${sc.from}","${sc.to}","${sc.status}"');
-    }
-    final stamp = DateTime.now().toIso8601String().substring(0, 10);
-    downloadTextFile('schedules_$stamp.csv', buffer.toString());
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('The file is ready.')),
+    final bytes = AbraExcel.build(
+      sheetName: 'Schedules',
+      header: const <String>[
+        'Route',
+        'Bus',
+        'Departure Time',
+        'Days',
+        'Valid From',
+        'Valid Till',
+        'Status',
+      ],
+      types: const <int, AbraExcelType>{
+        4: AbraExcelType.date,
+        5: AbraExcelType.date,
+      },
+      rows: <List<Object?>>[
+        for (final sc in schedules)
+          <Object?>[
+            sc.route,
+            sc.bus,
+            sc.time,
+            sc.days.join(';'),
+            sc.from,
+            sc.to,
+            sc.status,
+          ],
+      ],
     );
+    downloadBytesFile(
+      AbraExcel.fileName('schedules'),
+      bytes,
+      AbraExcel.mimeType,
+    );
+    AbraToast.success(context, 'The file is ready.');
   }
 
   @override
   Widget build(BuildContext context) {
-    final isNarrow = MediaQuery.of(context).size.width < 768;
     final search = _searchCtrl.text.trim();
     final asyncSchedules = ref.watch(clientSchedulesProvider((_statusFilter, search)));
+    const statusLabels = <String, String>{'ACTIVE': 'Active', 'INACTIVE': 'Inactive'};
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(AbraSpacing.xxl),
+      padding: PortalListLayout.padding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          PortalSectionTitle(
-            title: 'Schedules',
-            subtitle: 'Repeat a trip on chosen days, then create the trips in one go.',
-            breadcrumbs: const ['Sales setup', 'Schedules'],
+          // Search and status (asked of the server), ✕ Clear, then Export CSV
+          // and New schedule.
+          PortalFilterBar(
+            search: TextField(
+              controller: _searchCtrl,
+              decoration: portalSearchDecoration(hint: 'Search route or bus'),
+              onSubmitted: (_) => setState(() {}),
+            ),
+            filters: [
+              PortalFilter(
+                width: 150,
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey('schedules-status-$_statusFilter'),
+                  isExpanded: true,
+                  initialValue: _statusFilter,
+                  decoration: portalFilterDecoration(label: 'Status'),
+                  items: const [
+                    DropdownMenuItem(value: 'ALL', child: Text('All')),
+                    DropdownMenuItem(value: 'ACTIVE', child: Text('Active')),
+                    DropdownMenuItem(value: 'INACTIVE', child: Text('Inactive')),
+                  ],
+                  onChanged: (val) => setState(() => _statusFilter = val ?? 'ALL'),
+                ),
+              ),
+            ],
+            onClear: () {
+              setState(() {
+                _searchCtrl.clear();
+                _statusFilter = 'ALL';
+              });
+            },
             actions: [
+              asyncSchedules.maybeWhen(
+                data: (schedules) => OutlinedButton.icon(
+                  icon: const Icon(Icons.download, size: 16),
+                  label: const Text('Export Excel'),
+                  onPressed: () => _exportCsv(schedules),
+                ),
+                orElse: () => const SizedBox.shrink(),
+              ),
               FilledButton.icon(
                 icon: const Icon(Icons.add, size: 16),
                 label: const Text('New schedule'),
@@ -164,85 +223,14 @@ class _ClientSchedulesScreenState extends ConsumerState<ClientSchedulesScreen> {
                 onPressed: () => unawaited(_showAddScheduleDialog(context)),
               ),
             ],
+            chips: [
+              if (search.isNotEmpty) PortalFilterChipData('Search', search),
+              if (_statusFilter != 'ALL') PortalFilterChipData('Status', statusLabels[_statusFilter] ?? _statusFilter),
+            ],
           ),
-          const SizedBox(height: AbraSpacing.xl),
-          // Filter toolbar
+          const SizedBox(height: PortalListLayout.gap),
           Container(
-            padding: const EdgeInsets.all(AbraSpacing.md),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(AbraRadius.lg),
-              border: Border.all(color: AbraColors.border),
-              boxShadow: AbraShadows.soft,
-            ),
-            child: Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                SizedBox(
-                  width: isNarrow ? double.infinity : 220,
-                  child: TextField(
-                    controller: _searchCtrl,
-                    decoration: InputDecoration(
-                      labelText: 'Search',
-                      hintText: 'Search route or bus',
-                      prefixIcon: const Icon(Icons.search, size: 18),
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                    onSubmitted: (_) => setState(() {}),
-                  ),
-                ),
-                SizedBox(
-                  width: isNarrow ? double.infinity : 150,
-                  child: DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    initialValue: _statusFilter,
-                    decoration: InputDecoration(
-                      labelText: 'Status',
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'ALL', child: Text('All')),
-                      DropdownMenuItem(value: 'ACTIVE', child: Text('Active')),
-                      DropdownMenuItem(value: 'INACTIVE', child: Text('Inactive')),
-                    ],
-                    onChanged: (val) => setState(() => _statusFilter = val ?? 'ALL'),
-                  ),
-                ),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.close, size: 16),
-                  label: const Text('Clear'),
-                  onPressed: () {
-                    setState(() {
-                      _searchCtrl.clear();
-                      _statusFilter = 'ALL';
-                    });
-                  },
-                ),
-                asyncSchedules.maybeWhen(
-                  data: (schedules) => OutlinedButton.icon(
-                    icon: const Icon(Icons.download, size: 16),
-                    label: const Text('Export CSV'),
-                    onPressed: () => _exportCsv(schedules),
-                  ),
-                  orElse: () => const SizedBox.shrink(),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: AbraSpacing.lg),
-          Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(AbraRadius.lg),
-              border: Border.all(color: AbraColors.border),
-              boxShadow: AbraShadows.soft,
-            ),
+            decoration: PortalTableStyle.frame(context),
             child: asyncSchedules.when(
               loading: () => const Center(child: Padding(padding: EdgeInsets.all(48), child: CircularProgressIndicator())),
               error: (err, _) => Padding(
@@ -283,9 +271,8 @@ class _ClientSchedulesScreenState extends ConsumerState<ClientSchedulesScreen> {
                     )
                   : SizedBox(
                       width: double.infinity,
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: DataTable(
+                      child: PinnedActionsTable(
+                        table: DataTable(
                           headingTextStyle: const TextStyle(fontWeight: FontWeight.w700, color: AbraColors.textPrimary, fontSize: 13),
                           dataTextStyle: const TextStyle(color: AbraColors.textPrimary, fontSize: 13),
                           columns: const [
@@ -355,20 +342,13 @@ class _ClientSchedulesScreenState extends ConsumerState<ClientSchedulesScreen> {
       }
 
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(msg),
-            backgroundColor: AbraColors.tealDark,
-          ),
-        );
+        AbraToast.success(context, msg);
       }
     } catch (err) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(failureText(AbraLocalizations.of(context), err)),
-            backgroundColor: AbraColors.danger,
-          ),
+        AbraToast.error(
+          context,
+          failureText(AbraLocalizations.of(context), err),
         );
       }
     } finally {
@@ -454,13 +434,29 @@ class _ClientSchedulesScreenState extends ConsumerState<ClientSchedulesScreen> {
                       enabled: false,
                     ),
                   const SizedBox(height: 12),
-                  TextField(controller: timeCtrl, decoration: const InputDecoration(labelText: 'Departure time (e.g. 21:30) *')),
+                  AbraTimePickerField(
+                    labelText: 'Departure time (e.g. 21:30) *',
+                    controller: timeCtrl,
+                    allowClear: false,
+                  ),
                   const SizedBox(height: 12),
                   Row(
                     children: [
-                      Expanded(child: TextField(controller: fromCtrl, decoration: const InputDecoration(labelText: 'From (YYYY-MM-DD) *'))),
+                      Expanded(
+                        child: AbraDatePickerField(
+                          labelText: 'From (YYYY-MM-DD) *',
+                          controller: fromCtrl,
+                          allowClear: false,
+                        ),
+                      ),
                       const SizedBox(width: 12),
-                      Expanded(child: TextField(controller: toCtrl, decoration: const InputDecoration(labelText: 'Till (YYYY-MM-DD) *'))),
+                      Expanded(
+                        child: AbraDatePickerField(
+                          labelText: 'Till (YYYY-MM-DD) *',
+                          controller: toCtrl,
+                          allowClear: false,
+                        ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 16),
@@ -496,21 +492,15 @@ class _ClientSchedulesScreenState extends ConsumerState<ClientSchedulesScreen> {
             FilledButton(
               onPressed: () async {
                 if (selectedRouteId == null || selectedBusId == null) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Route and Bus are required'), backgroundColor: AbraColors.danger),
-                  );
+                  AbraToast.error(context, 'Route and Bus are required');
                   return;
                 }
                 if (days.isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Pick at least one day'), backgroundColor: AbraColors.danger),
-                  );
+                  AbraToast.error(context, 'Pick at least one day');
                   return;
                 }
                 if (toCtrl.text.compareTo(fromCtrl.text) < 0) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Till date must be after From date'), backgroundColor: AbraColors.danger),
-                  );
+                  AbraToast.error(context, 'Till date must be after From date');
                   return;
                 }
 
@@ -529,17 +519,13 @@ class _ClientSchedulesScreenState extends ConsumerState<ClientSchedulesScreen> {
                   if (context.mounted) {
                     Navigator.pop(ctx);
                     _refresh();
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Schedule created successfully')),
-                    );
+                    AbraToast.success(context, 'Schedule created successfully');
                   }
                 } catch (err) {
                   if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(failureText(AbraLocalizations.of(context), err)),
-                        backgroundColor: AbraColors.danger,
-                      ),
+                    AbraToast.error(
+                      context,
+                      failureText(AbraLocalizations.of(context), err),
                     );
                   }
                 }
@@ -569,16 +555,15 @@ class _ClientSchedulesScreenState extends ConsumerState<ClientSchedulesScreen> {
                 if (context.mounted) {
                   Navigator.pop(ctx);
                   _refresh();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Deleted schedule for ${sc.route}')),
+                  AbraToast.success(
+                    context,
+                    'Deleted schedule for ${sc.route}',
                   );
                 }
               } catch (err) {
                 if (context.mounted) {
                   Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Failed to delete schedule: $err'), backgroundColor: AbraColors.danger),
-                  );
+                  AbraToast.error(context, 'Failed to delete schedule: $err');
                 }
               }
             },

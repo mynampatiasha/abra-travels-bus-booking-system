@@ -80,6 +80,49 @@ void main() {
     });
   });
 
+  group('a bus waiting for approval', () {
+    Map<String, Object?> pending() => <String, Object?>{...bus(), 'status': 'PENDING_APPROVAL'};
+
+    Future<TestPortal> openPending(WidgetTester tester, FakeBackend backend) {
+      tester.view.physicalSize = const Size(2400, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      return openBuses(tester, backend);
+    }
+
+    testWidgets('cannot be put into maintenance', (tester) async {
+      await openPending(tester, withBuses(<Map<String, Object?>>[pending()]));
+      final button = tester.widget<IconButton>(
+        find.widgetWithIcon(IconButton, Icons.build_circle_outlined),
+      );
+      expect(button.onPressed, isNull);
+      expect(button.tooltip, 'Waiting for Abra approval');
+    });
+
+    testWidgets('"Send for approval" opens its bus KYC page', (tester) async {
+      final backend = withBuses(<Map<String, Object?>>[pending()]);
+      final app = await openPending(tester, backend);
+      await tester.ensureVisible(find.byKey(const Key('bus-approval-b-1')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('bus-approval-b-1')));
+      await settle(tester);
+      expect(app.requestsTo('client/kyc/buses/b-1', 'GET'), isNotEmpty);
+    });
+
+    testWidgets('a refused status change shows the server message', (tester) async {
+      final backend = withBuses(<Map<String, Object?>>[bus()]);
+      backend.overrides['POST client/buses/b-1/status'] = (req) =>
+          FakeResponse.error(409, 'INVALID_STATE_TRANSITION');
+      await openPending(tester, backend);
+      await tester.ensureVisible(find.byTooltip('Mark maintenance'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Mark maintenance'));
+      await settle(tester);
+      expect(find.textContaining('Cannot change status:'), findsOneWidget);
+      expect(find.textContaining('AppException'), findsNothing);
+    });
+  });
+
   group('buses client screen', () {
     testWidgets('lists a ready-made name such as "Volvo AC Sleeper"', (tester) async {
       await openBuses(tester, withBuses(<Map<String, Object?>>[bus(make: 'Volvo')]));
@@ -109,7 +152,7 @@ void main() {
       await tester.tap(find.text('Scania').last);
       await settle(tester);
       await tester.enterText(inDialog(find.byType(TextField)).last, '40');
-      await tester.tap(find.text('Send for approval'));
+      await tester.tap(find.text('Save bus'));
       await settle(tester);
 
       final sent = app.requestsTo('client/buses', 'POST').single.body! as Map;
@@ -140,7 +183,7 @@ void main() {
         'Force Motors',
       );
       await tester.enterText(inDialog(find.byType(TextField)).last, '30');
-      await tester.tap(find.text('Send for approval'));
+      await tester.tap(find.text('Save bus'));
       await settle(tester);
 
       final sent = app.requestsTo('client/buses', 'POST').single.body! as Map;
@@ -289,7 +332,7 @@ void main() {
 
     testWidgets('the usual driver of the bus is chosen from the crew list', (tester) async {
       final app = await openDocuments(tester, withDocuments(<Map<String, Object?>>[]));
-      await tester.tap(find.text('Usual driver'));
+      await tester.tap(find.text('Usual captain'));
       await settle(tester);
       await tester.tap(find.text('Ravi Kumar').last);
       await settle(tester);

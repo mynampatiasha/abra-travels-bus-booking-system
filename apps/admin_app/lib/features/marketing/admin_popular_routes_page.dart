@@ -1,11 +1,15 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:shared_permissions/shared_permissions.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/browser_files.dart';
+import '../../shell/admin_refresh_provider.dart';
 import '../dashboard/insights_api.dart';
 
 /// Popular routes (master plan D.28): the routes shown on the website home and the customer app,
@@ -24,7 +28,16 @@ class _AdminPopularRoutesPageState
   late Future<List<PopularRouteItem>> _future = ref
       .read(insightsApiProvider)
       .popularRoutes();
+  final _searchController = TextEditingController();
+  String _search = '';
+  String _shownFilter = '';
   bool _busy = false;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   bool get _canEdit =>
       ref.read(accessProvider).can(PermissionKeys.contentManage);
@@ -32,23 +45,31 @@ class _AdminPopularRoutesPageState
   void _reload() =>
       setState(() => _future = ref.read(insightsApiProvider).popularRoutes());
 
-  void _say(String text, {SnackBarAction? action}) =>
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(text), action: action));
+  void _say(
+    String text, {
+    required AbraToastKind kind,
+    AbraToastAction? action,
+  }) =>
+      AbraToast.show(
+        context,
+        kind,
+        text,
+        action: action,
+        duration: Duration(seconds: action == null ? 4 : 8),
+      );
 
   Future<void> _run(
     Future<void> Function() call,
     String done, {
-    SnackBarAction? undo,
+    AbraToastAction? undo,
   }) async {
     setState(() => _busy = true);
     try {
       await call();
-      if (mounted) _say(done, action: undo);
+      if (mounted) _say(done, kind: AbraToastKind.success, action: undo);
       _reload();
     } on Object catch (error) {
-      if (mounted) _say(problemText(error));
+      if (mounted) _say(problemText(error), kind: AbraToastKind.error);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -60,13 +81,14 @@ class _AdminPopularRoutesPageState
     try {
       choices = await api.popularCandidates();
     } on Object catch (error) {
-      if (mounted) _say(problemText(error));
+      if (mounted) _say(problemText(error), kind: AbraToastKind.error);
       return;
     }
     if (!mounted) return;
     if (choices.isEmpty) {
       _say(
         'Every route with an active route in the catalogue is already on the list.',
+        kind: AbraToastKind.info,
       );
       return;
     }
@@ -121,7 +143,7 @@ class _AdminPopularRoutesPageState
     await _run(
       () => api.deletePopular(row.id),
       '${row.route} deleted.',
-      undo: SnackBarAction(
+      undo: AbraToastAction(
         label: 'Undo',
         onPressed: () =>
             _run(() => api.restorePopular(row.id), '${row.route} is back.'),
@@ -131,13 +153,14 @@ class _AdminPopularRoutesPageState
 
   Future<void> _export() async {
     try {
+      final bytes = await ref.read(insightsApiProvider).popularCsv();
       downloadBytesFile(
-        'popular-routes.csv',
-        await ref.read(insightsApiProvider).popularCsv(),
-        mimeType: 'text/csv',
+        AbraExcel.fileName('popular-routes'),
+        AbraExcel.fromCsv(utf8.decode(bytes, allowMalformed: true)),
+        mimeType: AbraExcel.mimeType,
       );
     } on Object catch (error) {
-      if (mounted) _say(problemText(error));
+      if (mounted) _say(problemText(error), kind: AbraToastKind.error);
     }
   }
 
@@ -174,42 +197,67 @@ class _AdminPopularRoutesPageState
   );
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AdminPageRefreshHook(
+    onRefresh: _reload,
+    child: _refreshable(context),
+  );
+
+  Widget _refreshable(BuildContext context) {
     final canEdit = _canEdit;
     return Scaffold(
       backgroundColor: const Color(0xFFF3F5F7),
       body: ListView(
         padding: const EdgeInsets.all(AbraSpacing.xl),
         children: <Widget>[
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 12,
-            children: <Widget>[
-              const Text(
-                'Shown on the website home and in the customer app, in this order.',
-                style: TextStyle(color: AbraColors.textSecondary),
+          AbraFilterBar(
+            filters: <Widget>[
+              AbraFilterSearch(
+                controller: _searchController,
+                hint: 'Search route…',
+                onChanged: (v) => setState(() => _search = v),
               ),
-              Wrap(
-                spacing: 8,
-                children: <Widget>[
-                  OutlinedButton.icon(
-                    key: const Key('popular-export'),
-                    onPressed: _export,
-                    icon: const Icon(Icons.download, size: 18),
-                    label: const Text('Export CSV'),
-                  ),
-                  if (canEdit)
-                    FilledButton.icon(
-                      key: const Key('popular-add'),
-                      onPressed: _busy ? null : _add,
-                      icon: const Icon(Icons.add, size: 18),
-                      label: const Text('Add route'),
-                    ),
-                ],
+              AbraFilterDropdown<String>(
+                label: 'Visibility',
+                value: _shownFilter,
+                width: 160,
+                items: const <String?, String>{
+                  '': 'All routes',
+                  'SHOWN': 'Shown',
+                  'HIDDEN': 'Hidden',
+                },
+                onChanged: (v) => setState(() => _shownFilter = v ?? ''),
               ),
             ],
+            onClear: (_search.trim().isNotEmpty || _shownFilter.isNotEmpty)
+                ? () => setState(() {
+                    _searchController.clear();
+                    _search = '';
+                    _shownFilter = '';
+                  })
+                : null,
+            actions: <Widget>[
+              AbraBarButton.export(
+                key: const Key('popular-export'),
+                onPressed: _export,
+              ),
+              if (canEdit)
+                AbraBarButton.create(
+                  key: const Key('popular-add'),
+                  label: 'Add route',
+                  onPressed: _busy ? null : _add,
+                ),
+            ],
+            chips: AbraFilterChips(
+              chips: <AbraFilterChipData>[
+                if (_search.trim().isNotEmpty)
+                  AbraFilterChipData('Search', _search.trim()),
+                if (_shownFilter.isNotEmpty)
+                  AbraFilterChipData(
+                    'Visibility',
+                    _shownFilter == 'SHOWN' ? 'Shown' : 'Hidden',
+                  ),
+              ],
+            ),
           ),
           const SizedBox(height: 16),
           FutureBuilder<List<PopularRouteItem>>(
@@ -233,13 +281,28 @@ class _AdminPopularRoutesPageState
                   child: Center(child: CircularProgressIndicator()),
                 );
               }
-              final rows = snapshot.data!;
-              if (rows.isEmpty) {
+              final allRows = snapshot.data!;
+              final needle = _search.trim().toLowerCase();
+              final rows = allRows.where((r) {
+                if (needle.isNotEmpty && !r.route.toLowerCase().contains(needle)) {
+                  return false;
+                }
+                if (_shownFilter == 'SHOWN' && !r.shown) return false;
+                if (_shownFilter == 'HIDDEN' && r.shown) return false;
+                return true;
+              }).toList();
+              if (allRows.isEmpty) {
                 return const Padding(
                   padding: EdgeInsets.all(24),
                   child: Text(
                     'No routes picked yet. Until you add some, the website shows the busiest routes of the week.',
                   ),
+                );
+              }
+              if (rows.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('No routes match these filters.'),
                 );
               }
               return Column(

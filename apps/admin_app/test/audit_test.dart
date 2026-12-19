@@ -98,7 +98,7 @@ void main() {
 
       await tapOn(
         tester,
-        find.widgetWithText(DropdownButtonFormField<String>, 'Type'),
+        find.widgetWithText(DropdownButtonFormField<String?>, 'Type'),
       );
       await tapOn(tester, find.text('Sensitive only').last);
 
@@ -144,15 +144,14 @@ void main() {
         final app = await openAudit(tester, backend);
         browser.lastDownloadName = null;
 
-        await tapOn(tester, find.widgetWithText(AbraButton, 'Export'));
-        await tapOn(tester, find.text('CSV file'));
+        await tapOn(tester, find.widgetWithText(AbraBarButton, 'Export Excel'));
 
         expect(
           app.requestsTo('audit-logs/export?sort=newest&format=csv', 'GET'),
           hasLength(1),
         );
         expect(browser.lastDownloadName, startsWith('audit-log-'));
-        expect(browser.lastDownloadName, endsWith('.csv'));
+        expect(browser.lastDownloadName, endsWith('.xlsx'));
       },
     );
 
@@ -172,7 +171,7 @@ void main() {
       );
 
       expect(find.text('Changed role access'), findsOneWidget);
-      expect(find.widgetWithText(AbraButton, 'Export'), findsNothing);
+      expect(find.widgetWithText(AbraBarButton, 'Export Excel'), findsNothing);
     });
 
     testWidgets('nothing recorded yet says so', (tester) async {

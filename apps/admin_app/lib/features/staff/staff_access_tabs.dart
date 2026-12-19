@@ -4,8 +4,10 @@ import 'package:shared_models/shared_models.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_permissions/shared_permissions.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
+import '../../shell/admin_refresh_provider.dart';
 import '../dashboard/insights_api.dart' show problemText;
 
 /// Staff and roles (master plan D.35): the Permission matrix tab (GET /access-matrix) and the
@@ -46,16 +48,12 @@ class _AccessMatrixTabState extends ConsumerState<AccessMatrixTab> {
     try {
       await call();
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(done)));
+        AbraToast.success(context, done);
       }
       _reload();
     } on Object catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(problemText(error))));
+        AbraToast.error(context, problemText(error));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -131,7 +129,12 @@ class _AccessMatrixTabState extends ConsumerState<AccessMatrixTab> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AdminPageRefreshHook(
+    onRefresh: _reload,
+    child: _refreshable(context),
+  );
+
+  Widget _refreshable(BuildContext context) {
     final canEdit = ref.read(accessProvider).can(PermissionKeys.rolesManage);
     return FutureBuilder<JsonMap>(
       future: _future,
@@ -291,24 +294,26 @@ class _StaffSessionsTabState extends ConsumerState<StaffSessionsTab> {
           .apiClient
           .delete('admin/staff/sessions/${s['id']}');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('${s['person']} signed out on ${s['device']}.'),
-          ),
+        AbraToast.success(
+          context,
+          '${s['person']} signed out on ${s['device']}.',
         );
       }
       setState(() => _future = _load());
     } on Object catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(problemText(error))));
+        AbraToast.error(context, problemText(error));
       }
     }
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AdminPageRefreshHook(
+    onRefresh: () => setState(() => _future = _load()),
+    child: _refreshable(context),
+  );
+
+  Widget _refreshable(BuildContext context) {
     final canEdit = ref.read(accessProvider).can(PermissionKeys.usersUpdate);
     return FutureBuilder<List<JsonMap>>(
       future: _future,

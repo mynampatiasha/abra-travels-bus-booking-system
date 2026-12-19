@@ -1,6 +1,6 @@
 {
-    "name": "driver_app",
-    "short_name": "driver_app",
+    "name": "Abra Travels Captain",
+    "short_name": "Captain",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

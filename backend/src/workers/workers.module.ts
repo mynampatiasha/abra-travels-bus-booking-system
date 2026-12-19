@@ -22,6 +22,7 @@ import { PayoutWorker } from './payout.worker';
 import { RefundWorker } from './refund.worker';
 import { SeatLockExpiryWorker } from './seat-lock-expiry.worker';
 import { SosEscalationWorker } from './sos-escalation.worker';
+import { TripReminderWorker } from './trip-reminder.worker';
 
 /** Background processing. Imported only by WorkerModule — never by the HTTP API. */
 @Module({
@@ -51,6 +52,7 @@ import { SosEscalationWorker } from './sos-escalation.worker';
     PayoutWorker,
     PartnerWebhookWorker,
     AssistantReminderWorker,
+    TripReminderWorker,
   ],
   exports: [QueueWorkerHost, OutboxRelayWorker],
 })

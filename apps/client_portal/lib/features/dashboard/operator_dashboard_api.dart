@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_models/shared_models.dart';
 
 import '../../app/providers.dart';
+import 'dashboard_data.dart';
 
 /// GET /client/dashboard (master plan E.1): the operator's own numbers, counted by the backend.
 final operatorDashboardProvider = FutureProvider.autoDispose<JsonMap>((
@@ -13,6 +14,19 @@ final operatorDashboardProvider = FutureProvider.autoDispose<JsonMap>((
       .get('client/dashboard');
   final data = response.data;
   return data is Map ? asJsonMap(data) : const <String, Object?>{};
+});
+
+/// GET /client/dashboard/rows for one period (key from [DashboardFilters.periodKey]): the rows
+/// every card, chart and pop-up of the dashboard is added up from.
+final dashboardRowsProvider = FutureProvider.autoDispose.family<DashboardRows, String>((
+  ref,
+  key,
+) async {
+  final response = await ref
+      .watch(appDependenciesProvider)
+      .apiClient
+      .get('client/dashboard/rows', query: periodQuery(key));
+  return DashboardRows.fromJson(response.data);
 });
 
 List<JsonMap> listOf(JsonMap? json, String key) => <JsonMap>[

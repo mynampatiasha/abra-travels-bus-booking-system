@@ -1,5 +1,6 @@
 import PDFDocument from 'pdfkit';
 import { toBuffer } from 'qrcode';
+import { HOUSE_COMPANY_LINE, inr, istStamp } from '../../common/pdf/abra_pdf_house';
 import { registerIndianFonts } from '../../common/pdf/pdf_fonts';
 import { ABRA_LOGO_PNG_BASE64 } from './ticket_logo';
 import { type TicketView } from './tickets_customer.service';
@@ -45,6 +46,8 @@ export interface TicketPdfInput {
   terms?: readonly string[];
   supportPhone?: string;
   supportEmail?: string;
+  /** When the ticket was made (the footer prints it). Defaults to now. */
+  now?: Date;
 }
 
 export const formatRupees = (paise: number, useSymbol = true): string => {
@@ -167,6 +170,7 @@ export async function renderTicketPdf(input: TicketPdfInput): Promise<Buffer> {
   const doc = new PDFDocument({
     size: 'A4',
     margin: 0,
+    bufferPages: true,
     info: {
       Title: `Abra Travels ticket ${ticket.pnr}`,
       Author: 'Abra Travels',
@@ -181,7 +185,8 @@ export async function renderTicketPdf(input: TicketPdfInput): Promise<Buffer> {
   });
 
   const fonts = registerIndianFonts(doc);
-  const rs = (paise: number) => formatRupees(paise, fonts.hasIndianSupport);
+  // The house money format: ₹ with Indian grouping and two decimals (₹1,734.00)
+  const rs = (paise: number) => inr(paise, fonts.hasIndianSupport);
 
   const W = doc.page.width;
   const left = 40;
@@ -358,10 +363,19 @@ export async function renderTicketPdf(input: TicketPdfInput): Promise<Buffer> {
     y += height + 3;
   });
 
-  // --- footer on the last page
-  const footY = doc.page.height - 36;
-  doc.save().rect(0, footY - 8, W, 44).fill(SOFT).restore();
-  doc.font(fonts.regular).fontSize(8).fillColor(MUTED).text('This is a computer generated ticket and needs no signature.  Abra Travels', left, footY, { width: inner, align: 'center', lineBreak: false });
+  // --- the house footer on every page: what the ticket is, when it was made (IST), page X of Y
+  const range = doc.bufferedPageRange();
+  const stamp = `Generated ${istStamp(input.now ?? new Date())}`;
+  for (let i = range.start; i < range.start + range.count; i++) {
+    doc.switchToPage(i);
+    const footTop = doc.page.height - 40;
+    doc.save().rect(0, footTop, W, 40).fill(SOFT).restore();
+    doc.save().rect(0, footTop, W, 0.8).fill(LINE).restore();
+    doc.font(fonts.regular).fontSize(7.5).fillColor(MUTED);
+    doc.text('This is a computer generated ticket and needs no signature.  Abra Travels', left, footTop + 10, { width: inner - 90, lineBreak: false });
+    doc.text(`${stamp}  ·  ${HOUSE_COMPANY_LINE.split('  ·  ')[1]}`, left, footTop + 22, { width: inner - 90, lineBreak: false });
+    doc.font(fonts.bold).fontSize(8).fillColor(INK).text(`Page ${i - range.start + 1} of ${range.count}`, right - 90, footTop + 15, { width: 90, align: 'right', lineBreak: false });
+  }
 
   doc.end();
   return finished;

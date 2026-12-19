@@ -7,7 +7,8 @@ import {
 import { SosCoreService } from '../modules/women-safety/sos_core.service';
 
 const FIRST_CHECK_DELAY_MS = 15_000;
-const CHECK_EVERY_MS = 60_000;
+// L2 is due after 2 minutes: checking every 15 seconds keeps it close to that
+const CHECK_EVERY_MS = 15_000;
 
 /**
  * Checks open SOS alerts against the safety settings (acknowledge within and escalate after)

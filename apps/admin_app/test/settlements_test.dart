@@ -3,6 +3,7 @@ import 'package:admin_app/routing/admin_routes.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_network/shared_network.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import 'support/test_admin.dart';
 
@@ -213,7 +214,7 @@ void main() {
 
       await tapOn(tester, find.text('View').first);
       expect(find.text('ABRP60001'), findsOneWidget);
-      expect(find.text('Refund · ABRP60002'), findsOneWidget);
+      expect(find.text('Refund paid by operator · ABRP60002'), findsOneWidget);
       expect(find.textContaining('net = gross - commission - refunds + adjustments + carried forward'), findsOneWidget);
       expect(find.text('Why is b3 included?'), findsOneWidget);
       expect(find.text('Reply'), findsOneWidget);
@@ -245,8 +246,12 @@ void main() {
       await tapOn(tester, find.text('Payout file'));
       expect(browser.lastDownloadName, startsWith('payout-file-'));
       browser.lastDownloadName = null;
-      await tapOn(tester, find.text('Export CSV'));
+      // The message card sits over this button: close it first, as a person would
+      AbraToast.dismissAll(tester.element(find.byType(Scaffold).first));
+      await tester.pump();
+      await tapOn(tester, find.text('Export Excel'));
       expect(browser.lastDownloadName, startsWith('settlements-'));
+      expect(browser.lastDownloadName, endsWith('.xlsx'));
     });
 
     testWidgets('a view-only role sees the list but none of the buttons', (tester) async {
@@ -258,7 +263,7 @@ void main() {
       await open(tester, AdminRoutes.settlements);
 
       expect(find.text('ST-6001'), findsOneWidget);
-      for (final label in <String>['Generate', 'Payout file', 'GST statement (draft)', 'Export CSV', 'Approve', 'Hold', 'Mark paid']) {
+      for (final label in <String>['Generate', 'Payout file', 'GST statement (draft)', 'Export Excel', 'Approve', 'Hold', 'Mark paid']) {
         expect(find.text(label), findsNothing, reason: label);
       }
       expect(find.text('View'), findsWidgets);

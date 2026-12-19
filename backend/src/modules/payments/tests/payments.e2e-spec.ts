@@ -355,6 +355,18 @@ describe('Payments e2e (abra_supply_test, development gateway)', () => {
     expect(errorCodeOf(done)).toBe('INVALID_STATE_TRANSITION');
   });
 
+  it('books at once, with no gateway, when nothing is left to pay', async () => {
+    const booking = await book(anna, '19');
+    await context.connection
+      .collection('bookings')
+      .updateOne({ _id: new Types.ObjectId(booking.bookingId) }, { $set: { amountPaise: 0 } });
+    const made = await order(anna, booking.bookingId);
+    expect(made).toMatchObject({ gateway: 'free', keyId: 'free', amountPaise: 0 });
+    expect(await status('19')).toBe('BOOKED');
+    const row = await context.connection.collection('bookings').findOne({ _id: new Types.ObjectId(booking.bookingId) });
+    expect(row?.status).toBe('CONFIRMED');
+  });
+
   it('checks Razorpay signatures the way Razorpay makes them', () => {
     const gateway = new RazorpayPaymentGateway('rzp_test_key', 'secret123');
     const good = (global as unknown as { __sig?: string }).__sig ?? require('node:crypto').createHmac('sha256', 'secret123').update('order_1|pay_1').digest('hex');

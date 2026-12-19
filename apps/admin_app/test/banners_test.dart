@@ -120,8 +120,8 @@ void main() {
       expect(find.text('12 Oct 2026 to 31 Oct 2026'), findsOneWidget);
       expect(find.text('Everyone'), findsOneWidget);
       expect(find.text('Offer DIWALI25'), findsOneWidget);
-      expect(find.widgetWithText(AbraButton, 'New banner'), findsNothing);
-      expect(find.widgetWithText(AbraButton, 'Export'), findsNothing);
+      expect(find.widgetWithText(AbraBarButton, 'New banner'), findsNothing);
+      expect(find.widgetWithText(AbraBarButton, 'Export Excel'), findsNothing);
       expect(find.byTooltip('Edit'), findsNothing);
       expect(find.byTooltip('Show earlier'), findsNothing);
     });
@@ -130,7 +130,7 @@ void main() {
         'Archive and the order arrows, but not Delete', (tester) async {
       await openBanners(tester, staffWith(manage));
 
-      expect(find.widgetWithText(AbraButton, 'New banner'), findsOneWidget);
+      expect(find.widgetWithText(AbraBarButton, 'New banner'), findsOneWidget);
       expect(find.byTooltip('Edit'), findsOneWidget);
       expect(find.byTooltip('Unpublish'), findsOneWidget);
       expect(find.byTooltip('Duplicate'), findsOneWidget);
@@ -312,7 +312,7 @@ void main() {
         'draft keeps it unpublished', (tester) async {
       final app = await openBanners(tester, staffWith(manage), size: tall);
 
-      await tapOn(tester, find.widgetWithText(AbraButton, 'New banner'));
+      await tapOn(tester, find.widgetWithText(AbraBarButton, 'New banner'));
       for (final label in const [
         'Title',
         'Subtitle',
@@ -369,7 +369,7 @@ void main() {
     testWidgets('Publish with an offer code opens that offer', (tester) async {
       final app = await openBanners(tester, staffWith(manage));
 
-      await tapOn(tester, find.widgetWithText(AbraButton, 'New banner'));
+      await tapOn(tester, find.widgetWithText(AbraBarButton, 'New banner'));
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Title'),
         'Weekend offer',
@@ -401,7 +401,7 @@ void main() {
         'screen banner saves the chosen built screen', (tester) async {
       final app = await openBanners(tester, staffWith(manage), size: tall);
 
-      await tapOn(tester, find.widgetWithText(AbraButton, 'New banner'));
+      await tapOn(tester, find.widgetWithText(AbraBarButton, 'New banner'));
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Title'),
         'See all offers',
@@ -488,7 +488,7 @@ void main() {
       pickBannerImage = () async => files.removeAt(0);
       addTearDown(() => pickBannerImage = () async => null);
 
-      await tapOn(tester, find.widgetWithText(AbraButton, 'New banner'));
+      await tapOn(tester, find.widgetWithText(AbraBarButton, 'New banner'));
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Title'),
         'Monsoon offers',

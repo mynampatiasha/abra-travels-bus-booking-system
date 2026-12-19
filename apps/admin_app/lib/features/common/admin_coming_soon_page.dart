@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 /// Pixel-perfect placeholder for demo screens being connected.
 class AdminComingSoonPage extends StatelessWidget {
@@ -87,11 +88,9 @@ class AdminComingSoonPage extends StatelessWidget {
                     children: actions.map((label) {
                       return FilledButton.tonal(
                         onPressed: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('$label action simulated (Demo model)'),
-                              behavior: SnackBarBehavior.floating,
-                            ),
+                          AbraToast.info(
+                            context,
+                            '$label action simulated (Demo model)',
                           );
                         },
                         style: FilledButton.styleFrom(
@@ -254,11 +253,9 @@ class AdminComingSoonPage extends StatelessWidget {
                     children: <Widget>[
                       OutlinedButton.icon(
                         onPressed: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Export CSV triggered (Demo)'),
-                              behavior: SnackBarBehavior.floating,
-                            ),
+                          AbraToast.info(
+                            context,
+                            'Export CSV triggered (Demo)',
                           );
                         },
                         icon: const Icon(Icons.download, size: 16),
@@ -271,12 +268,7 @@ class AdminComingSoonPage extends StatelessWidget {
                       ),
                       FilledButton.icon(
                         onPressed: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Filter updated (Demo)'),
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
+                          AbraToast.info(context, 'Filter updated (Demo)');
                         },
                         icon: const Icon(Icons.refresh, size: 16),
                         label: const Text('Refresh data'),

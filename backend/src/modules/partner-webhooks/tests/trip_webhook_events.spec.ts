@@ -196,6 +196,45 @@ describe('trip webhook events', () => {
     expect(outbox.record.mock.calls[1]![1]).toBe(session);
   });
 
+  it('an arrival records one booking.trip-arrived per customer booking, in the change', async () => {
+    const session = { inTransaction: () => true } as never;
+    const anna = new Types.ObjectId();
+    const { connection } = fakeConnection({
+      partnerRows: [],
+      customerRows: [
+        {
+          _id: new Types.ObjectId(),
+          customerId: anna,
+          pnr: 'ABR123',
+          contact: { mobile: '9876500001' },
+          passengers: [{ name: 'Anna R', status: 'ACTIVE' }],
+        },
+      ],
+      users: [{ _id: anna }],
+      trip: {},
+    });
+    const outbox = { record: jest.fn().mockResolvedValue('evt-trip') };
+    await recordTripEvent(
+      outbox as never,
+      connection,
+      'trip.arrived',
+      new Types.ObjectId(),
+      { route: 'Hyderabad to Bengaluru', status: 'ARRIVED' },
+      session,
+    );
+    expect(outbox.record).toHaveBeenCalledTimes(2);
+    expect(outbox.record.mock.calls[1]![0]).toMatchObject({
+      type: 'booking.trip-arrived',
+      payload: {
+        pnr: 'ABR123',
+        route: 'Hyderabad to Bengaluru',
+        contactName: 'Anna R',
+        contactPhone: '+919876500001',
+      },
+    });
+    expect(outbox.record.mock.calls[1]![1]).toBe(session);
+  });
+
   it('departed carries no customerIds and records nothing per booking', async () => {
     const tripId = new Types.ObjectId();
     const session = { inTransaction: () => true } as never;

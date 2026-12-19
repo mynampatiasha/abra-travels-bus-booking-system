@@ -11,6 +11,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  excel: 4.0.6
   shared_core:
   shared_localization:
   shared_theme:
@@ -18,6 +19,7 @@ dependencies:
   url_launcher: ^6.3.0
   web: ^1.1.2
   webview_flutter: ^4.14.1
+  webview_flutter_android: ^4.14.1
 
 dev_dependencies:
   flutter_localizations:
@@ -28,3 +30,8 @@ dev_dependencies:
 flutter:
   assets:
     - assets/abra_logo.png
+    # the same emblem as eight arrows, for the moving logo
+    - assets/logo/
+    # the welcome screens' map (data (c) OpenStreetMap contributors) and bus rounds
+    - assets/welcome_map.jpg
+    - assets/welcome_map_buses.json

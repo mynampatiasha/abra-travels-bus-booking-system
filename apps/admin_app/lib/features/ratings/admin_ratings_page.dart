@@ -74,7 +74,7 @@ class _AdminRatingsPageState extends ConsumerState<AdminRatingsPage> {
 
   Future<void> _pickDateRange() async {
     final now = DateTime.now();
-    final picked = await showDateRangePicker(
+    final picked = await showAbraDateRangePicker(
       context: context,
       firstDate: DateTime(now.year - 2),
       lastDate: DateTime(now.year + 1),
@@ -99,15 +99,10 @@ class _AdminRatingsPageState extends ConsumerState<AdminRatingsPage> {
     );
     if (!mounted) return;
     ref.invalidate(adminRatingsProvider(_filter));
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            AbraLocalizations.of(context).text(AdminStrings.ratingsFollowUpSaved),
-          ),
-        ),
-      );
+    AbraToast.success(
+      context,
+      AbraLocalizations.of(context).text(AdminStrings.ratingsFollowUpSaved),
+    );
   }
 
   AbraRatingsLabels _labels(BuildContext context) {

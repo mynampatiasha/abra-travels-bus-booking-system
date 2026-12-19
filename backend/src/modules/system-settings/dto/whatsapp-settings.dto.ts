@@ -1,11 +1,15 @@
 import { z } from 'zod';
 import { createZodDto } from '../../../common/pipes/zod-dto.factory';
 import { CUSTOMER_MESSAGE_TEMPLATES } from '../../notification-templates/customer_message_templates';
+import { APPROVAL_TEMPLATE_KEYS } from '../../whatsapp-approvals/approval_store';
 
-const CUSTOMER_TEMPLATE_KEYS = CUSTOMER_MESSAGE_TEMPLATES.map((template) => template.key) as [
-  (typeof CUSTOMER_MESSAGE_TEMPLATES)[number]['key'],
-  ...Array<(typeof CUSTOMER_MESSAGE_TEMPLATES)[number]['key']>,
-];
+// Customer messages, and the staff approval messages with buttons
+type TemplateKey =
+  (typeof CUSTOMER_MESSAGE_TEMPLATES)[number]['key'] | (typeof APPROVAL_TEMPLATE_KEYS)[number];
+const TEMPLATE_KEYS = [
+  ...CUSTOMER_MESSAGE_TEMPLATES.map((template) => template.key),
+  ...APPROVAL_TEMPLATE_KEYS,
+] as unknown as [TemplateKey, ...TemplateKey[]];
 
 const metaId = z.string().regex(/^\d{5,32}$/, 'must be the numeric id shown by Meta');
 
@@ -71,16 +75,16 @@ export class UpdateWhatsAppSettingsDto extends createZodDto(
       .regex(/^[a-z]{2,3}(_[A-Z]{2})?$/, 'must look like en or en_US')
       .nullable()
       .optional(),
-    /** The whole list of customer templates Meta has approved; sending it replaces the list. */
+    /** The whole list of templates Meta has approved; sending it replaces the list. */
     approvedTemplateKeys: z
-      .array(z.enum(CUSTOMER_TEMPLATE_KEYS))
-      .max(CUSTOMER_TEMPLATE_KEYS.length)
+      .array(z.enum(TEMPLATE_KEYS))
+      .max(TEMPLATE_KEYS.length)
       .transform((keys) => [...new Set(keys)])
       .optional(),
     /** Meta's language code of each template (sending it replaces the map). */
     templateLanguages: z
       .partialRecord(
-        z.enum(CUSTOMER_TEMPLATE_KEYS),
+        z.enum(TEMPLATE_KEYS),
         z.string().regex(/^[a-z]{2,3}(_[A-Z]{2})?$/, 'must look like en or en_US'),
       )
       .optional(),

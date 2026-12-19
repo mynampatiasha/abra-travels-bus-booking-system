@@ -10,7 +10,8 @@ import 'package:shared_ui/shared_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../l10n/customer_strings.dart';
-import '../../notifications/notifications_offers_screen.dart' show offerShareMessage;
+import '../../notifications/notifications_offers_screen.dart'
+    show offerShareMessage;
 
 /// One offer a customer can use (`GET /offers`).
 @immutable
@@ -64,12 +65,15 @@ class ApiHomeOffersRepository implements HomeOffersRepository {
   final ApiClient _client;
 
   @override
-  Future<List<HomeOffer>> offers() async =>
-      (await _client.get('offers', authenticated: false)).decodeList(HomeOffer.fromJson);
+  Future<List<HomeOffer>> offers() async => (await _client.get(
+    'offers',
+    authenticated: false,
+  )).decodeList(HomeOffer.fromJson);
 }
 
 final homeOffersRepositoryProvider = Provider<HomeOffersRepository>(
-  (ref) => ApiHomeOffersRepository(ref.watch(appDependenciesProvider).apiClient),
+  (ref) =>
+      ApiHomeOffersRepository(ref.watch(appDependenciesProvider).apiClient),
 );
 
 /// The offers on now. A failure or no offers hides the row: Home never shows an error for it.
@@ -131,7 +135,7 @@ class HomeOffersSlider extends ConsumerWidget {
         ),
         const SizedBox(height: AbraSpacing.sm),
         SizedBox(
-          height: 132,
+          height: 158,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             itemCount: offers.length,
@@ -169,7 +173,7 @@ class HomeOffersSlider extends ConsumerWidget {
 class OfferCard extends StatelessWidget {
   const OfferCard({
     required this.offer,
-    this.width = 260,
+    this.width = 280,
     this.showTerms = false,
     super.key,
   });
@@ -183,36 +187,70 @@ class OfferCard extends StatelessWidget {
     final l10n = AbraLocalizations.of(context);
     final card = Container(
       width: width,
-      padding: const EdgeInsets.all(AbraSpacing.md),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: AbraColors.lightBlue,
-        borderRadius: AbraRadius.medium,
+        color: AbraColors.white,
+        borderRadius: AbraRadius.large,
         border: Border.all(color: AbraColors.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: showTerms ? MainAxisSize.min : MainAxisSize.max,
         children: [
-          Text(
-            offer.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontWeight: FontWeight.w700,
-              color: AbraColors.navy,
+          // What it gives, on the brand colour
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(AbraSpacing.md),
+            decoration: const BoxDecoration(gradient: AbraGradients.brandDeep),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.local_offer,
+                  color: AbraColors.white,
+                  size: 24,
+                ),
+                const SizedBox(width: AbraSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        offer.description.isNotEmpty
+                            ? offer.description
+                            : offer.title,
+                        maxLines: showTerms ? 4 : 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: AbraColors.white,
+                        ),
+                      ),
+                      Text(
+                        offer.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AbraColors.white.withValues(alpha: 0.85),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            offer.description,
-            maxLines: showTerms ? 4 : 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12, color: AbraColors.deepBlue),
           ),
           if (showTerms)
             for (final term in offer.terms)
               Padding(
-                padding: const EdgeInsets.only(top: 2),
+                padding: const EdgeInsets.fromLTRB(
+                  AbraSpacing.md,
+                  2,
+                  AbraSpacing.md,
+                  0,
+                ),
                 child: Text(
                   '- $term',
                   style: const TextStyle(
@@ -225,66 +263,86 @@ class OfferCard extends StatelessWidget {
             const SizedBox(height: AbraSpacing.sm)
           else
             const Spacer(),
-          Row(
-            children: [
-              Flexible(
-                child: InkWell(
-                  onTap: () async {
-                    final messenger = ScaffoldMessenger.of(context);
-                    final said = l10n.text(
-                      CustomerStrings.homeOfferCopied,
-                      <String, Object?>{'code': offer.code},
-                    );
-                    await Clipboard.setData(ClipboardData(text: offer.code));
-                    messenger.showSnackBar(SnackBar(content: Text(said)));
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      border: Border.all(color: AbraColors.blue),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            offer.code,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              color: AbraColors.blue,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AbraSpacing.md,
+              0,
+              AbraSpacing.sm,
+              AbraSpacing.xs,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: InkWell(
+                          onTap: () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final said = l10n.text(
+                              CustomerStrings.homeOfferCopied,
+                              <String, Object?>{'code': offer.code},
+                            );
+                            await Clipboard.setData(
+                              ClipboardData(text: offer.code),
+                            );
+                            messenger.showSnackBar(
+                              SnackBar(content: Text(said)),
+                            );
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              border: Border.all(color: AbraColors.blue),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    offer.code,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      color: AbraColors.blue,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                const Icon(
+                                  Icons.copy_outlined,
+                                  size: 14,
+                                  color: AbraColors.blue,
+                                ),
+                              ],
                             ),
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        const Icon(
-                          Icons.copy_outlined,
-                          size: 14,
-                          color: AbraColors.blue,
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
+                    AbraShareActions(
+                      keyPrefix: 'home-offer-${offer.code}',
+                      compact: true,
+                      message: offerShareMessage(
+                        l10n,
+                        offer.code,
+                        offer.description.isNotEmpty
+                            ? offer.description
+                            : offer.title,
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              AbraShareActions(
-                keyPrefix: 'home-offer-${offer.code}',
-                compact: true,
-                message: offerShareMessage(
-                  l10n,
-                  offer.code,
-                  offer.description.isNotEmpty ? offer.description : offer.title,
-                ),
-              ),
-              const SizedBox(width: AbraSpacing.sm),
-              if (offer.validTill != null)
-                Flexible(
-                  child: Text(
+                if (offer.validTill != null)
+                  Text(
                     l10n.text(
                       CustomerStrings.homeOfferValidTill,
                       <String, Object?>{
@@ -298,8 +356,8 @@ class OfferCard extends StatelessWidget {
                       color: AbraColors.deepBlue,
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ],
       ),

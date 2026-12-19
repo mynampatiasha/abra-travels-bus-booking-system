@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../core/async_value_view.dart';
 import '../../core/browser_files.dart';
@@ -31,13 +34,19 @@ class _AdminPaymentsPageState extends ConsumerState<AdminPaymentsPage> {
   void _set(SalesQuery query) => setState(() => _query = query);
 
   Future<void> _export() async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       final bytes = await ref.read(salesApiProvider).export('admin/payments', _query);
-      final stamp = DateTime.now().toIso8601String().substring(0, 10);
-      downloadBytesFile('payments-$stamp.csv', bytes, mimeType: 'text/csv');
+      downloadBytesFile(
+        AbraExcel.fileName('payments'),
+        AbraExcel.fromCsv(utf8.decode(bytes, allowMalformed: true)),
+        mimeType: AbraExcel.mimeType,
+      );
     } on Object {
-      messenger.showSnackBar(const SnackBar(content: Text('The file could not be made. Please try again.')));
+      messenger.error(
+        'The file could not be made.',
+        message: 'Please try again.',
+      );
     }
   }
 
@@ -51,25 +60,57 @@ class _AdminPaymentsPageState extends ConsumerState<AdminPaymentsPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            SalesHeader(
-              section: 'Sales',
-              title: 'Payments',
-              help: 'Every payment with the booking it was for. "Refund due" means money was taken but the seats were lost.',
-              actions: <Widget>[
-                OutlinedButton.icon(onPressed: _export, icon: const Icon(Icons.download, size: 16), label: const Text('Export CSV')),
-              ],
-            ),
-            const SizedBox(height: AbraSpacing.lg),
             SalesFilterBar(
               controller: _search,
               statuses: _paymentStatuses,
               status: _query.status,
+              searchHint: 'Search PNR, passenger, order or payment id',
+              filters: <Widget>[
+                SalesDateFilter(
+                  label: 'From',
+                  value: _query.from,
+                  onChanged: (day) => _set(_query.copyWith(from: day, page: 1)),
+                ),
+                SalesDateFilter(
+                  label: 'To',
+                  value: _query.to,
+                  onChanged: (day) => _set(_query.copyWith(to: day, page: 1)),
+                ),
+                AbraFilterDropdown<String>(
+                  label: 'Refund due',
+                  value: _query.refundDue,
+                  width: 170,
+                  items: const <String?, String>{
+                    '': 'All payments',
+                    'true': 'Refund due only',
+                  },
+                  onChanged: (v) => _set(_query.copyWith(refundDue: v ?? '', page: 1)),
+                ),
+              ],
               onSearch: (text) => _set(_query.copyWith(search: text, page: 1)),
               onStatus: (status) => _set(_query.copyWith(status: status, page: 1)),
               onClear: () {
                 _search.clear();
                 _set(const SalesQuery());
               },
+              actions: <Widget>[
+                AbraBarButton.export(
+                  key: const Key('paymentsExportExcel'),
+                  onPressed: _export,
+                ),
+              ],
+              chips: <AbraFilterChipData>[
+                if (_query.search.trim().isNotEmpty)
+                  AbraFilterChipData('Search', _query.search.trim()),
+                if (_query.from.isNotEmpty)
+                  AbraFilterChipData('From', salesDay(_query.from)),
+                if (_query.to.isNotEmpty)
+                  AbraFilterChipData('To', salesDay(_query.to)),
+                if (_query.status.isNotEmpty)
+                  AbraFilterChipData('Status', readable(_query.status)),
+                if (_query.refundDue == 'true')
+                  const AbraFilterChipData('Refund due', 'Yes'),
+              ],
             ),
             const SizedBox(height: AbraSpacing.lg),
             AsyncValueView<SalesPage<PaymentRow>>(

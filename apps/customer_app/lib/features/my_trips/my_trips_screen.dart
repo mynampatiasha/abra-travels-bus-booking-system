@@ -22,6 +22,7 @@ import '../booking/repositories/booking_repository.dart';
 import 'controllers/trips_controller.dart';
 import 'models/trip_models.dart';
 import 'widgets/booking_card.dart';
+import '../../routing/booking_reference.dart';
 
 /// Refreshes the My trips tab: the bookings, from the server. The chosen
 /// list (upcoming, completed, cancelled) stays selected.
@@ -156,10 +157,14 @@ class _Lists extends ConsumerWidget {
               child: BookingCard(
                 booking: booking,
                 now: now,
+                // In Cancelled, a booking whose other seats stand shows only its cancelled seats
+                cancelledPart: kind == TripListKind.cancelled &&
+                    booking.status != BookingStatus.cancelled,
                 onTap: () => context.push(
-                  booking.status == BookingStatus.cancelled
-                      ? AppRoutes.myTripRefund(booking.id)
-                      : AppRoutes.myTrip(booking.id),
+                  booking.status == BookingStatus.cancelled ||
+                          (kind == TripListKind.cancelled && booking.refund != null)
+                      ? AppRoutes.myTripRefund(bookingAddressPart(pnr: booking.ticket.pnr, bookingId: booking.id))
+                      : AppRoutes.myTrip(bookingAddressPart(pnr: booking.ticket.pnr, bookingId: booking.id)),
                 ),
               ),
             ),

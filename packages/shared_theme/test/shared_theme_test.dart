@@ -318,4 +318,115 @@ void main() {
       },
     );
   });
+
+  group('side menu', () {
+    test('full from 1024, a rail from 600, a drawer below', () {
+      expect(AbraSidebarMode.forWidth(1920), AbraSidebarMode.full);
+      expect(AbraSidebarMode.forWidth(1024), AbraSidebarMode.full);
+      expect(AbraSidebarMode.forWidth(1023), AbraSidebarMode.rail);
+      expect(AbraSidebarMode.forWidth(600), AbraSidebarMode.rail);
+      expect(AbraSidebarMode.forWidth(599), AbraSidebarMode.drawer);
+      expect(AbraSidebarMode.forWidth(320), AbraSidebarMode.drawer);
+      expect(AbraSidebar.width, 250);
+      expect(AbraSidebar.railWidth, 72);
+    });
+
+    test('the drawer never covers more than 85% of the screen', () {
+      for (final w in [300.0, 360.0, 390.0, 599.0]) {
+        expect(AbraSidebar.drawerWidthFor(w), lessThanOrEqualTo(w * 0.85));
+        expect(AbraSidebar.drawerWidthFor(w), lessThanOrEqualTo(300));
+      }
+    });
+
+    test('every icon colour is readable on the navy menu and its hover', () {
+      for (final kind in AbraNavKind.values) {
+        expect(
+          contrast(kind.iconColor, AbraColors.navy),
+          greaterThanOrEqualTo(4.5),
+          reason: kind.name,
+        );
+        // Hover, and the highlight of an open group or its current page.
+        for (final tint in const [Color(0x14FFFFFF), Color(0x1AFFFFFF)]) {
+          expect(
+            contrast(kind.iconColor, Color.alphaBlend(tint, AbraColors.navy)),
+            greaterThanOrEqualTo(4.5),
+            reason: '${kind.name} on $tint',
+          );
+        }
+        // On an open group's block, also while hovered.
+        for (final bg in [
+          AbraSidebar.openGroupColor,
+          Color.alphaBlend(const Color(0x14FFFFFF), AbraSidebar.openGroupColor),
+        ]) {
+          expect(
+            contrast(kind.iconColor, bg),
+            greaterThanOrEqualTo(4.5),
+            reason: '${kind.name} on $bg',
+          );
+        }
+      }
+      // Kinds are told apart by colour: no two share one.
+      expect(
+        AbraNavKind.values.map((k) => k.iconColor).toSet(),
+        hasLength(AbraNavKind.values.length),
+      );
+    });
+  });
+
+  group('open sidebar group', () {
+    test('its texts are readable on the block, also while hovered', () {
+      final hover = Color.alphaBlend(
+        const Color(0x14FFFFFF),
+        AbraSidebar.openGroupColor,
+      );
+      for (final bg in [AbraSidebar.openGroupColor, hover]) {
+        expect(contrast(const Color(0xFFFFFFFF), bg), greaterThanOrEqualTo(4.5));
+        expect(contrast(AbraSidebar.childTextColor, bg), greaterThanOrEqualTo(4.5));
+      }
+      expect(AbraSidebar.childMinHeight, greaterThanOrEqualTo(40));
+    });
+
+    testWidgets('an open group is a shaded block with a guide line; a closed '
+        'one is plain', (tester) async {
+      Widget menu({required bool open}) => Directionality(
+        textDirection: TextDirection.ltr,
+        child: AbraSidebarGroupBlock(
+          open: open,
+          duration: Duration.zero,
+          child: Column(
+            children: [
+              const Text('SALES'),
+              if (open)
+                const AbraSidebarChildList(children: [Text('Bookings')]),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpWidget(menu(open: true));
+      final block = tester.widget<Container>(
+        find.descendant(
+          of: find.byKey(const Key('sidebar-open-group')),
+          matching: find.byType(Container),
+        ).first,
+      );
+      expect(
+        (block.decoration! as BoxDecoration).color,
+        AbraSidebar.openGroupColor,
+      );
+      final guide = tester.widget<Container>(
+        find.byKey(const Key('sidebar-guide-line')),
+      );
+      final border = (guide.decoration! as BoxDecoration).border! as Border;
+      expect(border.left.color, AbraSidebar.guideLineColor);
+      expect(border.left.width, 2);
+      expect(
+        tester.getTopLeft(find.byKey(const Key('sidebar-guide-line'))).dx,
+        AbraSidebar.childIndent,
+      );
+
+      await tester.pumpWidget(menu(open: false));
+      expect(find.byKey(const Key('sidebar-open-group')), findsNothing);
+      expect(find.byKey(const Key('sidebar-guide-line')), findsNothing);
+    });
+  });
 }

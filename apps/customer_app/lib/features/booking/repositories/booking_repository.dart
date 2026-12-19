@@ -43,8 +43,12 @@ abstract interface class BookingRepository {
     required int basePaise,
   });
 
-  /// Coupons worth suggesting for this trip (`GET /coupons?tripId=`).
-  Future<List<String>> suggestedCoupons(String tripId);
+  /// The codes this customer can use on this booking, checked by the
+  /// server with the same rules as [applyCoupon] (`GET /coupons/eligible`).
+  Future<List<EligibleCoupon>> eligibleCoupons({
+    required String tripId,
+    required int basePaise,
+  });
 
   /// What cancelling at each time costs (`GET /trips/:tripId/policy`).
   Future<List<CancellationRule>> cancellationPolicy(String tripId);
@@ -126,12 +130,15 @@ class ApiBookingRepository implements BookingRepository {
   }
 
   @override
-  Future<List<String>> suggestedCoupons(String tripId) async {
+  Future<List<EligibleCoupon>> eligibleCoupons({
+    required String tripId,
+    required int basePaise,
+  }) async {
     final response = await _client.get(
-      'coupons',
-      query: <String, Object?>{'tripId': tripId},
+      'coupons/eligible',
+      query: <String, Object?>{'tripId': tripId, 'basePaise': basePaise},
     );
-    return response.decodeList(couponCodeFromJson);
+    return response.decodeList(eligibleCouponFromJson);
   }
 
   @override
@@ -219,7 +226,26 @@ CouponResult couponResultFromJson(JsonMap json) => json['valid'] == true
         code: '${json['code']}',
         discountPaise: (json['discountPaise'] as num?)?.toInt() ?? 0,
       )
-    : CouponResult.invalid('${json['code']}');
+    : CouponResult.invalid(
+        '${json['code']}',
+        reason: switch (json['reason']) {
+          final String reason when reason.trim().isNotEmpty => reason.trim(),
+          _ => null,
+        },
+      );
 
 /// A code on offer, from the coupon list.
 String couponCodeFromJson(JsonMap json) => '${json['code']}';
+
+/// A code the customer can use, from `GET /coupons/eligible`.
+EligibleCoupon eligibleCouponFromJson(JsonMap json) => EligibleCoupon(
+  code: '${json['code']}',
+  title: '${json['title'] ?? ''}',
+  offer: '${json['offer'] ?? ''}',
+  discountPaise: (json['discountPaise'] as num?)?.toInt() ?? 0,
+  terms: <String>[
+    if (json['terms'] case final List<Object?> terms)
+      for (final term in terms)
+        if (term is String && term.trim().isNotEmpty) term.trim(),
+  ],
+);

@@ -72,7 +72,7 @@ class SearchFormView extends ConsumerWidget {
     final first = TravelDates.asLocalDate(TravelDates.today(now));
     final last = TravelDates.asLocalDate(TravelDates.lastSearchable(now));
     final current = TravelDates.asLocalDate(form.date);
-    final picked = await showDatePicker(
+    final picked = await showAbraDatePicker(
       context: context,
       firstDate: first,
       lastDate: last,
@@ -121,7 +121,9 @@ class SearchFormView extends ConsumerWidget {
 
     final screenWidth = MediaQuery.sizeOf(context).width;
     final isTabletOrDesktop = screenWidth >= 800;
-    final contentMaxWidth = screenWidth >= 1100 ? 1040.0 : (screenWidth >= 800 ? 760.0 : 560.0);
+    final contentMaxWidth = screenWidth >= 1100
+        ? 1040.0
+        : (screenWidth >= 800 ? 760.0 : 560.0);
     final gutter = AbraResponsive.gutter(context);
 
     Widget centered(Widget child, {double? maxWidth}) => Align(
@@ -169,13 +171,20 @@ class SearchFormView extends ConsumerWidget {
                         ),
                       ),
                       Padding(
-                        padding: const EdgeInsets.only(top: 8, left: 8, right: 8),
+                        padding: const EdgeInsets.only(
+                          top: 8,
+                          left: 8,
+                          right: 8,
+                        ),
                         child: IconButton.filled(
                           style: IconButton.styleFrom(
                             backgroundColor: AbraColors.white,
                             foregroundColor: AbraColors.blue,
                             disabledBackgroundColor: AbraColors.lightGray,
-                            side: const BorderSide(color: AbraColors.divider, width: 1.5),
+                            side: const BorderSide(
+                              color: AbraColors.divider,
+                              width: 1.5,
+                            ),
                             elevation: 2,
                           ),
                           icon: const Icon(Icons.swap_horiz),
@@ -233,7 +242,9 @@ class SearchFormView extends ConsumerWidget {
                                   borderRadius: BorderRadius.circular(99),
                                   border: Border.all(color: AbraColors.divider),
                                 ),
-                                padding: const EdgeInsets.symmetric(horizontal: 12),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
                                 alignment: Alignment.center,
                                 child: Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
@@ -293,7 +304,8 @@ class SearchFormView extends ConsumerWidget {
                             error: problemFor(const {
                               SearchFormProblem.originRequired,
                             }),
-                            onTap: () => _pickCity(context, ref, isOrigin: true),
+                            onTap: () =>
+                                _pickCity(context, ref, isOrigin: true),
                           ),
                           const SizedBox(height: AbraSpacing.sm),
                           _FormField(
@@ -305,7 +317,8 @@ class SearchFormView extends ConsumerWidget {
                               SearchFormProblem.destinationRequired,
                               SearchFormProblem.sameCity,
                             }),
-                            onTap: () => _pickCity(context, ref, isOrigin: false),
+                            onTap: () =>
+                                _pickCity(context, ref, isOrigin: false),
                           ),
                         ],
                       ),
@@ -318,7 +331,10 @@ class SearchFormView extends ConsumerWidget {
                             backgroundColor: AbraColors.white,
                             foregroundColor: AbraColors.blue,
                             disabledBackgroundColor: AbraColors.lightGray,
-                            side: const BorderSide(color: AbraColors.divider, width: 1.5),
+                            side: const BorderSide(
+                              color: AbraColors.divider,
+                              width: 1.5,
+                            ),
                             elevation: 2,
                           ),
                           icon: const Icon(Icons.swap_vert),
@@ -363,7 +379,9 @@ class SearchFormView extends ConsumerWidget {
                                 borderRadius: BorderRadius.circular(99),
                                 border: Border.all(color: AbraColors.divider),
                               ),
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
                               alignment: Alignment.center,
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -412,14 +430,19 @@ class SearchFormView extends ConsumerWidget {
       // blue hero must not touch the navy bar (phones and wide screens).
       padding: const EdgeInsets.only(top: CustomerLayout.topBarGap),
       children: <Widget>[
-        // Hero Header matching the demo model:
-        Container(
-          decoration: const BoxDecoration(
-            gradient: AbraGradients.brandDeep,
-          ),
-          padding: EdgeInsets.fromLTRB(gutter, 16, gutter, 20),
-          child: centered(
-            Column(
+        // The banner comes first; with no banners it takes no room at all.
+        if (showBanners) const HomeBannerCarousel(),
+        // Hero: an inset rounded card, spaced like the sections around it.
+        centered(
+          Container(
+            decoration: BoxDecoration(
+              gradient: AbraGradients.brandDeep,
+              borderRadius: BorderRadius.circular(22),
+            ),
+            padding: EdgeInsets.all(
+              isTabletOrDesktop ? AbraSpacing.sm : AbraSpacing.md,
+            ),
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Semantics(
@@ -448,9 +471,7 @@ class SearchFormView extends ConsumerWidget {
         ),
 
         // Active Trip Banner directly under Hero:
-        if (showBanners) ...[
-          centered(const ActiveTripBanner()),
-        ],
+        if (showBanners) ...[centered(const ActiveTripBanner())],
 
         // Recent searches:
         if (form.recent.isNotEmpty) ...[
@@ -485,10 +506,7 @@ class SearchFormView extends ConsumerWidget {
                         ),
                         minTileHeight: AbraSizes.minTouchTarget,
                         leading: const ExcludeSemantics(
-                          child: Icon(
-                            Icons.history,
-                            color: AbraColors.navy,
-                          ),
+                          child: Icon(Icons.history, color: AbraColors.navy),
                         ),
                         title: Text(
                           text.route(recent.from.name, recent.to.name),
@@ -512,10 +530,8 @@ class SearchFormView extends ConsumerWidget {
 
         // Promotional Banners, Offers, Popular Routes:
         if (showBanners) ...[
+          const SizedBox(height: AbraSpacing.lg),
           centered(const WelcomeOfferBanner(compact: true)),
-          const SizedBox(height: AbraSpacing.md),
-          // Full width, like the demo's banner strip.
-          const HomeBannerCarousel(),
           const SizedBox(height: AbraSpacing.lg),
           centered(const HomeOffersSlider()),
           const SizedBox(height: AbraSpacing.lg),
@@ -551,71 +567,59 @@ class SearchFormView extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(height: AbraSpacing.sm),
-                if (isTabletOrDesktop)
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (final key in const <String>[
-                        CustomerStrings.homeTrustOperators,
-                        CustomerStrings.homeTrustFares,
-                        CustomerStrings.homeTrustPoints,
-                      ])
+                for (final item in const <(String, IconData, Color)>[
+                  (
+                    CustomerStrings.homeTrustOperators,
+                    Icons.verified_user_outlined,
+                    AbraColors.blue,
+                  ),
+                  (
+                    CustomerStrings.homeTrustFares,
+                    Icons.currency_rupee,
+                    AbraColors.teal,
+                  ),
+                  (
+                    CustomerStrings.homeTrustPoints,
+                    Icons.schedule,
+                    AbraColors.deepBlue,
+                  ),
+                ])
+                  Container(
+                    margin: const EdgeInsets.only(top: AbraSpacing.xs),
+                    padding: const EdgeInsets.all(AbraSpacing.sm),
+                    decoration: BoxDecoration(
+                      color: item.$3.withValues(alpha: 0.07),
+                      borderRadius: AbraRadius.medium,
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: item.$3,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            item.$2,
+                            color: AbraColors.white,
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: AbraSpacing.md),
                         Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Icon(
-                                  Icons.check_circle_outline,
-                                  color: AbraColors.blue,
-                                  size: 20,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    l10n.text(key),
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      color: AbraColors.textPrimary,
-                                    ),
-                                  ),
-                                ),
-                              ],
+                          child: Text(
+                            l10n.text(item.$1),
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: AbraColors.textPrimary,
                             ),
                           ),
                         ),
-                    ],
-                  )
-                else
-                  for (final key in const <String>[
-                    CustomerStrings.homeTrustOperators,
-                    CustomerStrings.homeTrustFares,
-                    CustomerStrings.homeTrustPoints,
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(
-                            Icons.check,
-                            color: AbraColors.blue,
-                            size: 18,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              l10n.text(key),
-                              style: const TextStyle(
-                                fontSize: 13,
-                                color: AbraColors.textPrimary,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+                      ],
                     ),
+                  ),
               ],
             ),
           ),
@@ -639,8 +643,9 @@ class SearchScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AbraTopBar(
-      title:
-          AbraLocalizations.of(context).text(CustomerStrings.routeSearchTitle),
+      title: AbraLocalizations.of(
+        context,
+      ).text(CustomerStrings.routeSearchTitle),
     ),
     body: const SearchFormView(showBanners: false),
   );

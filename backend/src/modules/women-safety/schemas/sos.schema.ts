@@ -37,6 +37,8 @@ export interface SosAlert {
   escalatedAt?: Date;
   escalatedBy?: Types.ObjectId;
   escalatedTo?: string;
+  /** The approver levels already told; empty when no levels were set up. */
+  notifiedLevels?: number[];
   resolvedAt?: Date;
   resolvedBy?: Types.ObjectId;
   resolvedByName?: string;
@@ -76,6 +78,7 @@ export const sosAlertSchema = new Schema<SosAlert>(
     escalatedAt: { type: Date },
     escalatedBy: { type: Schema.Types.ObjectId },
     escalatedTo: { type: String },
+    notifiedLevels: { type: [Number], default: undefined },
     resolvedAt: { type: Date },
     resolvedBy: { type: Schema.Types.ObjectId },
     resolvedByName: { type: String },

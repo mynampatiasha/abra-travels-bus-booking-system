@@ -3,10 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 import '../../app/providers.dart';
 import '../../core/browser_files.dart';
 import '../../core/failure_text.dart';
+import '../../core/widgets/pinned_actions_table.dart';
+import '../../core/widgets/portal_filter_bar.dart';
 import '../../core/widgets/portal_section_title.dart';
+import '../../core/widgets/portal_table_style.dart';
 import '../../core/widgets/portal_status_chip.dart';
 import '../../routing/portal_routes.dart';
 
@@ -158,20 +162,42 @@ class _ClientRoutesScreenState extends ConsumerState<ClientRoutesScreen> {
   }
 
   void _exportCsv(List<ClientRouteItem> routes) {
-    final buffer = StringBuffer();
-    buffer.writeln('Route,From,To,Distance (km),Duration (h),Stops,Your Trips,Status,Ownership');
-    for (final r in routes) {
-      final name = r.name.replaceAll('"', '""');
-      final from = r.from.replaceAll('"', '""');
-      final to = r.to.replaceAll('"', '""');
-      final owner = r.isShared ? 'Shared Abra' : 'Operator';
-      buffer.writeln('"$name","$from","$to",${r.km},${r.hours},${r.stops.length},${r.tripsCount},"${r.status}","$owner"');
-    }
-    final stamp = DateTime.now().toIso8601String().substring(0, 10);
-    downloadTextFile('routes_$stamp.csv', buffer.toString());
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('The file is ready.')),
+    final bytes = AbraExcel.build(
+      sheetName: 'Routes',
+      header: const <String>[
+        'Route',
+        'From',
+        'To',
+        'Distance (km)',
+        'Duration (h)',
+        'Stops',
+        'Your Trips',
+        'Status',
+        'Ownership',
+      ],
+      types: const <int, AbraExcelType>{
+        3: AbraExcelType.number,
+        4: AbraExcelType.number,
+        5: AbraExcelType.number,
+        6: AbraExcelType.number,
+      },
+      rows: <List<Object?>>[
+        for (final r in routes)
+          <Object?>[
+            r.name,
+            r.from,
+            r.to,
+            r.km,
+            r.hours,
+            r.stops.length,
+            r.tripsCount,
+            r.status,
+            r.isShared ? 'Shared Abra' : 'Partner',
+          ],
+      ],
     );
+    downloadBytesFile(AbraExcel.fileName('routes'), bytes, AbraExcel.mimeType);
+    AbraToast.success(context, 'The file is ready.');
   }
 
   @override
@@ -212,18 +238,51 @@ class _ClientRoutesScreenState extends ConsumerState<ClientRoutesScreen> {
   }
 
   Widget _buildRoutesTableView(BuildContext context, List<ClientRouteItem> routes) {
-    final isNarrow = MediaQuery.of(context).size.width < 768;
+    final search = _searchCtrl.text.trim();
+    const statusLabels = <String, String>{'ACTIVE': 'Active', 'INACTIVE': 'Inactive'};
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(AbraSpacing.xxl),
+      padding: PortalListLayout.padding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          PortalSectionTitle(
-            title: 'Routes and stops',
-            subtitle: "Boarding and dropping points come from Abra's list of places. Need a new one? Request it.",
-            breadcrumbs: const ['Network', 'Routes'],
+          // Search and status (asked of the server), ✕ Clear, then Export
+          // CSV, Request a place and New route.
+          PortalFilterBar(
+            search: TextField(
+              controller: _searchCtrl,
+              decoration: portalSearchDecoration(hint: 'Search route or city'),
+              onSubmitted: (_) => setState(() {}),
+            ),
+            filters: [
+              PortalFilter(
+                width: 150,
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey('routes-status-$_statusFilter'),
+                  isExpanded: true,
+                  initialValue: _statusFilter,
+                  decoration: portalFilterDecoration(label: 'Status'),
+                  items: const [
+                    DropdownMenuItem(value: 'ALL', child: Text('All')),
+                    DropdownMenuItem(value: 'ACTIVE', child: Text('Active')),
+                    DropdownMenuItem(value: 'INACTIVE', child: Text('Inactive')),
+                  ],
+                  onChanged: (val) => setState(() => _statusFilter = val ?? 'ALL'),
+                ),
+              ),
+            ],
+            onClear: () {
+              setState(() {
+                _searchCtrl.clear();
+                _statusFilter = 'ALL';
+              });
+            },
             actions: [
+              OutlinedButton.icon(
+                icon: const Icon(Icons.download, size: 16),
+                label: const Text('Export Excel'),
+                onPressed: () => _exportCsv(routes),
+              ),
               OutlinedButton.icon(
                 icon: const Icon(Icons.pin_drop_outlined, size: 16),
                 label: const Text('Request a place'),
@@ -236,82 +295,14 @@ class _ClientRoutesScreenState extends ConsumerState<ClientRoutesScreen> {
                 onPressed: () => _openRouteFormDialog(context),
               ),
             ],
+            chips: [
+              if (search.isNotEmpty) PortalFilterChipData('Search', search),
+              if (_statusFilter != 'ALL') PortalFilterChipData('Status', statusLabels[_statusFilter] ?? _statusFilter),
+            ],
           ),
-          const SizedBox(height: AbraSpacing.xl),
-          // Filter Toolbar
+          const SizedBox(height: PortalListLayout.gap),
           Container(
-            padding: const EdgeInsets.all(AbraSpacing.md),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(AbraRadius.lg),
-              border: Border.all(color: AbraColors.border),
-              boxShadow: AbraShadows.soft,
-            ),
-            child: Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                SizedBox(
-                  width: isNarrow ? double.infinity : 220,
-                  child: TextField(
-                    controller: _searchCtrl,
-                    decoration: InputDecoration(
-                      labelText: 'Search',
-                      hintText: 'Search route or city',
-                      prefixIcon: const Icon(Icons.search, size: 18),
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                    onSubmitted: (_) => setState(() {}),
-                  ),
-                ),
-                SizedBox(
-                  width: isNarrow ? double.infinity : 150,
-                  child: DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    initialValue: _statusFilter,
-                    decoration: InputDecoration(
-                      labelText: 'Status',
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'ALL', child: Text('All')),
-                      DropdownMenuItem(value: 'ACTIVE', child: Text('Active')),
-                      DropdownMenuItem(value: 'INACTIVE', child: Text('Inactive')),
-                    ],
-                    onChanged: (val) => setState(() => _statusFilter = val ?? 'ALL'),
-                  ),
-                ),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.close, size: 16),
-                  label: const Text('Clear'),
-                  onPressed: () {
-                    setState(() {
-                      _searchCtrl.clear();
-                      _statusFilter = 'ALL';
-                    });
-                  },
-                ),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.download, size: 16),
-                  label: const Text('Export CSV'),
-                  onPressed: () => _exportCsv(routes),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: AbraSpacing.lg),
-          Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(AbraRadius.lg),
-              border: Border.all(color: AbraColors.border),
-              boxShadow: AbraShadows.soft,
-            ),
+            decoration: PortalTableStyle.frame(context),
             child: routes.isEmpty
                 ? Padding(
                     padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
@@ -336,9 +327,8 @@ class _ClientRoutesScreenState extends ConsumerState<ClientRoutesScreen> {
                   )
                 : SizedBox(
                     width: double.infinity,
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: DataTable(
+                    child: PinnedActionsTable(
+                      table: DataTable(
                         showCheckboxColumn: false,
                         headingTextStyle: const TextStyle(fontWeight: FontWeight.w700, color: AbraColors.textPrimary, fontSize: 13),
                         dataTextStyle: const TextStyle(color: AbraColors.textPrimary, fontSize: 13),
@@ -713,19 +703,16 @@ class _ClientRoutesScreenState extends ConsumerState<ClientRoutesScreen> {
       (cities, places) = await _loadCitiesAndPlaces();
     } catch (err) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not load cities and places: $err'), backgroundColor: AbraColors.danger),
-        );
+        AbraToast.error(context, 'Could not load cities and places: $err');
       }
       return;
     }
     if (!context.mounted) return;
     if (cities.length < 2 || places.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('A route needs at least 2 active cities and approved places. Ask Abra to add them, or use "Request a place".'),
-          backgroundColor: AbraColors.danger,
-        ),
+      AbraToast.error(
+        context,
+        'A route needs at least 2 active cities and approved places.',
+        message: 'Ask Abra to add them, or use "Request a place".',
       );
       return;
     }
@@ -929,8 +916,9 @@ class _ClientRoutesScreenState extends ConsumerState<ClientRoutesScreen> {
                   final km = int.tryParse(kmCtrl.text.trim());
                   final hrs = int.tryParse(hrsCtrl.text.trim());
                   if (km == null || km <= 0 || hrs == null || hrs <= 0) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Enter the distance and the duration'), backgroundColor: AbraColors.danger),
+                    AbraToast.error(
+                      context,
+                      'Enter the distance and the duration',
                     );
                     return;
                   }
@@ -938,15 +926,17 @@ class _ClientRoutesScreenState extends ConsumerState<ClientRoutesScreen> {
 
                   // Client-side validations
                   if (formStops.length < 2) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('A route requires at least 2 stops'), backgroundColor: AbraColors.danger),
+                    AbraToast.error(
+                      context,
+                      'A route requires at least 2 stops',
                     );
                     return;
                   }
                   for (var s = 1; s < formStops.length; s++) {
                     if ((formStops[s]['offset'] as int) < (formStops[s - 1]['offset'] as int)) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Stop ${s + 1} offset cannot be earlier than stop $s'), backgroundColor: AbraColors.danger),
+                      AbraToast.error(
+                        context,
+                        'Stop ${s + 1} offset cannot be earlier than stop $s',
                       );
                       return;
                     }
@@ -977,17 +967,13 @@ class _ClientRoutesScreenState extends ConsumerState<ClientRoutesScreen> {
                     if (context.mounted) {
                       Navigator.pop(ctx);
                       _refresh();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Route $name saved')),
-                      );
+                      AbraToast.success(context, 'Route $name saved');
                     }
                   } catch (err) {
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(failureText(AbraLocalizations.of(context), err)),
-                          backgroundColor: AbraColors.danger,
-                        ),
+                      AbraToast.error(
+                        context,
+                        failureText(AbraLocalizations.of(context), err),
                       );
                     }
                   }
@@ -1011,15 +997,14 @@ class _ClientRoutesScreenState extends ConsumerState<ClientRoutesScreen> {
         if (newId != null) {
           setState(() => _selectedRouteId = newId);
         }
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Copied as your route: ${route.name} (mine)')),
+        AbraToast.success(
+          context,
+          'Copied as your route: ${route.name} (mine)',
         );
       }
     } catch (err) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to copy route: $err'), backgroundColor: AbraColors.danger),
-        );
+        AbraToast.error(context, 'Failed to copy route: $err');
       }
     }
   }
@@ -1042,16 +1027,12 @@ class _ClientRoutesScreenState extends ConsumerState<ClientRoutesScreen> {
                   Navigator.pop(ctx);
                   setState(() => _selectedRouteId = null);
                   _refresh();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Deleted route ${route.name}')),
-                  );
+                  AbraToast.success(context, 'Deleted route ${route.name}');
                 }
               } catch (err) {
                 if (context.mounted) {
                   Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Failed to delete route: $err'), backgroundColor: AbraColors.danger),
-                  );
+                  AbraToast.error(context, 'Failed to delete route: $err');
                 }
               }
             },

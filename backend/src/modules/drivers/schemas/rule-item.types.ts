@@ -217,7 +217,7 @@ export const DEFAULT_PRE_ITEMS: RuleItem[] = [
   },
   {
     id: 'second',
-    label: 'A second driver is on board',
+    label: 'A second captain is on board',
     type: 'yesno',
     bad: 'No',
     scope: 'LONG',

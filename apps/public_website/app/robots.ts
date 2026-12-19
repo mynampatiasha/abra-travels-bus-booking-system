@@ -1,6 +1,6 @@
 import { MetadataRoute } from 'next';
 
-const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://abratravels.in';
+const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://booking.abra-travels.com';
 
 export default function robots(): MetadataRoute.Robots {
   return {

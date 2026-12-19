@@ -438,20 +438,18 @@ class PlaceRequestsTab extends ConsumerWidget {
       Future<void> Function() action,
       String doneKey,
     ) async {
-      final messenger = ScaffoldMessenger.of(context);
+      final messenger = AbraToast.of(context);
       final container = ProviderScope.containerOf(context);
       try {
         await action();
       } on Object catch (error) {
-        messenger.showSnackBar(
-          SnackBar(content: Text(failureText(l10n, error))),
-        );
+        messenger.error(failureText(l10n, error));
         return false;
       }
       container
         ..invalidate(resourceListProvider)
         ..invalidate(placesTabCountsProvider);
-      messenger.showSnackBar(SnackBar(content: Text(l10n.text(doneKey))));
+      messenger.success(l10n.text(doneKey));
       return false;
     }
 

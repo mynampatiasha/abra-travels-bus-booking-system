@@ -16,6 +16,7 @@ import 'package:shared_ui/shared_ui.dart';
 import '../../app/providers.dart';
 import '../../core/browser_files.dart';
 import '../../core/failure_text.dart';
+import '../../shell/admin_refresh_provider.dart';
 
 // Both administration tabs, editing, bulk tools and the checklist preview live
 // in this file. Authentication, networking and the document catalogue are shared.
@@ -426,9 +427,10 @@ class _AdminKycConfigurationPageState
               .post('$_path$suffix', body: body))
           .decodeObject((json) => json);
 
-  Future<void> _load() async {
+  /// [quiet]: the page stays on screen, on the same list page.
+  Future<void> _load({bool quiet = false}) async {
     setState(() {
-      _loading = true;
+      _loading = !quiet;
       _error = null;
     });
     try {
@@ -438,7 +440,7 @@ class _AdminKycConfigurationPageState
       if (mounted) {
         setState(() {
           _data = data;
-          _page = 0;
+          if (!quiet) _page = 0;
         });
       }
     } on Object catch (error) {
@@ -537,43 +539,34 @@ class _AdminKycConfigurationPageState
       config[_tab == 0 ? 'questions' : 'rules'],
     ).where((r) => r['key'] != record['key']).toList();
     final kind = _tab == 0 ? 'question' : 'rule';
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       await _save(config, 'Deleted KYC $kind ${record['key']}');
       if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Deleted. ${record['label'] ?? record['name']}'),
-          action: SnackBarAction(
-            label: 'Undo',
-            onPressed: () =>
-                _undo(before, 'Restored KYC $kind ${record['key']}'),
-          ),
+      messenger.success(
+        'Deleted. ${record['label'] ?? record['name']}',
+        action: AbraToastAction(
+          label: 'Undo',
+          onPressed: () =>
+              _undo(before, 'Restored KYC $kind ${record['key']}'),
         ),
+        duration: const Duration(seconds: 8),
       );
     } on Object catch (error) {
       if (mounted) {
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(failureText(AbraLocalizations.of(context), error)),
-          ),
-        );
+        messenger.error(failureText(AbraLocalizations.of(context), error));
       }
     }
   }
 
   /// Puts the document back as it was before a delete.
   Future<void> _undo(JsonMap before, String reason) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       await _save(before, reason);
     } on Object catch (error) {
       if (mounted) {
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(failureText(AbraLocalizations.of(context), error)),
-          ),
-        );
+        messenger.error(failureText(AbraLocalizations.of(context), error));
       }
     }
   }
@@ -589,7 +582,7 @@ class _AdminKycConfigurationPageState
               : r,
         )
         .toList();
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       await _save(
         config,
@@ -597,11 +590,7 @@ class _AdminKycConfigurationPageState
       );
     } on Object catch (error) {
       if (mounted) {
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(failureText(AbraLocalizations.of(context), error)),
-          ),
-        );
+        messenger.error(failureText(AbraLocalizations.of(context), error));
       }
     }
   }
@@ -612,9 +601,7 @@ class _AdminKycConfigurationPageState
       'kyc_configuration.json',
       const JsonEncoder.withIndent('  ').convert(kycExportData(_data!)),
     );
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Configuration exported')));
+    AbraToast.success(context, 'Configuration exported');
   }
 
   Future<void> _import() => showDialog<void>(
@@ -658,14 +645,19 @@ class _AdminKycConfigurationPageState
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AdminPageRefreshHook(
+    onRefresh: () => _load(quiet: true),
+    child: _refreshable(context),
+  );
+
+  Widget _refreshable(BuildContext context) {
     if (_loading) return const AbraLoadingView();
     if (_error != null) {
       return AbraStateView(
         kind: AbraStateKind.error,
         message: _error,
         actionLabel: _t(context, 'Refresh'),
-        onAction: _load,
+        onAction: () => _load(),
       );
     }
     final data = _data!;
@@ -854,10 +846,7 @@ class _AdminKycConfigurationPageState
                     icon: Icons.add,
                     onPressed: _saving ? null : () => _edit(null),
                   ),
-                AbraButton(
-                  label: 'Export CSV',
-                  icon: Icons.download_outlined,
-                  variant: AbraButtonVariant.secondary,
+                AbraBarButton.export(
                   onPressed: _saving ? null : () => _export(_data!, documents),
                 ),
                 if (isQuestions)
@@ -886,18 +875,17 @@ class _AdminKycConfigurationPageState
                 ),
               )
             else
-              LayoutBuilder(
-                builder: (context, box) => SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minWidth: box.maxWidth),
-                    child: DataTable(
-                      headingRowColor: const WidgetStatePropertyAll<Color>(
-                        Color(0xFF12304A),
-                      ),
-                      dataRowMinHeight: 56,
-                      dataRowMaxHeight: 72,
-                      columns: isQuestions
+              AbraTableFrame(
+                child: LayoutBuilder(
+                  builder: (context, box) => SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minWidth: box.maxWidth),
+                      child: AbraGridTable(
+                        table: DataTable(
+                          dataRowMinHeight: 56,
+                          dataRowMaxHeight: 72,
+                          columns: isQuestions
                           ? [
                               column('Question'),
                               column('Answer type'),
@@ -919,6 +907,8 @@ class _AdminKycConfigurationPageState
                       ],
                     ),
                   ),
+                ),
+                ),
                 ),
               ),
             if (filtered.isNotEmpty)
@@ -1075,48 +1065,18 @@ class _AdminKycConfigurationPageState
   Future<void> _export(
     JsonMap data,
     List<JsonMap> documents,
-  ) => showDialog<void>(
-    context: context,
-    builder: (c) => SimpleDialog(
-      title: const Text('Export KYC configuration'),
-      children: [
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-          child: Text(
-            'Includes all questions and document rules. You can edit the file and import it again.',
-          ),
-        ),
-        SimpleDialogOption(
-          onPressed: () {
-            downloadBytesFile(
-              'abra-kyc-configuration.xlsx',
-              kycExcelBytes(kycSpreadsheetRows(data, documents)),
-              mimeType:
-                  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            );
-            Navigator.pop(c);
-          },
-          child: const ListTile(
-            leading: Icon(Icons.table_view),
-            title: Text('Download Excel (.xlsx)'),
-          ),
-        ),
-        SimpleDialogOption(
-          onPressed: () {
-            downloadTextFile(
-              'abra-kyc-configuration.csv',
-              kycCsvText(kycSpreadsheetRows(data, documents)),
-            );
-            Navigator.pop(c);
-          },
-          child: const ListTile(
-            leading: Icon(Icons.description_outlined),
-            title: Text('Download CSV'),
-          ),
-        ),
-      ],
-    ),
-  );
+  ) async {
+    final rows = kycSpreadsheetRows(data, documents);
+    downloadBytesFile(
+      AbraExcel.fileName('abra-kyc-configuration'),
+      AbraExcel.build(
+        header: rows.first,
+        rows: rows.skip(1),
+        sheetName: 'KYC configuration',
+      ),
+      mimeType: AbraExcel.mimeType,
+    );
+  }
 }
 
 ThemeData _kycTheme(BuildContext context) => Theme.of(context).copyWith(

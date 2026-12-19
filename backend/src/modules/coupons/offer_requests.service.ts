@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { OutboxService } from '../../events/outbox.service';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { type Connection, type Model, Schema, Types } from 'mongoose';
 import { ApiException } from '../../common/errors/api-exception';
@@ -125,6 +126,8 @@ export class OfferRequestsService {
     @InjectModel(OFFER_REQUEST_MODEL) private readonly requests: Model<OfferRequestRow>,
     private readonly coupons: CouponsService,
     private readonly changes: AuditedChangeRunner,
+    /** Absent in unit tests: the change is then made without telling anyone. */
+    @Optional() private readonly outbox?: OutboxService,
   ) {}
 
   private operatorOf(actor: AuthenticatedUserActor): Types.ObjectId {
@@ -238,7 +241,17 @@ export class OfferRequestsService {
           { session },
         );
         if (!created) throw new Error('The request could not be saved');
-        return created.toObject() as Row;
+        const row = created.toObject() as Row;
+        await this.outbox?.record(
+          {
+            type: 'offer.requested',
+            aggregateType: 'offer_request',
+            aggregateId: row._id.toHexString(),
+            payload: { offerRequestId: row._id.toHexString(), operatorId: operatorId.toHexString(), code },
+          },
+          session,
+        );
+        return row;
       },
       describe: (row) => ({ code: row.code, discountType: row.discountType, value: row.value }),
     });

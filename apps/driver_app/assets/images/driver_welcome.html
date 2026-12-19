@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Abra Travels – Driver welcome</title>
+<title>Abra Travels – Captain welcome</title>
 <style>
 :root{--bg1:#0A2A66;--bg2:#071A3F;--blue:#1677C8;--sky:#36BDF5;--muted:#A9BEE0;--line:rgba(255,255,255,.14)}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -96,21 +96,52 @@ body:after{display:none}
 @media(max-width:600px){.body{display:none}.tag{font-size:15px;margin-top:6px}ul{margin-top:16px;gap:10px}li{font-size:14px}.actions{margin-top:22px}}
 @media(max-width:360px){.btn{padding:12px 20px;font-size:14px}.card{padding:20px 14px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.tile{animation:none}}
+/* Captain welcome (the first screen) */
+html:has(body.light),body.light{background:#fff}
+body.light:after{display:none}
+.wl{margin:auto;width:100%;max-width:420px;display:flex;flex-direction:column;align-items:stretch;color:#0f172a}
+.wlogo{text-align:center}
+.wlogo b{display:block;color:#0A2A66;font-size:22px;letter-spacing:1px;margin-top:2px}
+.wlogo small{color:#1677C8;font-weight:700;font-size:13px}
+.arrows{display:block;position:relative;width:62px;height:62px;margin:0 auto}
+.arrows img{position:absolute;inset:0;width:62px;height:62px;animation:flowarrow 1.1s ease-in-out infinite alternate both}
+@keyframes flowarrow{from{transform:translate(calc(var(--x) * -.6),calc(var(--y) * -.6))}to{transform:translate(var(--x),var(--y))}}
+.clip{margin-top:10px;height:clamp(140px,26vh,240px);border-radius:20px;overflow:hidden;background:linear-gradient(160deg,#0A2A66,#071A3F)}
+.clip video{width:100%;height:100%;object-fit:cover;display:block}
+.wl h1{color:#0A2A66;font-size:clamp(20px,6vw,24px);text-align:center;margin:12px 0 10px;animation:up .8s ease-out both}
+.wl .wcards{margin:0;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.wl .wcards li{border:1px solid #dbe4ee;border-radius:14px;padding:8px 10px;font-size:13px;font-weight:600;gap:8px;min-height:46px;animation:up .6s ease-out both}
+.wcards span{font-size:20px}
+.wcards li:nth-child(1){animation-delay:.3s}.wcards li:nth-child(2){animation-delay:.5s}.wcards li:nth-child(3){animation-delay:.7s}.wcards li:nth-child(4){animation-delay:.9s}
+@keyframes up{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.wrap{position:relative;margin-top:16px}
+.signin{position:relative;overflow:hidden;width:100%;height:54px;display:flex;align-items:center;justify-content:center;gap:12px;border:0;border-radius:30px;color:#fff;font-size:17px;font-weight:700;font-family:inherit;cursor:pointer;background:linear-gradient(100deg,#0a2a66,#1677c8 60%,#22a7e0);box-shadow:0 8px 18px rgba(22,119,200,.45)}
+.signin i{font-style:normal;background:#fff;color:#0a2a66;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;animation:nudge 1s ease-in-out infinite alternate}
+@keyframes nudge{to{transform:translateX(6px)}}
+.signin:after{content:"";position:absolute;top:0;bottom:0;width:60px;left:-80px;background:linear-gradient(100deg,transparent,rgba(255,255,255,.55),transparent);animation:shine 3s ease-in-out infinite}
+@keyframes shine{0%,55%{left:-80px}100%{left:110%}}
+.sp{position:absolute;z-index:3;pointer-events:none;background:#ffc53d;clip-path:polygon(50% 0,62% 38%,100% 50%,62% 62%,50% 100%,38% 62%,0 50%,38% 38%);animation:tw 1.6s ease-in-out infinite both}
+@keyframes tw{0%,100%{transform:scale(.2) rotate(0);opacity:.2}50%{transform:scale(1) rotate(45deg);opacity:1}}
+.tourb{margin-top:12px;height:46px;border:2px solid #1677c8;border-radius:30px;background:#fff;color:#0a2a66;font-weight:700;font-size:15px;font-family:inherit;cursor:pointer;animation:glow 1.6s ease-in-out infinite alternate}
+@keyframes glow{from{box-shadow:0 0 0 rgba(22,119,200,0)}to{box-shadow:0 0 14px rgba(22,119,200,.55)}}
+.help{margin-top:12px;background:#eef4fb;border-radius:14px;padding:8px;font-size:12px;color:#334155;text-align:center}
+.help b{color:#0A2A66}
+@media(prefers-reduced-motion:reduce){.wl *,.wl *:after{animation:none!important}}
 </style>
 </head>
-<body>
+<body class="light">
 <main class="page">
-  <section class="hero" id="welcome">
-    <div class="left">
-      <div class="mark"><img class="logo" alt="Abra Travels"><svg width="30" height="12" viewBox="0 0 30 12" aria-hidden="true"><circle cx="5" cy="6" r="4" fill="#36BDF5"/><path d="M9 6h12" stroke="#36BDF5" stroke-width="2" stroke-dasharray="3 3"/><circle cx="25" cy="6" r="4" fill="none" stroke="#36BDF5" stroke-width="2"/></svg>Abra Travels<em>Driver App</em></div>
-      <h1>Every trip,<br>every passenger,<br>safely on time.</h1>
-      <p>See your assigned trips, verify passengers, complete the safety checklist and reach help fast, all from one app.</p>
-      <div class="actions"><button class="btn go" id="tourBtn">Show tour</button><button class="btn out" id="signBtn">Sign in</button></div>
-    </div>
-    <div class="route" id="route" role="list" aria-label="What is inside"></div>
+  <section class="wl" id="welcome">
+    <div class="wlogo"><span class="arrows"><img src="arrow0.png" alt="" style="--x:7.0%;--y:2.1%;animation-delay:0s"><img src="arrow1.png" alt="" style="--x:4.9%;--y:-4.9%;animation-delay:0.18s"><img src="arrow2.png" alt="" style="--x:1.1%;--y:7.0%;animation-delay:0.36s"><img src="arrow3.png" alt="" style="--x:4.9%;--y:-4.9%;animation-delay:0.54s"><img src="arrow4.png" alt="" style="--x:-4.9%;--y:4.9%;animation-delay:0s"><img src="arrow5.png" alt="" style="--x:-4.9%;--y:4.9%;animation-delay:0.18s"><img src="arrow6.png" alt="" style="--x:-1.1%;--y:-7.0%;animation-delay:0.36s"><img src="arrow7.png" alt="" style="--x:-7.0%;--y:-2.1%;animation-delay:0.54s"></span><b>ABRA TRAVELS</b><small>Captain</small></div>
+    <div class="clip"><video id="clip" src="driver_welcome.mp4" autoplay muted loop playsinline preload="auto" aria-hidden="true"></video></div>
+    <h1>Your trips. Your passengers.<br>One simple app.</h1>
+    <ul class="wcards"><li><span aria-hidden="true">🚌</span>Today's trips</li><li><span aria-hidden="true">✅</span>Check in passengers</li><li><span aria-hidden="true">📍</span>Share live location</li><li><span aria-hidden="true">🆘</span>SOS and help</li></ul>
+    <div class="wrap"><i class="sp" aria-hidden="true" style="left:0%;top:-8px;width:18px;height:18px;animation-delay:0s"></i><i class="sp" aria-hidden="true" style="left:20%;top:42px;width:11px;height:11px;animation-delay:0.5s"></i><i class="sp" aria-hidden="true" style="left:68%;top:-8px;width:12px;height:12px;animation-delay:0.9s"></i><i class="sp" aria-hidden="true" style="left:95%;top:30px;width:17px;height:17px;animation-delay:0.3s"></i><i class="sp" aria-hidden="true" style="left:83%;top:46px;width:9px;height:9px;animation-delay:1.2s"></i><button class="signin" id="signBtn">Sign in <i aria-hidden="true">→</i></button></div>
+    <button class="tourb" id="tourBtn">✨ Take a tour</button>
+    <p class="help"><b>Need help signing in?</b> Contact your operator</p>
   </section>
   <div class="tour" id="tour" hidden>
-  <header class="brand"><div class="mark"><img class="logo" alt="Abra Travels"><svg width="30" height="12" viewBox="0 0 30 12" aria-hidden="true"><circle cx="5" cy="6" r="4" fill="#36BDF5"/><path d="M9 6h12" stroke="#36BDF5" stroke-width="2" stroke-dasharray="3 3"/><circle cx="25" cy="6" r="4" fill="none" stroke="#36BDF5" stroke-width="2"/></svg>Abra Travels<em>Driver App</em></div></header>
+  <header class="brand"><div class="mark"><img class="logo" alt="Abra Travels"><svg width="30" height="12" viewBox="0 0 30 12" aria-hidden="true"><circle cx="5" cy="6" r="4" fill="#36BDF5"/><path d="M9 6h12" stroke="#36BDF5" stroke-width="2" stroke-dasharray="3 3"/><circle cx="25" cy="6" r="4" fill="none" stroke="#36BDF5" stroke-width="2"/></svg>Abra Travels<em>Captain</em></div></header>
   <nav class="stepper" id="stepper" aria-label="Tour steps"></nav>
   <div class="of" id="of" role="status" aria-live="polite"></div>
   <section class="card">
@@ -161,11 +192,9 @@ function fill(){const s=STEPS[i];
 function go(n){i=n;stepper();const t=$("text");
   if(matchMedia("(prefers-reduced-motion:reduce)").matches){fill();return}
   t.classList.add("swap");setTimeout(()=>{fill();t.classList.remove("swap")},150)}
-function show(v){$("welcome").hidden=v!=="welcome";$("tour").hidden=v!=="tour";scrollTo(0,0)}
+function show(v){document.body.classList.toggle("light",v==="welcome");$("welcome").hidden=v!=="welcome";$("tour").hidden=v!=="tour";scrollTo(0,0)}
 $("signBtn").onclick=()=>send("signin");
 function openTour(n){i=n;stepper();fill();show("tour")}
-STEPS.forEach((s,n)=>{const b=document.createElement("button"),ic=document.createElement("i"),w=document.createElement("div"),tt=document.createElement("b"),sp=document.createElement("span");
-  b.className="stop";b.setAttribute("role","listitem");ic.textContent=n+1;tt.textContent=s.chip;sp.textContent=s.tag;w.append(tt,sp);b.append(ic,w);b.onclick=()=>openTour(n);$("route").appendChild(b)});
 $("tourBtn").onclick=()=>openTour(0);
 $("back").onclick=()=>i>0?go(i-1):show("welcome");
 $("next").onclick=()=>i<STEPS.length-1?go(i+1):send("signin");
@@ -174,6 +203,7 @@ document.addEventListener("keydown",e=>{if($("tour").hidden)return;if(e.key==="A
 document.querySelectorAll(".mark").forEach(m=>{const im=m.querySelector(".logo"),C=["abra_logo.png","assets/onboarding/abra_logo.png","abra-travels/packages/shared_ui/assets/abra_logo.png"];let k=0;
   im.onload=()=>m.classList.add("has");im.onerror=()=>{k++;if(k<C.length)im.src=C[k]};im.src=C[0]});
 stepper();fill();
+$("clip").muted=true;$("clip").play().catch(()=>{});
 </script>
 </body>
 </html>

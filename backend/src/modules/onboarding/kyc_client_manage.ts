@@ -22,6 +22,12 @@ import {
   KycHistoryService,
 } from './kyc_client_manage.service';
 import { RealtimeModule } from '../realtime/live_updates_channel';
+import { ApproversModule } from '../approvers/approvers.module';
+import { WhatsAppApprovalSenderModule } from '../whatsapp-approvals/approval_sender.module';
+import { AuditLogsModule } from '../audit-logs/audit-logs.module';
+import { BankAccountCheckService } from '../operators/bank_account_check.service';
+import { BankAutoVerifyService } from '../operators/bank_auto_verify.service';
+import { SystemSettingsModule } from '../system-settings/system-settings.module';
 
 // ===== 1. REQUESTS =====
 
@@ -130,7 +136,19 @@ export class CompanyClientController {
 
 // ===== 3. BUS KYC AND HISTORY (Phase 1 step 9) =====
 
-export class BusKycParamDto extends createZodDto(z.object({ busId: objectIdString })) {}
+/** The bus: its id, or its registration number (readable portal links, e.g. `/bus-kyc/TS09AB1234`). */
+export class BusKycParamDto extends createZodDto(
+  z.object({
+    busId: z.union([
+      objectIdString,
+      z
+        .string()
+        .trim()
+        .transform((value) => value.toUpperCase().replace(/[\s-]/g, ''))
+        .pipe(z.string().regex(/^[A-Z0-9]{5,15}$/, 'must be a bus id or registration number')),
+    ]),
+  }),
+) {}
 
 export class KycFileParamDto extends createZodDto(z.object({ id: objectIdString })) {}
 
@@ -217,11 +235,22 @@ export class KycHistoryController {
 
 /** The client portal Company profile page, bus KYC, and the KYC history. */
 @Module({
-  imports: [RbacModule, UsersModule, NotificationsModule, RealtimeModule],
+  imports: [
+    RbacModule,
+    UsersModule,
+    NotificationsModule,
+    RealtimeModule,
+    ApproversModule,
+    AuditLogsModule,
+    SystemSettingsModule,
+    WhatsAppApprovalSenderModule,
+  ],
   controllers: [CompanyClientController, BusKycClientController, KycHistoryController],
   providers: [
     CompanyClientService,
     CompanyNotificationHandler,
+    BankAccountCheckService,
+    BankAutoVerifyService,
     BusKycClientService,
     KycHistoryService,
   ],

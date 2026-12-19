@@ -261,7 +261,8 @@ void main() {
         'code': '123456',
         'newPassword': 'Fresh-owner-password-2026',
       });
-      expect(find.text('Password changed. Sign in with your email and the new password.'), findsOneWidget);
+      expect(find.text('Password changed.'), findsOneWidget);
+      expect(find.text('Sign in with your email and the new password.'), findsOneWidget);
     });
 
     testWidgets('a short new password is refused before asking the server', (tester) async {

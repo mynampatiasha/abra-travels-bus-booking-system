@@ -84,7 +84,7 @@ export function installFakeApi(options: FakeApiOptions = {}): FakeApiCall[] {
 
       if (method === 'POST' && path === '/public/enquiries') {
         if (!/^\d{10}$/.test(String(body?.mobile ?? '').replace(/\D/g, '').slice(-10))) return bad('Please enter a valid 10-digit mobile number.');
-        return ok({ success: true, message: body?.type === 'partner' ? 'Thank you. Our team will contact you within 2 working days.' : 'Message sent. We usually reply within a few hours.' });
+        return ok({ success: true, message: body?.type === 'partner' ? 'Thank you. If your email is new to us, an invitation link will reach it shortly. Our team will also contact you within 2 working days.' : 'Message sent. We usually reply within a few hours.' });
       }
       if (method === 'POST' && path === '/public/track') {
         if (body?.pnr === 'PNR12345' && body?.phone === '9876543210') {

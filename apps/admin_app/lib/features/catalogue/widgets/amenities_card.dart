@@ -42,7 +42,7 @@ class AmenitiesCard extends ConsumerWidget {
     JsonMap amenity,
   ) async {
     final l10n = AbraLocalizations.of(context);
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       await ref.read(catalogueRepositoryProvider).patch(
         'admin/amenities/${amenity['id']}/active',
@@ -50,7 +50,7 @@ class AmenitiesCard extends ConsumerWidget {
       );
       ref.invalidate(amenitiesProvider);
     } on Object catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(failureText(l10n, error))));
+      messenger.error(failureText(l10n, error));
     }
   }
 

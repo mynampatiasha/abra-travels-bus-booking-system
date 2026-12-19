@@ -98,7 +98,7 @@ class LocationSharingController extends Notifier<LocationSharingState> {
   /// The words of Android's "trip running" notice, in the driver's language.
   /// Set by the host, which knows the language.
   String noticeTitle = 'Trip in progress';
-  String noticeText = 'Abra Driver is sharing the bus location.';
+  String noticeText = 'Abra Captain is sharing the bus location.';
 
   @override
   LocationSharingState build() {

@@ -47,7 +47,31 @@ class BookingRow {
     required this.seats,
     required this.amountPaise,
     required this.paymentStatus,
+    this.displayStatus = '',
+    this.statusLabel = '',
+    this.activeSeats = '',
+    this.cancelledSeats = '',
+    this.refundedPaise = 0,
+    this.netPaidPaise,
   });
+
+  /// What the booking really is now (CONFIRMED = upcoming, COMPLETED, PARTIALLY_CANCELLED...),
+  /// worked out by the server from the seats and the trip. Empty from an older server.
+  final String displayStatus;
+  final String statusLabel;
+  final String activeSeats;
+  final String cancelledSeats;
+  final int refundedPaise;
+  final int? netPaidPaise;
+
+  String get shownStatus => displayStatus.isEmpty ? status : displayStatus;
+
+  /// "1 (2 cancelled)".
+  String get seatsText {
+    final standing = activeSeats.isEmpty && cancelledSeats.isEmpty ? seats : activeSeats;
+    if (cancelledSeats.isEmpty) return standing;
+    return standing.isEmpty ? '$cancelledSeats cancelled' : '$standing ($cancelledSeats cancelled)';
+  }
 
   final String id;
   final String pnr;
@@ -73,6 +97,12 @@ class BookingRow {
     seats: '${json['seats'] ?? ''}',
     amountPaise: (json['amountPaise'] as num?)?.toInt() ?? 0,
     paymentStatus: '${json['paymentStatus'] ?? 'NONE'}',
+    displayStatus: '${json['displayStatus'] ?? ''}',
+    statusLabel: '${json['statusLabel'] ?? ''}',
+    activeSeats: '${json['activeSeats'] ?? ''}',
+    cancelledSeats: '${json['cancelledSeats'] ?? ''}',
+    refundedPaise: (json['refundedPaise'] as num?)?.toInt() ?? 0,
+    netPaidPaise: (json['netPaidPaise'] as num?)?.toInt(),
   );
 }
 
@@ -90,8 +120,13 @@ class BookingDetail {
     required this.email,
     required this.passengers,
     required this.payments,
+    this.commissionPaise = 0,
+    this.refunds = const <JsonMap>[],
   });
 
+  /// Abra's commission, already inside [baseFarePaise] (the seat prices).
+  final int commissionPaise;
+  final List<JsonMap> refunds;
   final BookingRow row;
   final int baseFarePaise;
   final int gstPaise;
@@ -116,6 +151,8 @@ class BookingDetail {
     email: '${json['customerEmail'] ?? ''}',
     passengers: _maps(json['passengers']),
     payments: _maps(json['payments']),
+    commissionPaise: (json['commissionPaise'] as num?)?.toInt() ?? 0,
+    refunds: _maps(json['refunds']),
   );
 }
 
@@ -187,29 +224,76 @@ class SalesPage<T> {
   bool get hasNext => page * pageSize < total;
 }
 
-/// What the Bookings page asks for: the filters and the page.
+/// What the Bookings page asks for: the filters and the page. Each filter is
+/// a query parameter the API defines; '' leaves it out.
 @immutable
 class SalesQuery {
-  const SalesQuery({this.search = '', this.status = '', this.page = 1});
+  const SalesQuery({
+    this.search = '',
+    this.status = '',
+    this.from = '',
+    this.to = '',
+    this.operatorId = '',
+    this.refundDue = '',
+    this.page = 1,
+  });
 
   static const pageSize = 20;
   final String search;
   final String status;
+
+  /// The first and last day (`yyyy-mm-dd`) the record was made.
+  final String from;
+  final String to;
+
+  /// Bookings: one operator's bookings.
+  final String operatorId;
+
+  /// Payments: `true` for those with money still to refund.
+  final String refundDue;
   final int page;
 
-  SalesQuery copyWith({String? search, String? status, int? page}) =>
-      SalesQuery(search: search ?? this.search, status: status ?? this.status, page: page ?? this.page);
+  SalesQuery copyWith({
+    String? search,
+    String? status,
+    String? from,
+    String? to,
+    String? operatorId,
+    String? refundDue,
+    int? page,
+  }) => SalesQuery(
+    search: search ?? this.search,
+    status: status ?? this.status,
+    from: from ?? this.from,
+    to: to ?? this.to,
+    operatorId: operatorId ?? this.operatorId,
+    refundDue: refundDue ?? this.refundDue,
+    page: page ?? this.page,
+  );
 
   Map<String, String> filters() => <String, String>{
     if (search.trim().isNotEmpty) 'search': search.trim(),
     if (status.isNotEmpty) 'status': status,
+    if (from.isNotEmpty) 'from': from,
+    if (to.isNotEmpty) 'to': to,
+    if (operatorId.isNotEmpty) 'operatorId': operatorId,
+    if (refundDue.isNotEmpty) 'refundDue': refundDue,
   };
 
   @override
-  bool operator ==(Object other) => other is SalesQuery && other.search == search && other.status == status && other.page == page;
+  bool operator ==(Object other) =>
+      other is SalesQuery &&
+      other.search == search &&
+      other.status == status &&
+      other.from == from &&
+      other.to == to &&
+      other.operatorId == operatorId &&
+      other.refundDue == refundDue &&
+      other.page == page;
 
   @override
-  int get hashCode => Object.hash(search, status, page);
+  int get hashCode =>
+      Object.hash(search, status, from, to, operatorId, refundDue, page);
 }
 
 /// The Bookings and Payments endpoints of the admin API.
@@ -250,6 +334,9 @@ class SalesApi {
     required List<String> seatIds,
     int? refundPercent,
     List<String> proofFileIds = const <String>[],
+    /// Who pays the refund: `PLATFORM` (Abra) or `OPERATOR` (taken off the operator's next
+    /// settlement). None: the server keeps Abra, as before.
+    String? refundBearer,
   }) async {
     await _client.post(
       'admin/bookings/${Uri.encodeComponent(id)}/cancel',
@@ -257,6 +344,7 @@ class SalesApi {
         'reason': reason,
         'seatIds': seatIds,
         'refundPercent': ?refundPercent,
+        'refundBearer': ?refundBearer,
         if (proofFileIds.isNotEmpty) 'proofFileIds': proofFileIds,
       },
     );

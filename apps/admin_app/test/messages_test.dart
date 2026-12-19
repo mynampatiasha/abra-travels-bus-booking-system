@@ -87,6 +87,21 @@ void main() {
       expect(find.text('BUS_CHANGED'), findsNothing);
     });
 
+    testWidgets('never calls a skipped message sent, and names the new types', (
+      tester,
+    ) async {
+      final backend = FakeBackend(Persona.superAdmin)
+        ..addMessage(kind: 'TRIP_STARTED', subject: 'Your bus has started', status: 'SKIPPED')
+        ..addMessage(kind: 'SUPPORT_RECEIVED', subject: 'We have your request', status: 'QUEUED');
+      await openMessages(tester, backend: backend);
+
+      expect(find.text('Trip started'), findsWidgets);
+      expect(find.text('Ticket received'), findsWidgets);
+      expect(find.text('SKIPPED'), findsOneWidget);
+      expect(find.text('QUEUED'), findsOneWidget);
+      expect(find.text('SENT'), findsNothing);
+    });
+
     testWidgets('shows the demo stats and columns with real message records', (
       tester,
     ) async {

@@ -20,6 +20,7 @@ import '../discovery/widgets/discovery_text.dart';
 import 'controllers/ticket_actions.dart';
 import 'controllers/url_launcher_provider.dart';
 import 'models/ticket_models.dart';
+import 'widgets/confetti.dart';
 import 'widgets/ticket_widgets.dart';
 
 /// What the ticket says, written for sharing.
@@ -102,7 +103,7 @@ class BookingConfirmedScreen extends ConsumerWidget {
           onRetry: () => ref.invalidate(ticketProvider(bookingId)),
           data: (context, ticket) => AbraPullToRefresh(
             onRefresh: refresh,
-            child: _ConfirmedBody(ticket: ticket),
+            child: Confetti(child: _ConfirmedBody(ticket: ticket)),
           ),
         ),
       ),
@@ -196,6 +197,14 @@ class _ConfirmedBodyState extends ConsumerState<_ConfirmedBody> {
                   children: <Widget>[
                     const TickAnimation(),
                     const SizedBox(height: AbraSpacing.md),
+                    Text(
+                      l10n.text(CustomerStrings.ticketCongratulations),
+                      textAlign: TextAlign.center,
+                      style: textTheme.titleMedium?.copyWith(
+                        color: AbraColors.white,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                     Semantics(
                       header: true,
                       liveRegion: true,
@@ -210,12 +219,8 @@ class _ConfirmedBodyState extends ConsumerState<_ConfirmedBody> {
                     ),
                     const SizedBox(height: AbraSpacing.xs),
                     Text(
-                      ticket.contactEmail == null
-                          ? l10n.text(CustomerStrings.ticketReady)
-                          : l10n.text(
-                              CustomerStrings.ticketSentTo,
-                              <String, Object?>{'email': ticket.contactEmail},
-                            ),
+                      // Not "sent to": the app cannot tell whether an email really left
+                      l10n.text(CustomerStrings.ticketReady),
                       textAlign: TextAlign.center,
                       style: textTheme.bodyMedium?.copyWith(
                         color: AbraColors.white.withValues(alpha: 0.9),
@@ -301,6 +306,7 @@ class _TicketShareActions extends ConsumerWidget {
     final l10n = AbraLocalizations.of(context);
     return AbraShareActions(
       keyPrefix: 'ticket-share',
+      expand: !CustomerLayout.shouldStack(context),
       message: _shareText(l10n, ticket),
       emailSubject: l10n.text(CustomerStrings.ticketShareSubject, <String, Object?>{
         'pnr': ticket.pnr,
@@ -398,7 +404,10 @@ class _TicketScreenState extends ConsumerState<TicketScreen> {
                         gutter,
                         AbraSpacing.md,
                       ),
-                      child: CustomerLayout.shouldStack(context)
+                      // Two buttons side by side cut "Download PDF" off on
+                      // phones, so they stack until there is room for both.
+                      child: CustomerLayout.shouldStack(context) ||
+                              MediaQuery.sizeOf(context).width < 480
                           ? Column(
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.stretch,

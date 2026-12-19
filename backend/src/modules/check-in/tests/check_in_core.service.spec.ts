@@ -1,6 +1,6 @@
 import { Types } from 'mongoose';
 import { AppConfigService } from '../../../config/app-config.service';
-import { buildQr } from '../../tickets/tickets_customer.service';
+import { buildLegacyQr, buildQr } from '../../tickets/tickets_customer.service';
 import { CheckInCoreService } from '../check_in_core.service';
 
 describe('CheckInCoreService', () => {
@@ -86,7 +86,7 @@ describe('CheckInCoreService', () => {
 
   describe('checkInPassenger', () => {
     it('successfully checks in passenger with valid QR code signature', async () => {
-      const validQr = buildQr(secret, bookingId.toHexString(), pnr);
+      const validQr = buildQr(secret, pnr);
 
       bookingsModel.findOne.mockReturnValue({
         lean: () => ({
@@ -110,6 +110,47 @@ describe('CheckInCoreService', () => {
       expect(checkInsModel.findOneAndUpdate).toHaveBeenCalled();
     });
 
+    it('still accepts the older QR that carried the booking id', async () => {
+      bookingsModel.findOne.mockReturnValue({
+        lean: () => ({
+          exec: async () => ({
+            _id: bookingId,
+            tripId,
+            pnr,
+            status: 'CONFIRMED',
+            passengers: [{ seatId: '1A', name: 'Alice', status: 'ACTIVE' }],
+          }),
+        }),
+      });
+
+      const result = await service.checkInPassenger(tripId.toHexString(), new Types.ObjectId().toHexString(), {
+        qrCode: buildLegacyQr(secret, bookingId.toHexString(), pnr),
+      });
+
+      expect(result.success).toBe(true);
+    });
+
+    it('finds the booking by PNR from the current QR, which has no database id', async () => {
+      bookingsModel.findOne.mockClear();
+      bookingsModel.findOne.mockReturnValue({
+        lean: () => ({
+          exec: async () => ({
+            _id: bookingId,
+            tripId,
+            pnr,
+            status: 'CONFIRMED',
+            passengers: [{ seatId: '1A', name: 'Alice', status: 'ACTIVE' }],
+          }),
+        }),
+      });
+      const qr = buildQr(secret, pnr);
+      expect(qr).not.toContain(bookingId.toHexString());
+
+      await service.checkInPassenger(tripId.toHexString(), new Types.ObjectId().toHexString(), { qrCode: qr });
+
+      expect(bookingsModel.findOne).toHaveBeenCalledWith({ pnr });
+    });
+
     it('rejects tampered or forged QR code signature', async () => {
       const tamperedQr = `ABR1.${bookingId.toHexString()}.${pnr}.fake_signature_hex`;
 
@@ -121,7 +162,7 @@ describe('CheckInCoreService', () => {
     });
 
     it('rejects check-in for a cancelled booking', async () => {
-      const validQr = buildQr(secret, bookingId.toHexString(), pnr);
+      const validQr = buildQr(secret, pnr);
 
       bookingsModel.findOne.mockReturnValue({
         lean: () => ({
@@ -143,7 +184,7 @@ describe('CheckInCoreService', () => {
     });
 
     it('rejects check-in for a cancelled passenger (C18)', async () => {
-      const validQr = buildQr(secret, bookingId.toHexString(), pnr);
+      const validQr = buildQr(secret, pnr);
 
       bookingsModel.findOne.mockReturnValue({
         lean: () => ({

@@ -57,6 +57,10 @@ export class SettlementExportQueryDto extends createZodDto(
 ) {}
 
 class IdParamDto extends createZodDto(z.object({ id: objectIdString })) {}
+/** Opening one settlement: by its number people read (ST-6002) or by id for older links. */
+class SettlementRefParamDto extends createZodDto(
+  z.object({ id: z.union([objectIdString, z.string().regex(/^ST-\d{1,12}$/i)]) }),
+) {}
 class QueryReplyParamDto extends createZodDto(z.object({ id: objectIdString, queryId: z.string().min(8).max(64) })) {}
 
 class GenerateDto extends createZodDto(
@@ -251,7 +255,7 @@ export class SettlementsAdminController {
   @Get(':id')
   @RequirePermission('settlements.read')
   @ApiOperation({ summary: 'One settlement with its lines', description: 'Requires settlements.read.' })
-  get(@Param() params: IdParamDto): Promise<SettlementDetailView> {
+  get(@Param() params: SettlementRefParamDto): Promise<SettlementDetailView> {
     return this.settlements.detail(params.id);
   }
 

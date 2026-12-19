@@ -136,31 +136,7 @@ class AbraHomeTopBar extends StatelessWidget implements PreferredSizeWidget {
     final textTheme = Theme.of(context).textTheme;
     final gutter = AbraResponsive.gutter(context);
 
-    final logoWidget = logo ??
-        DecoratedBox(
-          decoration: const BoxDecoration(
-            color: AbraColors.white,
-            borderRadius: AbraRadius.medium,
-            boxShadow: AbraShadows.soft,
-          ),
-          child: SizedBox.square(
-            dimension: 36,
-            child: Padding(
-              padding: const EdgeInsets.all(AbraSpacing.xs),
-              child: Image.asset(
-                AbraLogo.assetName,
-                package: 'shared_ui',
-                fit: BoxFit.contain,
-                filterQuality: FilterQuality.medium,
-                errorBuilder: (context, _, _) => const Icon(
-                  Icons.directions_bus_filled_rounded,
-                  color: AbraColors.blue,
-                  size: 20,
-                ),
-              ),
-            ),
-          ),
-        );
+    final logoWidget = logo ?? const AbraLogo(size: 36);
 
     return AppBar(
       automaticallyImplyLeading: false,

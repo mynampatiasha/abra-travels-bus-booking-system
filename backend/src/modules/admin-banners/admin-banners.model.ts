@@ -20,7 +20,7 @@ export const BANNER_LINK_TYPES = [
 export type BannerLinkType = (typeof BANNER_LINK_TYPES)[number];
 
 /** The three colour styles of the demo: navy to blue, blue to sky, green to navy. */
-export const BANNER_COLOUR_STYLES = ['NAVY_BLUE', 'BLUE_SKY', 'GREEN_NAVY'] as const;
+export const BANNER_COLOUR_STYLES = ['NAVY_BLUE', 'BLUE_SKY', 'GREEN_NAVY', 'NONE'] as const;
 export type BannerColourStyle = (typeof BANNER_COLOUR_STYLES)[number];
 
 /** Who is shown the banner: everyone, new users, or signed-in users. */

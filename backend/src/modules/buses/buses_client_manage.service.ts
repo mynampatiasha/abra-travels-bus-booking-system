@@ -2,7 +2,8 @@ import { InjectModel } from '@nestjs/mongoose';
 import { type Model } from 'mongoose';
 import { type ScopeFields } from '../../database/data-scope.policy';
 import { ScopedRepository, type StoredDocument } from '../../database/scoped-repository.base';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { OutboxService } from '../../events/outbox.service';
 import { InjectConnection } from '@nestjs/mongoose';
 import { type Connection, Types } from 'mongoose';
 
@@ -219,6 +220,8 @@ export class BusesClientManageService {
     private readonly amenities: AmenitiesService,
     private readonly changes: AuditedChangeRunner,
     @InjectConnection() private readonly connection: Connection,
+    /** Absent in unit tests: the change is then made without telling anyone. */
+    @Optional() private readonly outbox?: OutboxService,
   ) {}
 
   async list(
@@ -466,6 +469,21 @@ export class BusesClientManageService {
           { $set: { status: input.status, statusReason: input.reason } },
           { session },
         );
+        if (input.status === 'MAINTENANCE') {
+          await this.outbox?.record(
+            {
+              type: 'bus.maintenance-started',
+              aggregateType: 'bus',
+              aggregateId: before._id.toHexString(),
+              payload: {
+                busId: before._id.toHexString(),
+                operatorId: before.operatorId.toHexString(),
+                busRegistration: before.registrationNumber,
+              },
+            },
+            session,
+          );
+        }
         return { _id: before._id };
       },
       describe: () => ({ id: before._id.toHexString(), status: input.status }),
@@ -708,7 +726,7 @@ export class BusesClientManageService {
     const person = await this.connection
       .collection<{ _id: Types.ObjectId; name: string; role: string; status: string }>('operator_crew')
       .findOne({ _id: new Types.ObjectId(crewId), operatorId, isDeleted: { $ne: true } });
-    const label = role === 'DRIVER' ? 'driver' : 'conductor';
+    const label = role === 'DRIVER' ? 'captain' : 'conductor';
     if (!person) throw new ApiException('VALIDATION_FAILED', `Choose a ${label} from your crew list.`);
     if (person.role !== role) {
       throw new ApiException('VALIDATION_FAILED', `${person.name} is not a ${label}. Choose a ${label}.`);

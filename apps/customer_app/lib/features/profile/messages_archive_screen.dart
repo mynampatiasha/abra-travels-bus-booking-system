@@ -9,6 +9,7 @@ import '../../app/providers.dart';
 import '../../core/page_refresh.dart';
 import '../../l10n/customer_strings.dart';
 import '../../routing/app_routes.dart';
+import '../../routing/booking_reference.dart';
 
 class CustomerMessage {
   const CustomerMessage({
@@ -20,6 +21,7 @@ class CustomerMessage {
     required this.body,
     required this.address,
     this.bookingId,
+    this.pnr,
   });
 
   factory CustomerMessage.fromJson(Map<String, Object?> json) => CustomerMessage(
@@ -31,6 +33,7 @@ class CustomerMessage {
         body: json['body'] as String? ?? '',
         address: json['address'] as String? ?? '',
         bookingId: json['bookingId'] as String?,
+        pnr: json['pnr'] as String?,
       );
 
   final String id;
@@ -41,6 +44,9 @@ class CustomerMessage {
   final String body;
   final String address;
   final String? bookingId;
+
+  /// The booking's PNR, used in the address in place of [bookingId].
+  final String? pnr;
 }
 
 final customerMessagesProvider =
@@ -162,7 +168,7 @@ class MessagesArchiveScreen extends ConsumerWidget {
                   FilledButton.icon(
                     onPressed: () {
                       Navigator.of(dialogContext).pop();
-                      context.push(AppRoutes.myTripRate(data.bookingId!));
+                      context.push(AppRoutes.myTripRate(bookingAddressPart(pnr: data.pnr, bookingId: data.bookingId!)));
                     },
                     icon: const Icon(Icons.star_rate_rounded, size: 18),
                     label: Text(
@@ -348,7 +354,7 @@ class MessagesArchiveScreen extends ConsumerWidget {
                                 child: OutlinedButton.icon(
                                   key: Key('rate-message-${m.id}'),
                                   onPressed: () => context.push(
-                                    AppRoutes.myTripRate(m.bookingId!),
+                                    AppRoutes.myTripRate(bookingAddressPart(pnr: m.pnr, bookingId: m.bookingId!)),
                                   ),
                                   icon: const Icon(
                                     Icons.star_rate_rounded,

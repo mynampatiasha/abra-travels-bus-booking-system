@@ -27,7 +27,7 @@ void main() {
     expect(htmlWelcome, findsOneWidget);
     expect(find.text('Hello, Driver'), findsNothing);
     await welcomeSignIn(tester);
-    expect(find.text('Driver Login'), findsOneWidget);
+    expect(find.text('Captain Login'), findsOneWidget);
     expect(find.text('Hello, Driver'), findsNothing);
   });
 

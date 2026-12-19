@@ -37,6 +37,11 @@ export class MessageListQueryDto extends createZodDto(
     kind: z.enum(MESSAGE_KINDS).optional(),
     status: z.enum(MESSAGE_STATUSES).optional(),
     bookingId: objectIdString.optional(),
+    // `today=true`: only today's messages (India time), for the "Sent today" card
+    today: z
+      .enum(['true', 'false'])
+      .transform((value) => value === 'true')
+      .optional(),
     ...dateRangeShape,
     ...pagingShape,
   }),

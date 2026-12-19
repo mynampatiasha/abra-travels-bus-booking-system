@@ -39,7 +39,7 @@ String _normal(String localeTag) => localeTag.replaceAll('_', '-').toLowerCase()
 ///   which may use its maker's online service.
 /// - When the phone has no recogniser or no voice for the language, a clear
 ///   sentence says so ([VoiceHearing.problem], [AssistantVoiceProblem]).
-class DeviceSpeechVoice implements AssistantVoice {
+class DeviceSpeechVoice implements AssistantVoiceLive {
   DeviceSpeechVoice({
     SpeechToText? recogniser,
     FlutterTts? tts,
@@ -84,7 +84,17 @@ class DeviceSpeechVoice implements AssistantVoice {
       'This phone cannot read answers aloud in ${_languageName(localeTag)}. '
       'The answer is on the screen.';
 
+  final ValueNotifier<String> _words = ValueNotifier<String>('');
+  Timer? _lastResultWait;
+
+  @override
+  ValueListenable<String> get heardSoFar => _words;
+
+  /// What to give back when no final result came: the words heard so far.
+  VoiceHearing get _soFar => VoiceHearing.heard(_words.value);
+
   void _finish(VoiceHearing hearing) {
+    _lastResultWait?.cancel();
     final pending = _hearing;
     if (pending != null && !pending.isCompleted) pending.complete(hearing);
   }
@@ -96,8 +106,8 @@ class DeviceSpeechVoice implements AssistantVoice {
     } else if (message.contains('permission') || message.contains('insufficient')) {
       _finish(const VoiceHearing.problem(notAllowed));
     } else {
-      // No match, timeout, busy: "nothing was heard" in the panel
-      _finish(const VoiceHearing.heard(''));
+      // No match, timeout, busy: what was heard so far, else "nothing was heard"
+      _finish(_soFar);
     }
   }
 
@@ -115,8 +125,11 @@ class DeviceSpeechVoice implements AssistantVoice {
         _ready = await _recogniser.initialize(
           onError: (error) => _onError(error, _listeningLocale),
           onStatus: (status) {
-            // Stopped without a final result: nothing was heard
-            if (status == SpeechToText.doneStatus) _finish(const VoiceHearing.heard(''));
+            // Some phones say "done" just before the final result: wait a moment
+            if (status == SpeechToText.doneStatus) {
+              _lastResultWait?.cancel();
+              _lastResultWait = Timer(const Duration(seconds: 1), () => _finish(_soFar));
+            }
           },
         );
       } catch (_) {
@@ -136,17 +149,19 @@ class DeviceSpeechVoice implements AssistantVoice {
 
     final hearing = Completer<VoiceHearing>();
     _hearing = hearing;
+    _words.value = '';
     await _recogniser.listen(
       listenOptions: SpeechListenOptions(
         localeId: match?.localeId ?? localeTag.replaceAll('-', '_'),
         listenFor: listenFor,
         pauseFor: pauseFor,
-        partialResults: false,
+        partialResults: true,
         cancelOnError: true,
-        listenMode: ListenMode.confirmation,
+        listenMode: ListenMode.dictation,
       ),
       onResult: (SpeechRecognitionResult result) {
-        if (result.finalResult) _finish(VoiceHearing.heard(result.recognizedWords));
+        if (result.recognizedWords.isNotEmpty) _words.value = result.recognizedWords;
+        if (result.finalResult) _finish(_soFar);
       },
     );
     return hearing.future;
@@ -166,6 +181,7 @@ class DeviceSpeechVoice implements AssistantVoice {
   @override
   Future<void> stop() async {
     _finish(const VoiceHearing.heard(''));
+    _words.value = '';
     if (_ready) await _recogniser.stop();
     if (supported) await _tts.stop();
   }

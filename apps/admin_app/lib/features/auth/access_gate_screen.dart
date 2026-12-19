@@ -6,10 +6,11 @@ import 'package:shared_ui/shared_ui.dart';
 import '../../app/providers.dart';
 import '../../core/failure_text.dart';
 import '../../l10n/admin_strings.dart';
+import 'mfa_setup_screen.dart';
 
 /// Shown to a signed-in user who cannot be given the management screens:
-/// not a staff account, two-step verification not set up, permissions not
-/// loaded, or no section at all. Always offers sign-out.
+/// not a staff account, two-step verification still to be set up, permissions
+/// not loaded, or no section at all. Always offers sign-out.
 class AccessGateScreen extends ConsumerWidget {
   const AccessGateScreen({super.key});
 
@@ -28,13 +29,7 @@ class AccessGateScreen extends ConsumerWidget {
         actionLabel: signOutLabel,
         onAction: signOut,
       ),
-      AccessLevel.mfaSetupRequired => AbraStateView(
-        kind: AbraStateKind.forbidden,
-        title: l10n.text(AdminStrings.accessMfaSetupTitle),
-        message: l10n.text(AdminStrings.accessMfaSetupMessage),
-        actionLabel: signOutLabel,
-        onAction: signOut,
-      ),
+      AccessLevel.mfaSetupRequired => const MfaSetupScreen(),
       AccessLevel.failed => AbraStateView(
         kind: AbraStateKind.error,
         title: l10n.text(AdminStrings.accessPermissionsFailedTitle),

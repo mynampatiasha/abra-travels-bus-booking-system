@@ -2,21 +2,24 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { MovingLogo } from './moving-logo';
 import { usePathname, useRouter } from 'next/navigation';
 import { Icon } from './icon';
 import { LANGUAGE_OPTIONS, Locale, LOCALES } from '../lib/i18n';
 import { getDictionary } from '../lib/i18n';
-import { getBookingAppBaseUrl } from '../lib/booking-app-links';
+import { localeOfPath } from '../lib/i18n';
 
 interface HeaderProps {
   locale?: string;
 }
 
-export function Header({ locale = 'en' }: HeaderProps) {
+export function Header({ locale: fallback = 'en' }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
-  const pathname = usePathname();
+  const pathname = usePathname() ?? '/';
   const router = useRouter();
+  // The layout is shared by every language, so the language comes from the address
+  const locale = localeOfPath(pathname, fallback);
   const dict = getDictionary(locale);
 
   useEffect(() => {
@@ -66,9 +69,7 @@ export function Header({ locale = 'en' }: HeaderProps) {
     <header className="top">
       <div className="w">
         <Link href={getLocalizedHref('/')} className="logo">
-          <span>
-            <Icon name="bus" size={20} />
-          </span>
+          <MovingLogo />
           Abra Travels
         </Link>
 
@@ -112,14 +113,9 @@ export function Header({ locale = 'en' }: HeaderProps) {
           <Icon name={theme === 'light' ? 'moon' : 'sun'} size={18} />
         </button>
 
-        <a
-          href={getBookingAppBaseUrl()}
-          className="cta sm"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
+        <Link href={`${getLocalizedHref('/')}#get-app`} className="cta sm">
           {dict.nav.getApp}
-        </a>
+        </Link>
 
         <button
           type="button"

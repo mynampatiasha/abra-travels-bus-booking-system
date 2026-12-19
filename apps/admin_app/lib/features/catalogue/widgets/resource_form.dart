@@ -91,6 +91,17 @@ class DateSpec extends FieldSpec {
   });
 }
 
+/// A 24-hour time of day, sent as `HH:mm`. Picked from a 24-hour clock; may be
+/// emptied again (when editing, emptying it sends `null`).
+class TimeSpec extends FieldSpec {
+  const TimeSpec(
+    super.key,
+    super.labelKey, {
+    super.isRequired,
+    super.fullWidth,
+  });
+}
+
 class BoolSpec extends FieldSpec {
   const BoolSpec(super.key, super.labelKey);
 }
@@ -375,7 +386,9 @@ class _ResourceFormState extends ConsumerState<_ResourceFormDialog> {
           if (text.isNotEmpty) {
             body[field.key] = _apiValue(field, text);
           } else if (isEdit &&
-              (field is TextSpec && field.clearable || field is DateSpec) &&
+              (field is TextSpec && field.clearable ||
+                  field is DateSpec ||
+                  field is TimeSpec) &&
               widget.initial[field.key] != null) {
             body[field.key] = null;
           }
@@ -456,18 +469,14 @@ class _ResourceFormState extends ConsumerState<_ResourceFormDialog> {
               ? null
               : () async {
                   final now = DateTime.now();
-                  final picked = await showDatePicker(
+                  final picked = await showAbraDatePicker(
                     context: context,
-                    initialDate: DateTime.tryParse(day) ?? now,
+                    initialDate: parseAbraIsoDate(day) ?? now,
                     firstDate: DateTime(2020),
                     lastDate: DateTime(now.year + 10),
                   );
                   if (picked == null || !mounted) return;
-                  setState(
-                    () => values[field.key] = picked
-                        .toIso8601String()
-                        .substring(0, 10),
-                  );
+                  setState(() => values[field.key] = formatAbraIsoDate(picked));
                 },
           child: InputDecorator(
             decoration: InputDecoration(
@@ -484,6 +493,40 @@ class _ResourceFormState extends ConsumerState<_ResourceFormDialog> {
                     ),
             ),
             child: Text(day),
+          ),
+        );
+      case TimeSpec():
+        final timeText = values[field.key]! as String;
+        return InkWell(
+          key: key,
+          borderRadius: AbraRadius.medium,
+          onTap: _isSaving
+              ? null
+              : () async {
+                  final initial =
+                      parseAbraTime24(timeText) ?? TimeOfDay.now();
+                  final picked = await showAbraTimePicker(
+                    context: context,
+                    initialTime: initial,
+                  );
+                  if (picked == null || !mounted) return;
+                  setState(() => values[field.key] = formatAbraTime24(picked));
+                },
+          child: InputDecorator(
+            decoration: InputDecoration(
+              labelText: label,
+              errorText: error,
+              suffixIcon: timeText.isEmpty
+                  ? const Icon(Icons.access_time_outlined, size: 18)
+                  : IconButton(
+                      icon: const Icon(Icons.close, size: 18),
+                      tooltip: 'Clear $label',
+                      onPressed: _isSaving
+                          ? null
+                          : () => setState(() => values[field.key] = ''),
+                    ),
+            ),
+            child: Text(timeText),
           ),
         );
       case BoolSpec():

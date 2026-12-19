@@ -155,7 +155,7 @@ Abra Travels: Payment of {#var#} failed. Seats held for {#var#} min. Retry: {#va
 
 **Email**: Subject: `Payment failed: please try again`
 
-**Push**: Title: `Payment failed` · Body: `Seats held for {holdMinutes} min. Tap to retry.`
+**Push**: Title: `Payment failed` · Body: `Your seats were released. Tap to book again.`
 
 ---
 

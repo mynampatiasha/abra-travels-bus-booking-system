@@ -341,6 +341,7 @@ class _CodeStepState extends ConsumerState<CodeStep>
     final key = switch (dispatch.channel) {
       OtpDeliveryChannel.whatsApp => CustomerStrings.authOtpSentWhatsApp,
       OtpDeliveryChannel.sms => CustomerStrings.authOtpSentSms,
+      OtpDeliveryChannel.email => CustomerStrings.authOtpSentEmail,
       OtpDeliveryChannel.unknown => CustomerStrings.authOtpSent,
     };
     return l10n.text(key, <String, Object?>{

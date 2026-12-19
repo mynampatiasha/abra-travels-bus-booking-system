@@ -536,26 +536,28 @@ class _BannerCard extends StatelessWidget {
               // Darkens the side the words are on (the bottom on phones, the
               // leading side on wide screens) so white text stays readable
               // on any picture.
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: isWide
-                        ? AlignmentDirectional.centerStart
-                        : Alignment.bottomCenter,
-                    end: isWide
-                        ? AlignmentDirectional.centerEnd
-                        : Alignment.topCenter,
-                    colors: <Color>[
-                      AbraColors.navy.withValues(alpha: 0.88),
-                      AbraColors.navy.withValues(alpha: 0.4),
-                      AbraColors.navy.withValues(alpha: 0),
-                    ],
-                    stops: isWide
-                        ? const <double>[0, 0.45, 0.75]
-                        : const <double>[0, 0.55, 1],
+              // "No colour" in the admin panel leaves the picture as it is
+              if (!banner.plain)
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: isWide
+                          ? AlignmentDirectional.centerStart
+                          : Alignment.bottomCenter,
+                      end: isWide
+                          ? AlignmentDirectional.centerEnd
+                          : Alignment.topCenter,
+                      colors: <Color>[
+                        AbraColors.navy.withValues(alpha: 0.88),
+                        AbraColors.navy.withValues(alpha: 0.4),
+                        AbraColors.navy.withValues(alpha: 0),
+                      ],
+                      stops: isWide
+                          ? const <double>[0, 0.45, 0.75]
+                          : const <double>[0, 0.55, 1],
+                    ),
                   ),
                 ),
-              ),
               if (_hasLink)
                 Material(
                   type: MaterialType.transparency,
@@ -578,7 +580,20 @@ class _BannerCard extends StatelessWidget {
                         width: isWide
                             ? constraints.maxWidth * _wideTextShare
                             : constraints.maxWidth,
-                        child: _words(context),
+                        // Without the colour, a soft shadow keeps words readable
+                        child: DefaultTextStyle.merge(
+                          style: TextStyle(
+                            shadows: banner.plain
+                                ? const <Shadow>[
+                                    Shadow(
+                                      color: Color(0xCC000000),
+                                      blurRadius: 8,
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                          child: _words(context),
+                        ),
                       ),
                     ),
                   ),

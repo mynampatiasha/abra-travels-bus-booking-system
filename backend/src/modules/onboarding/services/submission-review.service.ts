@@ -174,6 +174,73 @@ export class SubmissionReviewService {
   }
 
   /**
+   * Approve as a whole in one step (the WhatsApp button): accepts every document that is waiting,
+   * then approves. Everything `approve` would refuse is checked first, so a refusal leaves the
+   * file as it was.
+   */
+  async approveAll(
+    actor: AuthenticatedUserActor,
+    id: string,
+    client: ClientRequestInfo,
+  ): Promise<SubmissionView> {
+    const submission = await this.submissions.getById(id);
+    this.assertAwaitingReview(submission);
+    if (submission.documents.some((document) => document.status === 'REJECTED')) {
+      throw wrongState('Some documents were already rejected. Finish this review in the admin app.');
+    }
+    const accepted = submission.documents.map((document) => ({
+      documentTypeName: document.documentTypeName,
+      expiryDate: document.expiryDate,
+      status: 'APPROVED' as const,
+    })) as unknown as typeof submission.documents;
+    const problems = [
+      ...kycProblems(submission),
+      ...approvalProblems({ documents: accepted }, startOfToday()),
+      ...(await this.missingRequired(submission)),
+    ];
+    if (problems.length > 0) {
+      throw new ApiException('VALIDATION_FAILED', problems.join(' '), { problems });
+    }
+    if (submission.subjectType === 'BUS') {
+      const operator = await this.operators.getById(submission.operatorId.toHexString());
+      if (operator.status !== 'ACTIVE') {
+        throw wrongState(
+          'Approve the company first. A bus can only go live for an approved company.',
+        );
+      }
+    }
+    for (const document of submission.documents) {
+      if (document.status === 'APPROVED') continue;
+      await this.reviewDocument(actor, id, document.documentTypeId.toHexString(), {
+        decision: 'APPROVED',
+      });
+    }
+    return this.approve(actor, id, client);
+  }
+
+  /** Sends every document back with one reason (the WhatsApp button). */
+  async rejectAll(
+    actor: AuthenticatedUserActor,
+    id: string,
+    reason: string,
+    client: ClientRequestInfo,
+  ): Promise<SubmissionView> {
+    const submission = await this.submissions.getById(id);
+    this.assertAwaitingReview(submission);
+    if (submission.documents.length === 0) {
+      throw wrongState('There are no documents to send back. Use the admin app.');
+    }
+    for (const document of submission.documents) {
+      await this.reviewDocument(actor, id, document.documentTypeId.toHexString(), {
+        decision: 'REJECTED',
+        reason,
+      });
+    }
+    // The reason travels with each document, so the notice does not repeat it as a note
+    return this.reject(actor, id, {}, client);
+  }
+
+  /**
    * Sends the submission back. At least one document must be rejected (with its reason) and every
    * document must have been looked at, so the owner learns everything to fix in one go.
    */

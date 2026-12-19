@@ -18,6 +18,10 @@ export interface WhatsAppTemplateMessage {
    * which must receive the same one-time code as the body.
    */
   urlButtonParameter?: string;
+  /** Where the URL button is among the template's buttons; the first when not said. */
+  urlButtonIndex?: number;
+  /** Quick reply buttons, the first buttons of the template; a tap sends its value back. */
+  quickReplyPayloads?: string[];
   /** What the message is for (logs, metrics). */
   purpose: 'OTP' | 'NOTIFICATION';
   /** A file shown in the header of the message (the ticket PDF). The template must have a document header. */
@@ -36,6 +40,11 @@ export interface WhatsAppTextMessage {
   text: string;
 }
 
+/** What the provider gives back for an accepted message, to match its later delivery report. */
+export interface WhatsAppSendResult {
+  providerMessageId: string;
+}
+
 /**
  * Outbound WhatsApp messages (documentation/whatsapp-architecture.md). Business code depends on
  * this interface only; credentials stay inside the provider and never leave the backend.
@@ -45,12 +54,12 @@ export interface WhatsAppTextMessage {
  */
 export interface WhatsAppProvider {
   readonly providerKey: string;
-  sendTemplate(message: WhatsAppTemplateMessage): Promise<void>;
+  sendTemplate(message: WhatsAppTemplateMessage): Promise<WhatsAppSendResult | void>;
   /**
    * Sends a free-text reply inside the customer-care window. Optional: a provider without it
    * cannot answer conversations (the message is logged as SKIPPED).
    */
-  sendText?(message: WhatsAppTextMessage): Promise<void>;
+  sendText?(message: WhatsAppTextMessage): Promise<WhatsAppSendResult | void>;
 }
 
 /** The provider did not accept a message. The text never contains the message content. */

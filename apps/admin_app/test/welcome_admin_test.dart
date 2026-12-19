@@ -1,4 +1,5 @@
 import 'package:admin_app/app/providers.dart';
+import 'package:admin_app/features/welcome/admin_welcome_back.dart';
 import 'package:admin_app/features/welcome/admin_welcome_screen.dart';
 import 'package:admin_app/routing/admin_route_guard.dart';
 import 'package:admin_app/routing/admin_router.dart';
@@ -107,7 +108,7 @@ void main() {
       await app.pump(tester, passWelcome: false);
       expect(find.byType(AdminWelcomeScreen), findsNothing);
       expect(locationOf(tester), isNot(AdminRoutes.welcome));
-      expect(find.byType(AbraWelcomeBackSplash), findsNothing);
+      expect(find.byType(AdminWelcomeBack), findsNothing);
     });
 
     test('signed out, every section leads to the welcome page first', () {
@@ -123,65 +124,87 @@ void main() {
   });
 
   group('welcome back', () {
-    testWidgets('after signing in: the name and today\'s real numbers from '
-        'the dashboard, then the app', (tester) async {
+    Finder inScreen(String text) => find.descendant(
+      of: find.byType(AdminWelcomeBack),
+      matching: find.text(text),
+    );
+
+    Future<TestAdmin> signedIn(
+      WidgetTester tester, {
+      num? bookings,
+      num? kyc,
+      num? sos,
+    }) async {
       final backend = FakeBackend(Persona.superAdmin);
       backend.overrides['GET admin/dashboard'] = (_) =>
-          dashboard(bookings: 42, kyc: 5, sos: 1);
+          dashboard(bookings: bookings, kyc: kyc, sos: sos);
       final app = TestAdmin(backend);
       await app.pump(tester);
       await signInAndPause(tester);
+      return app;
+    }
 
-      final splash = find.byType(AbraWelcomeBackSplash);
-      expect(find.text('Welcome back, Asha Admin'), findsOneWidget);
-      for (final (label, value) in const [
-        ('Bookings today', '42'),
-        ('KYC waiting for review', '5'),
-        ('Open SOS alerts', '1'),
+    testWidgets('after signing in: the name, what needs attention and today\'s '
+        'real numbers, then the app', (tester) async {
+      final app = await signedIn(tester, bookings: 42, kyc: 5, sos: 1);
+
+      expect(
+        find.textContaining(
+          RegExp(r'^Good (morning|afternoon|evening), Asha Admin$'),
+        ),
+        findsOneWidget,
+      );
+      for (final text in const [
+        'Control Room',
+        'Needs your attention',
+        'Open SOS alerts',
+        '1',
+        'KYC waiting for review',
+        '5',
+        'Bookings today',
+        '42',
+        'Open dashboard',
       ]) {
-        expect(
-          find.descendant(of: splash, matching: find.text(label)),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: splash, matching: find.text(value)),
-          findsOneWidget,
-        );
+        expect(inScreen(text), findsOneWidget, reason: text);
       }
+      expect(inScreen('All clear'), findsNothing);
       final asked = app.adapter.requests.where(
         (r) => r.path == 'admin/dashboard',
       );
       expect(asked.first.options.queryParameters['range'], 'today');
       await settle(tester);
-      expect(find.byType(AbraWelcomeBackSplash), findsNothing);
+      expect(find.byType(AdminWelcomeBack), findsNothing);
+    });
+
+    testWidgets('nothing waiting says so', (tester) async {
+      await signedIn(tester, bookings: 8, kyc: 0, sos: 0);
+      expect(inScreen('All clear'), findsOneWidget);
+      expect(inScreen('Needs your attention'), findsNothing);
+      expect(inScreen('Open SOS alerts'), findsNothing);
+      await settle(tester);
     });
 
     testWidgets('a number the dashboard does not give is left out', (
       tester,
     ) async {
-      final backend = FakeBackend(Persona.superAdmin);
-      backend.overrides['GET admin/dashboard'] = (_) => dashboard(kyc: 3);
-      final app = TestAdmin(backend);
-      await app.pump(tester);
-      await signInAndPause(tester);
-
-      final splash = find.byType(AbraWelcomeBackSplash);
-      expect(
-        find.descendant(
-          of: splash,
-          matching: find.text('KYC waiting for review'),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: splash, matching: find.text('Bookings today')),
-        findsNothing,
-      );
-      expect(
-        find.descendant(of: splash, matching: find.text('Open SOS alerts')),
-        findsNothing,
-      );
+      await signedIn(tester, kyc: 3);
+      expect(inScreen('KYC waiting for review'), findsOneWidget);
+      expect(inScreen('Bookings today'), findsNothing);
+      expect(inScreen('Open SOS alerts'), findsNothing);
+      expect(inScreen('All clear'), findsNothing);
       await settle(tester);
+    });
+
+    testWidgets('"Open dashboard" closes the screen on the dashboard', (
+      tester,
+    ) async {
+      await signedIn(tester, bookings: 1);
+      await tester.ensureVisible(inScreen('Open dashboard'));
+      await tester.pump();
+      await tester.tap(inScreen('Open dashboard'));
+      await settle(tester);
+      expect(find.byType(AdminWelcomeBack), findsNothing);
+      expect(locationOf(tester), AdminRoutes.dashboard);
     });
   });
 }

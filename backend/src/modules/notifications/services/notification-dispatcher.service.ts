@@ -69,7 +69,11 @@ export class NotificationDispatcher {
   async deliver(
     recipient: Recipient,
     content: NotificationContent,
-    options: { off?: ReadonlySet<DeliveryChannel> } = {},
+    options: {
+      off?: ReadonlySet<DeliveryChannel>;
+      /** Channels on which the person gets a message of their own about the same news. */
+      covered?: ReadonlySet<DeliveryChannel>;
+    } = {},
   ): Promise<boolean> {
     const { notification } = await this.notifications.insertOnce({
       userId: recipient.userId,
@@ -87,6 +91,15 @@ export class NotificationDispatcher {
     const results: NotificationDelivery[] = [];
     for (const channel of DELIVERY_CHANNELS) {
       if (settled.has(channel)) continue;
+      if (options.covered?.has(channel)) {
+        results.push({
+          channel,
+          at: new Date(),
+          status: 'SKIPPED',
+          detail: 'Sent as its own message.',
+        });
+        continue;
+      }
       if (options.off?.has(channel)) {
         // The customer turned this channel off for this kind of message
         results.push({

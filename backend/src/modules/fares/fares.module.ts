@@ -1,6 +1,7 @@
 ﻿import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { CatalogueSharedModule } from '../catalogue-shared/catalogue_shared_manage';
+import { CommissionsModule } from '../commissions/commission_admin_manage';
 import { RbacModule } from '../rbac/rbac.module';
 import {
   FaresClientController,
@@ -17,6 +18,7 @@ import { FARE_MODEL, FaresClientManageService } from './fares_client_manage.serv
     MongooseModule.forFeature([{ name: FARE_MODEL, schema: fareSchema }]),
     RbacModule,
     CatalogueSharedModule,
+    CommissionsModule,
   ],
   controllers: [
     FaresClientExportController,

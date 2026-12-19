@@ -23,13 +23,13 @@
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="admin_app">
+  <meta name="apple-mobile-web-app-title" content="Partner - Abra Travels">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>Abra Travels Bus Owner Portal</title>
+  <title>Partner - Abra Travels</title>
   <link rel="manifest" href="manifest.json">
   <script src="maps_key.js"></script>
   <script>if (window.ABRA_MAPS_KEY) document.write('<script src="https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(window.ABRA_MAPS_KEY) + '"><\/script>');</script>
@@ -37,6 +37,18 @@
 <body>
   <!-- Google Maps, when a key has been given (see documentation/_tools/set_maps_key.py) -->
   <script src="maps_key.js"></script>
+  <!-- A tapped push notification, sent by firebase-messaging-sw.js to a page already open -->
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        const data = event.data || {};
+        if (data.type === 'abra-open-route' && typeof data.route === 'string' && data.route.startsWith('/')) {
+          window.location.hash = data.route;
+        }
+      });
+      navigator.serviceWorker.startMessages();
+    }
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

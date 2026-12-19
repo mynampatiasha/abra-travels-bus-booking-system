@@ -168,18 +168,7 @@ class _AcceptInviteScreenState extends ConsumerState<AcceptInviteScreen> {
                     children: <Widget>[
                       Row(
                         children: <Widget>[
-                          Container(
-                            width: 40,
-                            height: 40,
-                            decoration: const BoxDecoration(
-                              gradient: AbraGradients.brand,
-                              borderRadius: AbraRadius.medium,
-                            ),
-                            child: const Icon(
-                              Icons.directions_bus_outlined,
-                              color: AbraColors.white,
-                            ),
-                          ),
+                          const AbraLogo(size: 40),
                           const SizedBox(width: AbraSpacing.md),
                           Text(
                             'Abra Partner Portal',

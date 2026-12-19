@@ -9,6 +9,7 @@ import { EventRouterModule } from '../notifications/event_router_core';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { RoadRouteService } from '../live-tracking/road_route.service';
 import { RbacModule } from '../rbac/rbac.module';
+import { ApproversModule } from '../approvers/approvers.module';
 import { RealtimeModule } from '../realtime/live_updates_channel';
 import { TRIP_MODEL, tripSchema } from '../trips/schemas/trip.schema';
 import { IncidentsAdminManageController } from './incidents_admin_manage';
@@ -48,6 +49,7 @@ import { TripSharingCoreService } from './trip_sharing_core.service';
     forwardRef(() => EventRouterModule),
     AssistantRegistryModule,
     FeatureFlagsModule,
+    ApproversModule,
   ],
   controllers: [
     SosCustomerController,

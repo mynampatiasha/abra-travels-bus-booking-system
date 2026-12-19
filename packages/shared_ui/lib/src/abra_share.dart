@@ -5,6 +5,8 @@ import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'abra_toast.dart';
+
 /// Opens an address (a `https://wa.me/…` chat or a `mailto:` email) and says
 /// whether something opened it.
 typedef AbraUrlOpener = Future<bool> Function(Uri uri);
@@ -75,7 +77,11 @@ abstract final class AbraShare {
     }
   }
 
-  static void _say(BuildContext context, String message) {
+  static void _say(BuildContext context, String message, AbraToastKind kind) {
+    if (AbraToast.replacesSnackBars) {
+      AbraToast.show(context, kind, message);
+      return;
+    }
     ScaffoldMessenger.maybeOf(context)
       ?..clearSnackBars()
       ..showSnackBar(SnackBar(content: Text(message)));
@@ -91,7 +97,7 @@ abstract final class AbraShare {
         confirmation ??
         AbraLocalizations.of(context).text(AbraStrings.commonShareCopied);
     await Clipboard.setData(ClipboardData(text: text));
-    if (context.mounted) _say(context, said);
+    if (context.mounted) _say(context, said, AbraToastKind.success);
   }
 
   static Future<bool> _open(
@@ -110,7 +116,7 @@ abstract final class AbraShare {
     }
     if (!opened) {
       await Clipboard.setData(ClipboardData(text: message));
-      if (context.mounted) _say(context, fallback);
+      if (context.mounted) _say(context, fallback, AbraToastKind.warning);
     }
     return opened;
   }
@@ -164,6 +170,7 @@ class AbraShareActions extends StatelessWidget {
     this.emailTo,
     this.opener,
     this.compact = false,
+    this.expand = false,
     this.keyPrefix = 'share',
     super.key,
   });
@@ -187,6 +194,9 @@ class AbraShareActions extends StatelessWidget {
   /// Replaces [AbraShare.opener] (an app that has its own launcher).
   final AbraUrlOpener? opener;
   final bool compact;
+
+  /// One row filling the width, each button the same size.
+  final bool expand;
 
   /// Keys of the buttons: `<prefix>-copy`, `<prefix>-whatsapp`, `<prefix>-email`.
   final String keyPrefix;
@@ -235,6 +245,16 @@ class AbraShareActions extends StatelessWidget {
           ),
         ),
     ];
+    if (expand && !compact) {
+      return Row(
+        children: <Widget>[
+          for (final (index, button) in buttons.indexed) ...<Widget>[
+            if (index > 0) const SizedBox(width: AbraSpacing.md),
+            Expanded(child: button),
+          ],
+        ],
+      );
+    }
     return Wrap(
       spacing: AbraSpacing.xs,
       runSpacing: AbraSpacing.xs,

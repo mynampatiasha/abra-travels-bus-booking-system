@@ -26,6 +26,14 @@ export interface MfaChallenge {
   expiresInSeconds: number;
 }
 
+export interface PortalLaunch {
+  email: string;
+  system: string;
+  /** Unique id of this pass; used to make it single-use. */
+  tokenId: string;
+  expiresInSeconds: number;
+}
+
 type SigningKey = CryptoKey | Uint8Array;
 
 interface KeyMaterial {
@@ -36,6 +44,8 @@ interface KeyMaterial {
 
 const ACCESS_TOKEN_TYPE = 'at+jwt';
 const MFA_CHALLENGE_TYPE = 'mfa+jwt';
+const PORTAL_LAUNCH_TYPE = 'portal+jwt';
+const PORTAL_LAUNCH_TTL_SECONDS = 60;
 const CLOCK_TOLERANCE_SECONDS = 5;
 
 function unauthenticated(): ApiException {
@@ -140,6 +150,51 @@ export class AccessTokenService implements OnModuleInit {
         'The verification step has expired. Please sign in again.',
       );
     }
+  }
+
+  /**
+   * A one-minute pass for the Fleet Management system. It names the person by email and the system
+   * it is for. It is not an access token: different type and audience, so it never authenticates
+   * a request to this API, and the Fleet side must have it checked here (and used once).
+   */
+  async issuePortalLaunch(
+    email: string,
+    system: string,
+  ): Promise<{ token: string; expiresInSeconds: number }> {
+    const { algorithm, signingKey } = await this.keys();
+    const expiresInSeconds = PORTAL_LAUNCH_TTL_SECONDS;
+    const token = await new SignJWT({ sys: system })
+      .setProtectedHeader({ alg: algorithm, typ: PORTAL_LAUNCH_TYPE })
+      .setSubject(email)
+      .setJti(randomUUID())
+      .setIssuer(this.config.get('JWT_ISSUER'))
+      .setAudience(this.portalAudience())
+      .setIssuedAt()
+      .setExpirationTime(`${expiresInSeconds}s`)
+      .sign(signingKey);
+    return { token, expiresInSeconds };
+  }
+
+  /** Throws UNAUTHENTICATED for an expired, malformed or foreign pass. */
+  async verifyPortalLaunch(token: string): Promise<PortalLaunch> {
+    try {
+      const payload = await this.verifyToken(token, PORTAL_LAUNCH_TYPE, this.portalAudience());
+      if (!payload.sub || !payload.jti || !payload.exp || typeof payload.sys !== 'string') {
+        throw unauthenticated();
+      }
+      return {
+        email: payload.sub,
+        system: payload.sys,
+        tokenId: payload.jti,
+        expiresInSeconds: Math.max(1, payload.exp - Math.floor(Date.now() / 1000)),
+      };
+    } catch {
+      throw unauthenticated();
+    }
+  }
+
+  private portalAudience(): string {
+    return `${this.config.get('JWT_AUDIENCE')}:portal`;
   }
 
   private mfaAudience(): string {

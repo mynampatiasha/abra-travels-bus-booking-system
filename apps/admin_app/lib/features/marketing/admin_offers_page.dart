@@ -1,9 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/browser_files.dart';
@@ -26,6 +29,10 @@ class _AdminOffersPageState extends ConsumerState<AdminOffersPage>
   final _searchController = TextEditingController();
   String _selectedStatus = 'ALL';
   String _selectedFunder = 'ALL';
+  String _selectedScope = 'ALL';
+  String _selectedDiscountType = 'ALL';
+  DateTime? _validFrom;
+  DateTime? _validTo;
   String _search = '';
 
   @override
@@ -41,12 +48,25 @@ class _AdminOffersPageState extends ConsumerState<AdminOffersPage>
     super.dispose();
   }
 
+  bool get _hasFilters =>
+      _search.trim().isNotEmpty ||
+      _selectedStatus != 'ALL' ||
+      _selectedFunder != 'ALL' ||
+      _selectedScope != 'ALL' ||
+      _selectedDiscountType != 'ALL' ||
+      _validFrom != null ||
+      _validTo != null;
+
   void _clearFilters() {
     setState(() {
       _searchController.clear();
       _search = '';
       _selectedStatus = 'ALL';
       _selectedFunder = 'ALL';
+      _selectedScope = 'ALL';
+      _selectedDiscountType = 'ALL';
+      _validFrom = null;
+      _validTo = null;
     });
   }
 
@@ -61,31 +81,8 @@ class _AdminOffersPageState extends ConsumerState<AdminOffersPage>
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Header Row
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: _export,
-                  icon: const Icon(Icons.download, size: 16),
-                  label: const Text('Export CSV'),
-                ),
-                const SizedBox(width: AbraSpacing.sm),
-                ElevatedButton.icon(
-                  onPressed: _newOffer,
-                  icon: const Icon(Icons.add, size: 16),
-                  label: const Text('New offer'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AbraColors.blue,
-                    foregroundColor: Colors.white,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-
             // Tabs Header
             Container(
               decoration: BoxDecoration(
@@ -106,7 +103,7 @@ class _AdminOffersPageState extends ConsumerState<AdminOffersPage>
                 ],
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
 
             // Tab View Content: as tall as it needs, so the page scrolls
             AnimatedBuilder(
@@ -129,143 +126,186 @@ class _AdminOffersPageState extends ConsumerState<AdminOffersPage>
 
   Widget _buildAllOffersTab(Color surfaceColor, Color borderColor, bool isDark) {
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const WelcomeOfferSection(),
-        const SizedBox(height: AbraSpacing.md),
-        // Filter Bar Card
-        Container(
-          padding: const EdgeInsets.all(AbraSpacing.md),
-          decoration: BoxDecoration(
-            color: surfaceColor,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: borderColor),
-          ),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 250,
-                child: TextField(
-                  controller: _searchController,
-                  onChanged: (value) => setState(() => _search = value),
-                  decoration: InputDecoration(
-                    hintText: 'Search code, description...',
-                    prefixIcon: const Icon(Icons.search, size: 18),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              DropdownButton<String>(
-                value: _selectedStatus,
-                underline: const SizedBox(),
-                items: const [
-                  DropdownMenuItem(value: 'ALL', child: Text('All statuses')),
-                  DropdownMenuItem(value: 'ACTIVE', child: Text('Active')),
-                  DropdownMenuItem(value: 'SCHEDULED', child: Text('Scheduled')),
-                  DropdownMenuItem(value: 'EXPIRED', child: Text('Expired')),
-                  DropdownMenuItem(value: 'PAUSED', child: Text('Paused')),
-                ],
-                onChanged: (val) {
-                  if (val != null) setState(() => _selectedStatus = val);
-                },
-              ),
-              const SizedBox(width: 12),
-              DropdownButton<String>(
-                value: _selectedFunder,
-                underline: const SizedBox(),
-                items: const [
-                  DropdownMenuItem(value: 'ALL', child: Text('All funders')),
-                  DropdownMenuItem(value: 'PLATFORM', child: Text('Platform')),
-                  DropdownMenuItem(value: 'OPERATOR', child: Text('Operator')),
-                ],
-                onChanged: (val) {
-                  if (val != null) setState(() => _selectedFunder = val);
-                },
-              ),
-              const Spacer(),
-              TextButton.icon(
-                onPressed: _clearFilters,
-                icon: const Icon(Icons.clear, size: 14),
-                label: const Text('Clear'),
-              ),
+        AbraFilterBar(
+          filters: [
+            AbraFilterSearch(
+              controller: _searchController,
+              hint: 'Search code, title or description…',
+              onChanged: (value) => setState(() => _search = value),
+            ),
+            AbraFilterDate(
+              label: 'Valid from',
+              value: _validFrom,
+              onChanged: (day) => setState(() => _validFrom = day),
+            ),
+            AbraFilterDate(
+              label: 'Valid to',
+              value: _validTo,
+              onChanged: (day) => setState(() => _validTo = day),
+            ),
+            AbraFilterDropdown<String>(
+              label: 'Status',
+              value: _selectedStatus == 'ALL' ? '' : _selectedStatus,
+              width: 160,
+              items: const <String?, String>{
+                '': 'All statuses',
+                'ACTIVE': 'Active',
+                'SCHEDULED': 'Scheduled',
+                'EXPIRED': 'Expired',
+                'PAUSED': 'Paused',
+              },
+              onChanged: (val) => setState(() => _selectedStatus = (val == null || val.isEmpty) ? 'ALL' : val),
+            ),
+            AbraFilterDropdown<String>(
+              label: 'Funder',
+              value: _selectedFunder == 'ALL' ? '' : _selectedFunder,
+              width: 150,
+              items: const <String?, String>{
+                '': 'All funders',
+                'PLATFORM': 'Platform',
+                'OPERATOR': 'Operator',
+              },
+              onChanged: (val) => setState(() => _selectedFunder = (val == null || val.isEmpty) ? 'ALL' : val),
+            ),
+            AbraFilterDropdown<String>(
+              label: 'Scope',
+              value: _selectedScope == 'ALL' ? '' : _selectedScope,
+              width: 165,
+              items: const <String?, String>{
+                '': 'All scopes',
+                'FIRST_BOOKING': 'First booking only',
+                'ALL_BOOKINGS': 'All bookings',
+              },
+              onChanged: (val) => setState(() => _selectedScope = (val == null || val.isEmpty) ? 'ALL' : val),
+            ),
+            AbraFilterDropdown<String>(
+              label: 'Discount type',
+              value: _selectedDiscountType == 'ALL' ? '' : _selectedDiscountType,
+              width: 165,
+              items: const <String?, String>{
+                '': 'All types',
+                'PERCENT': 'Percent',
+                'FLAT': 'Flat amount',
+              },
+              onChanged: (val) => setState(() => _selectedDiscountType = (val == null || val.isEmpty) ? 'ALL' : val),
+            ),
+          ],
+          onClear: _hasFilters ? _clearFilters : null,
+          actions: [
+            AbraBarButton.export(
+              key: const Key('offersExportExcel'),
+              onPressed: _export,
+            ),
+            AbraBarButton.create(
+              label: 'New offer',
+              onPressed: _newOffer,
+            ),
+          ],
+          chips: AbraFilterChips(
+            chips: [
+              if (_search.trim().isNotEmpty) AbraFilterChipData('Search', _search.trim()),
+              if (_validFrom != null) AbraFilterChipData('Valid from', AbraListPageStyle.date(_validFrom!)),
+              if (_validTo != null) AbraFilterChipData('Valid to', AbraListPageStyle.date(_validTo!)),
+              if (_selectedStatus != 'ALL') AbraFilterChipData('Status', _selectedStatus),
+              if (_selectedFunder != 'ALL') AbraFilterChipData('Funder', _selectedFunder),
+              if (_selectedScope != 'ALL')
+                AbraFilterChipData('Scope', _selectedScope == 'FIRST_BOOKING' ? 'First booking only' : 'All bookings'),
+              if (_selectedDiscountType != 'ALL')
+                AbraFilterChipData('Discount type', _selectedDiscountType == 'PERCENT' ? 'Percent' : 'Flat amount'),
             ],
           ),
         ),
         const SizedBox(height: 16),
+        const WelcomeOfferSection(),
+        const SizedBox(height: 16),
 
-        // Offers Table Card
-        Container(
-            width: double.infinity,
-            constraints: const BoxConstraints(minHeight: 240),
-            decoration: BoxDecoration(
-              color: surfaceColor,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: borderColor),
+        // Full-width square table
+        AbraTableFrame(
+          child: ref.watch(adminCouponsProvider).when(
+            loading: () => const Padding(
+              padding: EdgeInsets.all(48),
+              child: Center(child: CircularProgressIndicator()),
             ),
-            child: ref.watch(adminCouponsProvider).when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (error, _) => Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Text('The offers could not be loaded.', style: TextStyle(fontWeight: FontWeight.w700)),
-                    const SizedBox(height: AbraSpacing.sm),
-                    TextButton(
-                      onPressed: () => ref.invalidate(adminCouponsProvider),
-                      child: const Text('Try again'),
-                    ),
-                  ],
-                ),
+            error: (error, _) => Padding(
+              padding: const EdgeInsets.all(32),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Text('The offers could not be loaded.', style: TextStyle(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: AbraSpacing.sm),
+                  TextButton(
+                    onPressed: () => ref.invalidate(adminCouponsProvider),
+                    child: const Text('Try again'),
+                  ),
+                ],
               ),
-              data: (all) {
-                final now = DateTime.now();
-                final rows = filterCoupons(
-                  all,
-                  search: _search,
-                  status: _selectedStatus,
-                  funder: _selectedFunder,
-                  now: now,
-                );
-                if (rows.isEmpty) {
-                  return Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.local_offer_outlined, size: 48, color: AbraColors.textDisabled),
-                        const SizedBox(height: AbraSpacing.md),
-                        Text(
-                          all.isEmpty ? 'No offers yet. Press New offer.' : 'No offer matches these filters.',
-                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
-                        ),
-                      ],
-                    ),
-                  );
+            ),
+            data: (all) {
+              final now = DateTime.now();
+              final rows = filterCoupons(
+                all,
+                search: _search,
+                status: _selectedStatus,
+                funder: _selectedFunder,
+                now: now,
+              ).where((c) {
+                if (_selectedScope == 'FIRST_BOOKING' && !c.newUsersOnly) return false;
+                if (_selectedScope == 'ALL_BOOKINGS' && c.newUsersOnly) return false;
+                if (_selectedDiscountType != 'ALL' && c.discountType != _selectedDiscountType) return false;
+                if (_validFrom != null) {
+                  final fromDay = DateTime(_validFrom!.year, _validFrom!.month, _validFrom!.day);
+                  if (c.endsAt.toLocal().isBefore(fromDay)) return false;
                 }
-                return SingleChildScrollView(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: DataTable(
-                      showCheckboxColumn: false,
-                      headingRowColor: WidgetStatePropertyAll(
-                        isDark ? const Color(0xFF102030) : const Color(0xFFF8FAFB),
+                if (_validTo != null) {
+                  final toEnd = DateTime(_validTo!.year, _validTo!.month, _validTo!.day, 23, 59, 59);
+                  if (c.startsAt.toLocal().isAfter(toEnd)) return false;
+                }
+                return true;
+              }).toList();
+              if (rows.isEmpty) {
+                return Padding(
+                  padding: const EdgeInsets.all(AbraSpacing.xxl),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.local_offer_outlined, size: 48, color: AbraColors.textDisabled),
+                      const SizedBox(height: AbraSpacing.md),
+                      Text(
+                        all.isEmpty ? 'No offers yet. Press New offer.' : 'No offer matches these filters.',
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
                       ),
-                      columns: const <DataColumn>[
-                        DataColumn(label: Text('Code', style: TextStyle(fontWeight: FontWeight.w700))),
-                        DataColumn(label: Text('Discount', style: TextStyle(fontWeight: FontWeight.w700))),
-                        DataColumn(label: Text('Scope & Funder', style: TextStyle(fontWeight: FontWeight.w700))),
-                        DataColumn(label: Text('Per user', style: TextStyle(fontWeight: FontWeight.w700))),
-                        DataColumn(label: Text('Usage / Limit', style: TextStyle(fontWeight: FontWeight.w700))),
-                        DataColumn(label: Text('Valid dates', style: TextStyle(fontWeight: FontWeight.w700))),
-                        DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.w700))),
-                        DataColumn(label: Text('Actions', style: TextStyle(fontWeight: FontWeight.w700))),
-                      ],
-                      rows: <DataRow>[for (final c in rows) _row(c, now)],
-                    ),
+                    ],
                   ),
                 );
-              },
-            ),
+              }
+              return LayoutBuilder(
+                builder: (context, box) => SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: box.maxWidth),
+                    child: AbraGridTable(
+                      table: DataTable(
+                        showCheckboxColumn: false,
+                        columns: const <DataColumn>[
+                          DataColumn(label: Text('Code')),
+                          DataColumn(label: Text('Discount')),
+                          DataColumn(label: Text('Scope & Funder')),
+                          DataColumn(label: Text('Per user'), numeric: true),
+                          DataColumn(label: Text('Usage / Limit')),
+                          DataColumn(label: Text('Valid dates')),
+                          DataColumn(label: Text('Status')),
+                          DataColumn(label: Text('Actions')),
+                        ],
+                        rows: <DataRow>[for (final c in rows) _row(c, now)],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
         ),
       ],
     );
@@ -317,16 +357,21 @@ class _AdminOffersPageState extends ConsumerState<AdminOffersPage>
   }
 
   Future<void> _setStatus(CouponRecord c, String status) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       await ref.read(appDependenciesProvider).apiClient.patch(
         'admin/coupons/${c.id}/status',
         body: <String, Object?>{'status': status},
       );
       ref.invalidate(adminCouponsProvider);
-      messenger.showSnackBar(SnackBar(content: Text(status == 'PAUSED' ? '${c.code} is paused.' : '${c.code} is active again.')));
+      messenger.success(
+        status == 'PAUSED' ? '${c.code} is paused.' : '${c.code} is active again.',
+      );
     } on Object {
-      messenger.showSnackBar(const SnackBar(content: Text('The change could not be saved. Please try again.')));
+      messenger.error(
+        'The change could not be saved.',
+        message: 'Please try again.',
+      );
     }
   }
 
@@ -338,7 +383,7 @@ class _AdminOffersPageState extends ConsumerState<AdminOffersPage>
   Future<void> _usage(CouponRecord c) => showDialog<void>(context: context, builder: (_) => _UsageDialog(coupon: c));
 
   Future<void> _delete(CouponRecord c) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     final sure = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
@@ -355,14 +400,17 @@ class _AdminOffersPageState extends ConsumerState<AdminOffersPage>
     try {
       await ref.read(appDependenciesProvider).apiClient.delete('admin/coupons/${c.id}');
       ref.invalidate(adminCouponsProvider);
-      messenger.showSnackBar(SnackBar(content: Text('${c.code} is deleted.')));
+      messenger.success('${c.code} is deleted.');
     } on Object {
-      messenger.showSnackBar(const SnackBar(content: Text('It could not be deleted. A coupon that was used can only be paused.')));
+      messenger.error(
+        'It could not be deleted.',
+        message: 'A coupon that was used can only be paused.',
+      );
     }
   }
 
   Future<void> _export() async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       final query = <String, String>{
         if (_search.trim().isNotEmpty) 'search': _search.trim(),
@@ -372,10 +420,16 @@ class _AdminOffersPageState extends ConsumerState<AdminOffersPage>
         'format': 'csv',
       };
       final bytes = await ref.read(appDependenciesProvider).apiClient.getBytes('admin/coupons/export?${Uri(queryParameters: query).query}');
-      final stamp = DateTime.now().toIso8601String().substring(0, 10);
-      downloadBytesFile('coupons-$stamp.csv', bytes, mimeType: 'text/csv');
+      downloadBytesFile(
+        AbraExcel.fileName('coupons'),
+        AbraExcel.fromCsv(utf8.decode(bytes, allowMalformed: true)),
+        mimeType: AbraExcel.mimeType,
+      );
     } on Object {
-      messenger.showSnackBar(const SnackBar(content: Text('The file could not be made. Please try again.')));
+      messenger.error(
+        'The file could not be made.',
+        message: 'Please try again.',
+      );
     }
   }
 
@@ -551,9 +605,21 @@ class _NewOfferDialogState extends ConsumerState<_NewOfferDialog> {
                 Expanded(child: _field('Uses per customer', _perCustomer, number: true)),
               ]),
               Row(children: [
-                Expanded(child: _field('Starts (YYYY-MM-DD)', _starts)),
+                Expanded(
+                  child: AbraDatePickerField(
+                    labelText: 'Starts (YYYY-MM-DD)',
+                    controller: _starts,
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
                 const SizedBox(width: 12),
-                Expanded(child: _field('Ends (YYYY-MM-DD)', _ends)),
+                Expanded(
+                  child: AbraDatePickerField(
+                    labelText: 'Ends (YYYY-MM-DD)',
+                    controller: _ends,
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
               ]),
               DropdownButtonFormField<String>(
                 initialValue: _funder,
@@ -708,7 +774,14 @@ class _EditOfferDialogState extends ConsumerState<_EditOfferDialog> {
                 const SizedBox(width: 12),
                 Expanded(child: _field('Uses per customer', _perCustomer, number: true)),
               ]),
-              _field('Ends (YYYY-MM-DD)', _ends),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: AbraDatePickerField(
+                  labelText: 'Ends (YYYY-MM-DD)',
+                  controller: _ends,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
               DropdownButtonFormField<String>(
                 initialValue: _funder,
                 decoration: const InputDecoration(labelText: 'Who pays the discount', border: OutlineInputBorder()),

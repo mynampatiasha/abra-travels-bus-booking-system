@@ -112,7 +112,11 @@ class _RulesCard extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           if (rules.isEmpty)
-            const Text('No special rule: the default applies.'),
+            Text(
+              def['configured'] == true
+                  ? 'No special rule: the default applies.'
+                  : 'No commission rule is set for you yet.',
+            ),
           for (final r in rules)
             ListTile(
               contentPadding: EdgeInsets.zero,
@@ -133,8 +137,11 @@ class _RulesCard extends StatelessWidget {
               contentPadding: EdgeInsets.zero,
               dense: true,
               title: const Text('Default'),
+              // The server sends no value while Abra has not saved a default
               trailing: Text(
-                '${def['commission'] ?? ''}',
+                def['configured'] == true && '${def['commission'] ?? ''}'.isNotEmpty
+                    ? '${def['commission']}'
+                    : 'Not set yet',
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
             ),
@@ -194,8 +201,17 @@ class _CalculatorState extends ConsumerState<_Calculator> {
       setState(() => _result = response.decodeObject((JsonMap json) => json));
     } on Object catch (error) {
       final failure = failureOf(error);
+      final data = widget.data;
+      final def = data['default'];
+      final noRuleAtAll =
+          (data['rules'] is! List || (data['rules']! as List).isEmpty) &&
+          !(def is Map && def['configured'] == true);
       setState(
-        () => _error = failure is ApiFailure && failure.message.isNotEmpty
+        // The server's words for this case are meant for Abra's admins
+        // ("Save the default commission first"), which an operator cannot do.
+        () => _error = noRuleAtAll
+            ? 'Abra Travels has not set a commission for you yet, so the price cannot be worked out here.'
+            : failure is ApiFailure && failure.message.isNotEmpty
             ? failure.message
             : 'The price could not be worked out. Try again.',
       );

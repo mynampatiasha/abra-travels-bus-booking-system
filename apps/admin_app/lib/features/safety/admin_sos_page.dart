@@ -7,6 +7,7 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_permissions/shared_permissions.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/providers.dart';
@@ -29,6 +30,13 @@ final adminSosListProvider = FutureProvider.autoDispose<List<Map<String, dynamic
 const _openStatuses = {'NEW', 'TRIGGERED', 'ACKNOWLEDGED', 'ESCALATED', 'RESPONDING'};
 
 String _idOf(Map<String, dynamic> a) => '${a['id'] ?? a['_id']}';
+
+/// Whether an address part (`/sos/<this>`) names this alert: by its alert number or,
+/// for older links, its id.
+bool _isAlert(Map<String, dynamic> a, String? wanted) {
+  if (wanted == null || wanted.isEmpty) return false;
+  return _idOf(a) == wanted || '${a['alertNumber'] ?? ''}'.toUpperCase() == wanted.toUpperCase();
+}
 String _statusOf(Map<String, dynamic> a) => '${a['status'] ?? 'TRIGGERED'}'.toUpperCase();
 bool _isNew(Map<String, dynamic> a) => const {'NEW', 'TRIGGERED'}.contains(_statusOf(a));
 bool _isOpen(Map<String, dynamic> a) => _openStatuses.contains(_statusOf(a));
@@ -61,13 +69,14 @@ String _statusLabel(String status) => switch (status) {
 
 String _when(Map<String, dynamic> a) {
   final raw = _first(a, ['createdAt', 'reportedAt', 'at'], '');
-  final time = DateTime.tryParse(raw)?.toLocal();
+  final time = DateTime.tryParse(raw);
   if (time == null) return raw.isEmpty ? '-' : raw;
   final minutes = DateTime.now().difference(time).inMinutes;
-  final clock = '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+  // India time, like every other date in the admin app: "7 Dec 2026, 5:38 pm"
+  final clock = formatIndiaTime12(time);
   if (minutes < 1) return '$clock (just now)';
   if (minutes < 60) return '$clock ($minutes min ago)';
-  return '${time.day}/${time.month}/${time.year} $clock';
+  return formatIndiaDayTime(time);
 }
 
 ({double lat, double lng})? _point(Map<String, dynamic> a, String latKey, String lngKey) {
@@ -102,15 +111,28 @@ class _AdminSosPageState extends ConsumerState<AdminSosPage> {
   @override
   void initState() {
     super.initState();
-    _selectedId = widget.initialOpenId;
-    // An alert opened from a notification may already be closed
-    if (widget.initialOpenId?.isNotEmpty ?? false) _filter = _Filter.all;
+    _openFromAddress();
     final nc = ref.read(appDependenciesProvider).notifications;
     _liveSub = nc.liveEvents.listen((event) {
       if ('${event['type']}'.startsWith('sos.')) _refresh();
     });
     // Fallback when the live connection is down
     _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) => _refresh());
+  }
+
+  /// Selects the alert the address names. Runs again when the address changes while this page is
+  /// already open (a notification link), so the page never keeps showing the earlier alert.
+  void _openFromAddress() {
+    _selectedId = widget.initialOpenId;
+    _checkedInitial = false;
+    // An alert opened from a notification may already be closed
+    if (widget.initialOpenId?.isNotEmpty ?? false) _filter = _Filter.all;
+  }
+
+  @override
+  void didUpdateWidget(covariant AdminSosPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialOpenId != widget.initialOpenId) setState(_openFromAddress);
   }
 
   @override
@@ -122,9 +144,9 @@ class _AdminSosPageState extends ConsumerState<AdminSosPage> {
 
   void _refresh() => ref.invalidate(adminSosListProvider);
 
-  void _toast(String message) {
+  void _toast(String message, {required AbraToastKind kind}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    AbraToast.show(context, kind, message);
   }
 
   Future<void> _send(String id, String action, String done, [Map<String, Object?>? body]) async {
@@ -132,9 +154,9 @@ class _AdminSosPageState extends ConsumerState<AdminSosPage> {
     try {
       await ref.read(appDependenciesProvider).apiClient.post('admin/sos/$id/$action', body: body);
       _refresh();
-      _toast(done);
+      _toast(done, kind: AbraToastKind.success);
     } catch (_) {
-      _toast('That did not work. Refresh and try again.');
+      _toast('That did not work. Refresh and try again.', kind: AbraToastKind.error);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -206,7 +228,7 @@ class _AdminSosPageState extends ConsumerState<AdminSosPage> {
         mimeType: type is String ? type : 'application/octet-stream',
       );
     } catch (_) {
-      _toast('The proof file could not be downloaded.');
+      _toast('The proof file could not be downloaded.', kind: AbraToastKind.error);
     }
   }
 
@@ -215,7 +237,7 @@ class _AdminSosPageState extends ConsumerState<AdminSosPage> {
     try {
       opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {}
-    if (!opened) _toast(failed);
+    if (!opened) _toast(failed, kind: AbraToastKind.error);
   }
 
   Future<void> _call(String phone) => _launch(Uri(scheme: 'tel', path: phone), 'Dial $phone from your phone.');
@@ -235,14 +257,14 @@ class _AdminSosPageState extends ConsumerState<AdminSosPage> {
 
     if (!_checkedInitial && async.hasValue && (widget.initialOpenId?.isNotEmpty ?? false)) {
       _checkedInitial = true;
-      if (!alerts.any((a) => _idOf(a) == widget.initialOpenId)) {
+      if (!alerts.any((a) => _isAlert(a, widget.initialOpenId))) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _toast(AbraLocalizations.of(context).text(AbraStrings.stateNoLongerAvailable));
+          if (mounted) _toast(AbraLocalizations.of(context).text(AbraStrings.stateNoLongerAvailable), kind: AbraToastKind.info);
         });
       }
     }
 
-    final selected = shown.where((a) => _idOf(a) == _selectedId).firstOrNull ?? shown.firstOrNull;
+    final selected = shown.where((a) => _isAlert(a, _selectedId)).firstOrNull ?? shown.firstOrNull;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -415,7 +437,7 @@ class _AdminSosPageState extends ConsumerState<AdminSosPage> {
             children: [
               Expanded(
                 child: Text(
-                  '${_who(a)} · ${_first(a, ['alertNumber', 'id', '_id'])}',
+                  '${_who(a)} · ${_first(a, ['alertNumber'], 'SOS alert')}',
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
                 ),
               ),
@@ -478,7 +500,7 @@ class _AdminSosPageState extends ConsumerState<AdminSosPage> {
           _kv('Phone', _first(a, ['contactPhone', 'phone', 'customerPhone'], 'Not on record')),
           _kv('Raised', _when(a)),
           _kv('Problem', _first(a, ['reason', 'note'])),
-          _kv('Trip', _first(a, ['route', 'tripId', 'trip'])),
+          _kv('Trip', [_first(a, ['tripCode'], ''), _first(a, ['route', 'routeName'], '')].where((p) => p.isNotEmpty).join(' · ').ifEmpty('-')),
           _kv('Bus', _first(a, ['busRegistration', 'bus'])),
           _kv('PNR', _first(a, ['pnr'])),
           _kv('Driver', _first(a, ['driverName', 'driver'])),
@@ -681,11 +703,17 @@ class _SosMap extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final centre = person ?? bus!;
+    // Phones: one finger scrolls the page, two fingers move and zoom the map,
+    // so the page is never stuck on the map. Wider screens are unchanged.
+    final phone = MediaQuery.sizeOf(context).width < 600;
     return GoogleMap(
       initialCameraPosition: CameraPosition(target: LatLng(centre.lat, centre.lng), zoom: 13),
-      gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-        Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new),
-      },
+      gestureRecognizers: phone
+          ? const <Factory<OneSequenceGestureRecognizer>>{}
+          : <Factory<OneSequenceGestureRecognizer>>{
+              Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new),
+            },
+      webGestureHandling: phone ? WebGestureHandling.cooperative : null,
       markers: <Marker>{
         if (person != null)
           Marker(
@@ -768,4 +796,8 @@ class _StatusPill extends StatelessWidget {
       child: Text(_statusLabel(status), style: TextStyle(color: foreground, fontSize: 11, fontWeight: FontWeight.w700)),
     );
   }
+}
+
+extension on String {
+  String ifEmpty(String other) => isEmpty ? other : this;
 }

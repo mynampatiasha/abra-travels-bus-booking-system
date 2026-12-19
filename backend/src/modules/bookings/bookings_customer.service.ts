@@ -9,6 +9,7 @@ import { CouponsService } from '../coupons/coupons.service';
 import { CommissionService, shownSeatFare } from '../commissions/commission_admin_manage.service';
 import { computeFare, DEFAULT_FEE_RATES, type FeeRates } from './booking_pricing';
 import { overTripIds } from '../trips/trip_over';
+import { ladiesOnlySeats, placeSeats } from '../inventory/seat_locks_customer.service';
 
 /*
  * A booking for held seats (documentation/state-machines.md section 3). The customer sends the hold
@@ -304,8 +305,24 @@ export class BookingsCustomerService {
       throw new ApiException('SEAT_LOCK_EXPIRED', 'Your seat hold ran out. Please choose your seats again.');
     }
     const trip = await this.connection
-      .collection<{ departureAt?: Date; operatorId?: Types.ObjectId; routeId?: Types.ObjectId; bus?: { busTypeKey?: string } }>('trips')
-      .findOne({ _id: group.tripId }, { projection: { departureAt: 1, operatorId: 1, routeId: 1, 'bus.busTypeKey': 1 } });
+      .collection<{ departureAt?: Date; operatorId?: Types.ObjectId; routeId?: Types.ObjectId; bus?: { busTypeKey?: string; berthType?: string } }>('trips')
+      .findOne(
+        { _id: group.tripId },
+        { projection: { departureAt: 1, operatorId: 1, routeId: 1, 'bus.busTypeKey': 1, 'bus.berthType': 1 } },
+      );
+    // The app says so too, but the rule is decided here: beside a woman, only a woman
+    const allSeats = await this.connection.collection('seat_inventory').find({ tripId: group.tripId }).toArray();
+    const ladies = await ladiesOnlySeats(
+      this.connection,
+      group.tripId,
+      placeSeats(allSeats as unknown as Parameters<typeof placeSeats>[0], trip?.bus?.berthType ?? 'SEATER'),
+    );
+    const refused = input.passengers.find((p) => ladies.has(p.seatId) && p.gender !== 'FEMALE');
+    if (refused) {
+      throw new ApiException('VALIDATION_FAILED', `Seat ${refused.seatId} is for women only. Please choose another seat.`, {
+        seatId: refused.seatId,
+      });
+    }
     // Each seat costs the operator's fare plus Abra's commission, the same figure the seat map shows
     const rate = await this.commission.seatRate({
       operatorId: trip?.operatorId?.toHexString(),

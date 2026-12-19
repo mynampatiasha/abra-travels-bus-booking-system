@@ -10,6 +10,7 @@ import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
+import '../../shell/portal_refresh_provider.dart';
 import '../../core/async_value_view.dart';
 import '../../core/failure_text.dart';
 import '../auth/sign_in_screen.dart' show showClientLoginMethods;
@@ -359,6 +360,21 @@ class _ProfileCardState extends ConsumerState<_ProfileCard>
       TextEditingController(text: '${widget.company[key] ?? ''}');
 
   @override
+  void didUpdateWidget(_ProfileCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    for (final (controller, key) in <(TextEditingController, String)>[
+      (_name, 'companyName'),
+      (_owner, 'ownerName'),
+      (_email, 'email'),
+      (_phone, 'supportPhone'),
+      (_city, 'city'),
+      (_gstin, 'gstin'),
+    ]) {
+      followServerValue(controller, oldWidget.company[key], widget.company[key]);
+    }
+  }
+
+  @override
   void dispose() {
     for (final controller in <TextEditingController>[
       _name,
@@ -486,6 +502,15 @@ class _BankCardState extends ConsumerState<_BankCard>
   JsonMap? get _bank => widget.company['bank'] is Map
       ? asJsonMap(widget.company['bank'] as Map)
       : null;
+
+  @override
+  void didUpdateWidget(_BankCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final old = oldWidget.company['bank'];
+    final before = old is Map ? old : const <String, Object?>{};
+    followServerValue(_holder, before['holderName'], _bank?['holderName']);
+    followServerValue(_ifsc, before['ifsc'], _bank?['ifsc']);
+  }
 
   @override
   void dispose() {

@@ -95,6 +95,7 @@ abstract final class BannerLabels {
     'NAVY_BLUE': AdminStrings.bnColourNavyBlue,
     'BLUE_SKY': AdminStrings.bnColourBlueSky,
     'GREEN_NAVY': AdminStrings.bnColourGreenNavy,
+    'NONE': AdminStrings.bnColourNone,
   };
 
   /// What the "Opens" selector offers: only what the customer app can open.

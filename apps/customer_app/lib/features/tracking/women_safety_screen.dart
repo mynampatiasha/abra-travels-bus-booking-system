@@ -11,13 +11,16 @@ import '../../core/ui/adaptive_sheet.dart';
 import '../../core/ui/tonal_button.dart';
 import '../../l10n/customer_strings.dart';
 import '../../routing/app_routes.dart';
+import '../booking/controllers/ticket_actions.dart';
 import '../booking/controllers/url_launcher_provider.dart';
 import 'controllers/safety_controllers.dart';
 import 'models/tracking_models.dart';
 import 'relation_label.dart';
 import 'repositories/tracking_repositories.dart';
 import 'sos_position.dart';
+import 'trip_sharing_screen.dart' show tripHasEnded;
 import 'widgets/sos_hold_button.dart';
+import '../../routing/booking_reference.dart';
 
 /// The numbers to call in an emergency: label key and the number to dial.
 const List<(String labelKey, String number, String display)> helplines =
@@ -164,6 +167,8 @@ class _Idle extends ConsumerWidget {
     final l10n = AbraLocalizations.of(context);
     final textTheme = Theme.of(context).textTheme;
     final contacts = ref.watch(emergencyContactsProvider);
+    // After the bus has arrived the trip's SOS is off; helplines stay below
+    final ended = tripHasEnded(ref.watch(ticketProvider(bookingId)).value);
     // The saved emergency contacts, from the server.
     Future<void> refresh() =>
         ref.refreshPage(context, [emergencyContactsProvider]);
@@ -219,13 +224,32 @@ class _Idle extends ConsumerWidget {
                 AbraCard(
                   child: Column(
                     children: <Widget>[
-                      Text(
+                      if (!ended)
+                        Text(
                         l10n.text(CustomerStrings.sosIntro),
                         textAlign: TextAlign.center,
                         style: textTheme.bodyLarge,
                       ),
                       const SizedBox(height: AbraSpacing.lg),
-                      sending
+                      ended
+                          ? Column(
+                              key: const Key('sos-trip-ended'),
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                Text(
+                                  l10n.text(CustomerStrings.sosTripEnded),
+                                  textAlign: TextAlign.center,
+                                  style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                                ),
+                                const SizedBox(height: AbraSpacing.md),
+                                _RedButton(
+                                  label: l10n.text(CustomerStrings.sosCall112),
+                                  icon: Icons.call_rounded,
+                                  onPressed: () => _dial(ref, '112'),
+                                ),
+                              ],
+                            )
+                          : sending
                           ? const SizedBox.square(
                               dimension: 176,
                               child: Center(
@@ -249,7 +273,8 @@ class _Idle extends ConsumerWidget {
                               ),
                             ),
                       const SizedBox(height: AbraSpacing.lg),
-                      Text(
+                      if (!ended)
+                        Text(
                         l10n.text(CustomerStrings.sosNote),
                         textAlign: TextAlign.center,
                         style: textTheme.bodySmall,
@@ -324,7 +349,7 @@ class _Idle extends ConsumerWidget {
                   label: l10n.text(CustomerStrings.sosShareLocation),
                   icon: Icons.share_location_rounded,
                   expand: true,
-                  onPressed: () => context.push(AppRoutes.myTripShare(bookingId)),
+                  onPressed: () => context.push(AppRoutes.myTripShare(currentBookingAddressPart(context, bookingId))),
                 ),
                 const SizedBox(height: AbraSpacing.md),
                 AbraCard(

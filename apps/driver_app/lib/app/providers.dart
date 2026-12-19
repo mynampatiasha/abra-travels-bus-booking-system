@@ -84,7 +84,7 @@ final driverSessionProvider = Provider<AuthSessionManager>((ref) {
     api: AuthApi(
       client,
       clientType: config.clientType,
-      deviceName: 'Driver app',
+      deviceName: 'Captain app',
     ),
     client: client,
     tokenStore: AuthTokenStore(ref.watch(driverSecureStoreProvider)),

@@ -4,8 +4,10 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_permissions/shared_permissions.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
+import '../../core/widgets/portal_filter_bar.dart';
 import '../../l10n/portal_strings.dart';
 import '../../routing/portal_routes.dart';
 
@@ -118,8 +120,36 @@ class ClientCampaignsScreen extends ConsumerStatefulWidget {
 }
 
 class _ClientCampaignsScreenState extends ConsumerState<ClientCampaignsScreen> {
+  final _searchCtrl = TextEditingController();
   CampaignTab _tab = CampaignTab.all;
+  String _fundedByFilter = 'ALL';
+  String _discountTypeFilter = 'ALL';
+  DateTime? _validFrom;
+  DateTime? _validTo;
   String? _busyId;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  bool get _hasFilters =>
+      _searchCtrl.text.trim().isNotEmpty ||
+      _fundedByFilter != 'ALL' ||
+      _discountTypeFilter != 'ALL' ||
+      _validFrom != null ||
+      _validTo != null;
+
+  void _clearFilters() {
+    setState(() {
+      _searchCtrl.clear();
+      _fundedByFilter = 'ALL';
+      _discountTypeFilter = 'ALL';
+      _validFrom = null;
+      _validTo = null;
+    });
+  }
 
   String _formatDate(DateTime dt) {
     final local = dt.toLocal();
@@ -141,15 +171,42 @@ class _ClientCampaignsScreenState extends ConsumerState<ClientCampaignsScreen> {
   }
 
   List<OperatorCampaign> _filtered(List<OperatorCampaign> all) {
-    return switch (_tab) {
-      CampaignTab.all => all,
-      CampaignTab.active =>
-        all.where((c) => c.state == 'ACTIVE').toList(growable: false),
-      CampaignTab.onHold =>
-        all.where((c) => c.state == 'ON_HOLD').toList(growable: false),
-      CampaignTab.expired =>
-        all.where((c) => c.state == 'EXPIRED').toList(growable: false),
-    };
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final fromDay = _validFrom == null
+        ? null
+        : DateTime(_validFrom!.year, _validFrom!.month, _validFrom!.day);
+    final toDay = _validTo == null
+        ? null
+        : DateTime(_validTo!.year, _validTo!.month, _validTo!.day);
+    return all.where((c) {
+      final matchesTab = switch (_tab) {
+        CampaignTab.all => true,
+        CampaignTab.active => c.state == 'ACTIVE',
+        CampaignTab.onHold => c.state == 'ON_HOLD',
+        CampaignTab.expired => c.state == 'EXPIRED',
+      };
+      if (!matchesTab) return false;
+      if (_fundedByFilter != 'ALL' && c.fundedBy != _fundedByFilter) {
+        return false;
+      }
+      if (_discountTypeFilter != 'ALL' &&
+          c.discountType != _discountTypeFilter) {
+        return false;
+      }
+      if (fromDay != null || toDay != null) {
+        final local = c.endsAt.toLocal();
+        final endDay = DateTime(local.year, local.month, local.day);
+        if (fromDay != null && endDay.isBefore(fromDay)) return false;
+        if (toDay != null && endDay.isAfter(toDay)) return false;
+      }
+      if (q.isNotEmpty) {
+        final hay =
+            '${c.code} ${c.title} ${c.description ?? ''} ${c.routeNames.join(' ')}'
+                .toLowerCase();
+        if (!hay.contains(q)) return false;
+      }
+      return true;
+    }).toList(growable: false);
   }
 
   Future<void> _toggleStatus(OperatorCampaign campaign) async {
@@ -163,17 +220,12 @@ class _ClientCampaignsScreenState extends ConsumerState<ClientCampaignsScreen> {
           );
       if (!mounted) return;
       ref.invalidate(clientCampaignsProvider);
-      ScaffoldMessenger.of(context)
-        ..clearSnackBars()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              nextStatus == 'PAUSED'
-                  ? l10n.text(PortalStrings.campaignsPausedToast)
-                  : l10n.text(PortalStrings.campaignsResumedToast),
-            ),
-          ),
-        );
+      AbraToast.success(
+        context,
+        nextStatus == 'PAUSED'
+            ? l10n.text(PortalStrings.campaignsPausedToast)
+            : l10n.text(PortalStrings.campaignsResumedToast),
+      );
     } finally {
       if (mounted) setState(() => _busyId = null);
     }
@@ -186,77 +238,138 @@ class _ClientCampaignsScreenState extends ConsumerState<ClientCampaignsScreen> {
     final canToggle = access.can(PermissionKeys.offersRequest);
     final state = ref.watch(clientCampaignsProvider);
 
+    final search = _searchCtrl.text.trim();
+    const fundedLabels = <String, String>{
+      'OPERATOR': 'Operator funded',
+      'ABRA': 'Abra funded',
+    };
+    const typeLabels = <String, String>{
+      'FLAT': 'Flat (₹)',
+      'PERCENT': 'Percent (%)',
+    };
+    final pagePadding = PortalListLayout.padding(context);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AbraSpacing.md,
-            AbraSpacing.md,
-            AbraSpacing.md,
+          padding: EdgeInsets.fromLTRB(
+            pagePadding.left,
+            pagePadding.top,
+            pagePadding.right,
             AbraSpacing.sm,
           ),
-          child: Wrap(
-            spacing: AbraSpacing.md,
-            runSpacing: AbraSpacing.sm,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    l10n.text(PortalStrings.campaignsTitle),
-                    style: Theme.of(context).textTheme.headlineSmall,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    l10n.text(PortalStrings.campaignsSubtitle),
-                    style: Theme.of(context)
-                        .textTheme
-                        .bodyMedium
-                        ?.copyWith(color: AbraColors.textSecondary),
-                  ),
-                ],
+          // The API returns the full unpaged list of campaigns, so search,
+          // valid dates, funded by and discount type filter the whole set.
+          child: PortalFilterBar(
+            searchWidth: 220,
+            search: TextField(
+              controller: _searchCtrl,
+              decoration: portalSearchDecoration(
+                hint: 'Search code, title or route',
+                onClear: search.isEmpty
+                    ? null
+                    : () => setState(() => _searchCtrl.clear()),
               ),
+              onChanged: (_) => setState(() {}),
+            ),
+            filters: [
+              ...portalDateRangeFilters(
+                context: context,
+                from: _validFrom,
+                to: _validTo,
+                fromLabel: 'Valid from',
+                toLabel: 'Valid to',
+                onChanged: (range) => setState(() {
+                  _validFrom = range.start;
+                  _validTo = range.end;
+                }),
+              ),
+              PortalFilter(
+                width: 150,
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey('campaigns-funded-$_fundedByFilter'),
+                  isExpanded: true,
+                  initialValue: _fundedByFilter,
+                  decoration: portalFilterDecoration(label: 'Funded by'),
+                  items: const [
+                    DropdownMenuItem(value: 'ALL', child: Text('All')),
+                    DropdownMenuItem(value: 'OPERATOR', child: Text('Operator funded')),
+                    DropdownMenuItem(value: 'ABRA', child: Text('Abra funded')),
+                  ],
+                  onChanged: (v) => setState(() => _fundedByFilter = v ?? 'ALL'),
+                ),
+              ),
+              PortalFilter(
+                width: 145,
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey('campaigns-type-$_discountTypeFilter'),
+                  isExpanded: true,
+                  initialValue: _discountTypeFilter,
+                  decoration: portalFilterDecoration(label: 'Discount type'),
+                  items: const [
+                    DropdownMenuItem(value: 'ALL', child: Text('All')),
+                    DropdownMenuItem(value: 'FLAT', child: Text('Flat (₹)')),
+                    DropdownMenuItem(value: 'PERCENT', child: Text('Percent (%)')),
+                  ],
+                  onChanged: (v) => setState(() => _discountTypeFilter = v ?? 'ALL'),
+                ),
+              ),
+            ],
+            onClear: _hasFilters ? _clearFilters : null,
+            actions: [
               if (canToggle)
-                ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 48),
-                  child: FilledButton.icon(
-                    onPressed: () => context.go(PortalRoutes.offers),
-                    icon: const Icon(Icons.add),
-                    label: Text(l10n.text(PortalStrings.campaignsRequestNew)),
+                FilledButton.icon(
+                  onPressed: () => context.go(PortalRoutes.offers),
+                  icon: const Icon(Icons.add),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 44),
                   ),
+                  label: Text(l10n.text(PortalStrings.campaignsRequestNew)),
                 ),
             ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AbraSpacing.md),
-          child: Wrap(
-            spacing: AbraSpacing.xs,
-            runSpacing: AbraSpacing.xs,
-            children: [
-              for (final entry in [
-                (CampaignTab.all, l10n.text(PortalStrings.campaignsTabAll)),
-                (
-                  CampaignTab.active,
-                  l10n.text(PortalStrings.campaignsTabActive),
+            bottom: Wrap(
+              spacing: AbraSpacing.xs,
+              runSpacing: AbraSpacing.xs,
+              children: [
+                for (final entry in [
+                  (CampaignTab.all, l10n.text(PortalStrings.campaignsTabAll)),
+                  (
+                    CampaignTab.active,
+                    l10n.text(PortalStrings.campaignsTabActive),
+                  ),
+                  (
+                    CampaignTab.onHold,
+                    l10n.text(PortalStrings.campaignsTabOnHold),
+                  ),
+                  (
+                    CampaignTab.expired,
+                    l10n.text(PortalStrings.campaignsTabExpired),
+                  ),
+                ])
+                  ChoiceChip(
+                    key: Key('campaign-tab-${entry.$1.name}'),
+                    label: Text(entry.$2),
+                    selected: _tab == entry.$1,
+                    onSelected: (_) => setState(() => _tab = entry.$1),
+                  ),
+              ],
+            ),
+            chips: [
+              if (search.isNotEmpty) PortalFilterChipData('Search', search),
+              if (_validFrom != null)
+                PortalFilterChipData('Valid from', PortalDateField.show(_validFrom!)),
+              if (_validTo != null)
+                PortalFilterChipData('Valid to', PortalDateField.show(_validTo!)),
+              if (_fundedByFilter != 'ALL')
+                PortalFilterChipData(
+                  'Funded by',
+                  fundedLabels[_fundedByFilter] ?? _fundedByFilter,
                 ),
-                (
-                  CampaignTab.onHold,
-                  l10n.text(PortalStrings.campaignsTabOnHold),
-                ),
-                (
-                  CampaignTab.expired,
-                  l10n.text(PortalStrings.campaignsTabExpired),
-                ),
-              ])
-                ChoiceChip(
-                  key: Key('campaign-tab-${entry.$1.name}'),
-                  label: Text(entry.$2),
-                  selected: _tab == entry.$1,
-                  onSelected: (_) => setState(() => _tab = entry.$1),
+              if (_discountTypeFilter != 'ALL')
+                PortalFilterChipData(
+                  'Type',
+                  typeLabels[_discountTypeFilter] ?? _discountTypeFilter,
                 ),
             ],
           ),

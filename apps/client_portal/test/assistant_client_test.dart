@@ -32,7 +32,7 @@ void main() {
       }
       if (request.path == 'assistant/chat') {
         final question = (((request.body as Map)['messages'] as List).single as Map)['content'];
-        if (question == 'Trips without a driver') {
+        if (question == 'Trips without a captain') {
           return FakeResponse.ok(<String, Object?>{
             'reply': '1 trip in the next 48 hours has no driver: TRP-1042 Hyderabad to Bengaluru.',
             'turnId': '66f0c0ffee0000000000cc01',
@@ -66,10 +66,10 @@ void main() {
   testWidgets('answers the operator questions from the real endpoint', (tester) async {
     final app = start();
     await openPanel(tester, app);
-    for (final chip in <String>['Daily summary', 'Bookings today', 'Occupancy today', 'Trips without a driver', 'My drivers']) {
+    for (final chip in <String>['Daily summary', 'Bookings today', 'Occupancy today', 'Trips without a captain', 'My captains']) {
       expect(inPanel(find.text(chip)), findsOneWidget);
     }
-    await tester.tap(inPanel(find.text('Trips without a driver')));
+    await tester.tap(inPanel(find.text('Trips without a captain')));
     await settle(tester);
     expect(find.textContaining('TRP-1042 Hyderabad to Bengaluru'), findsOneWidget);
     expect(((asked.last.body as Map)['messages'] as List), hasLength(1));

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { hmacSha256Hex, safeEqualHex } from '../../common/crypto/secure-hash';
 import { ApiException } from '../../common/errors/api-exception';
 import { AppConfigService } from '../../config/app-config.service';
@@ -34,11 +34,28 @@ export interface GatewayRefund {
   status: 'PENDING' | 'COMPLETED';
 }
 
+/**
+ * The gateway that took a payment is unknown or not available on this server, so its refund was
+ * not sent and no gateway was called. The message says why, for the admin.
+ */
+export class RefundGatewayUnavailable extends ApiException {
+  constructor(message: string) {
+    super('PAYMENT_PROVIDER_UNAVAILABLE', message);
+    this.name = 'RefundGatewayUnavailable';
+  }
+}
+
 export interface GatewayPaymentLink {
   linkId: string;
   url: string;
   /** When the link stops working. */
   expiresAt: Date;
+}
+
+/** What the gateway says about a shared link. */
+export interface GatewayPaymentLinkState {
+  /** Set only when the whole amount was paid through the link. */
+  paid?: { gatewayPaymentId: string; amountPaise: number };
 }
 
 export interface PaymentGateway {
@@ -57,6 +74,10 @@ export interface PaymentGateway {
     notes: Record<string, string>;
     expiresAt: Date;
   }): Promise<GatewayPaymentLink>;
+  /** Asks the gateway whether a link was paid, for when its webhook has not arrived. */
+  fetchPaymentLink(linkId: string): Promise<GatewayPaymentLinkState>;
+  /** Closes a link so that nobody can pay it any more. */
+  cancelPaymentLink(linkId: string): Promise<void>;
   /** Development only: the webhook signature the gateway itself would give. */
   signWebhookForDevelopment?(rawBody: Buffer): string;
   createOrder(input: { amountPaise: number; currency: string; receipt: string }): Promise<GatewayOrder>;
@@ -69,6 +90,15 @@ export interface PaymentGateway {
 
 export class DevelopmentPaymentGateway implements PaymentGateway {
   readonly key = 'development' as const;
+
+  /** The test gateway's links cannot be opened, so they are never paid. */
+  fetchPaymentLink(): Promise<GatewayPaymentLinkState> {
+    return Promise.resolve({});
+  }
+
+  cancelPaymentLink(): Promise<void> {
+    return Promise.resolve();
+  }
 
   constructor(private readonly secret: string) {}
 
@@ -124,6 +154,39 @@ export class RazorpayPaymentGateway implements PaymentGateway {
 
   parseWebhookEvent(rawBody: Buffer): GatewayWebhookEvent {
     return parseRazorpayShape(rawBody);
+  }
+
+  private async paymentLinkRequest(path: string, method: 'GET' | 'POST'): Promise<Response> {
+    let response: Response;
+    try {
+      response = await fetch(`https://api.razorpay.com/v1/payment_links/${path}`, {
+        method,
+        headers: { Authorization: `Basic ${Buffer.from(`${this.keyId}:${this.keySecret}`).toString('base64')}` },
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch {
+      throw new ApiException('PAYMENT_PROVIDER_UNAVAILABLE', 'The payment service could not be reached. Please try again.');
+    }
+    if (!response.ok) {
+      throw new ApiException('PAYMENT_PROVIDER_UNAVAILABLE', 'The payment service refused the request. Please try again.');
+    }
+    return response;
+  }
+
+  async fetchPaymentLink(linkId: string): Promise<GatewayPaymentLinkState> {
+    const response = await this.paymentLinkRequest(encodeURIComponent(linkId), 'GET');
+    const body = (await response.json()) as {
+      status?: string;
+      amount_paid?: number;
+      payments?: Array<{ payment_id?: string; status?: string }> | null;
+    };
+    const payment = body.payments?.find((one) => one.status === 'captured');
+    if (body.status !== 'paid' || !payment?.payment_id) return {};
+    return { paid: { gatewayPaymentId: payment.payment_id, amountPaise: body.amount_paid ?? 0 } };
+  }
+
+  async cancelPaymentLink(linkId: string): Promise<void> {
+    await this.paymentLinkRequest(`${encodeURIComponent(linkId)}/cancel`, 'POST');
   }
 
   async createPaymentLink(input: {
@@ -203,6 +266,11 @@ export class RazorpayPaymentGateway implements PaymentGateway {
       throw new ApiException('PAYMENT_PROVIDER_UNAVAILABLE', 'The payment service could not be reached. Please try again.');
     }
     if (!response.ok) {
+      // Razorpay's own reason, for the server log only (it carries no key)
+      const why = (await response.json().catch(() => null)) as { error?: { code?: string; description?: string } } | null;
+      new Logger('RazorpayPaymentGateway').warn(
+        `Order refused: HTTP ${response.status} ${why?.error?.code ?? ''} ${why?.error?.description ?? ''}`,
+      );
       throw new ApiException('PAYMENT_PROVIDER_UNAVAILABLE', 'The payment service refused the order. Please try again.');
     }
     const body = (await response.json()) as { id?: string };
@@ -293,6 +361,37 @@ export class PaymentGatewayProvider {
       this.razorpay = { fingerprint, gateway: new RazorpayPaymentGateway(keyId, keySecret, webhookSecret) };
     }
     return this.razorpay.gateway;
+  }
+
+  /**
+   * The gateway that took a payment, for sending its refund. A refund always goes back through the
+   * gateway recorded on the payment, never the server's current setting: a development payment
+   * is refunded by the development gateway (no outside call), a Razorpay payment only by Razorpay.
+   * When that gateway is unknown or not set up on this server nothing is called: it throws
+   * RefundGatewayUnavailable with a reason the admin can read.
+   */
+  async forRefund(recordedGateway: string): Promise<PaymentGateway> {
+    if (recordedGateway === 'development') return this.development;
+    if (recordedGateway === 'razorpay') {
+      if (this.config.get('PAYMENT_GATEWAY') !== 'razorpay') {
+        throw new RefundGatewayUnavailable(
+          'This payment was taken by Razorpay, but this server is not set to Razorpay, so the refund was not sent. Send it from the Razorpay dashboard and mark it paid by hand.',
+        );
+      }
+      try {
+        return await this.current();
+      } catch (error) {
+        if (error instanceof ApiException && error.code === 'PAYMENT_PROVIDER_UNAVAILABLE') {
+          throw new RefundGatewayUnavailable(
+            'This payment was taken by Razorpay, but the Razorpay keys are not set up or switched off, so the refund was not sent. Set up the keys, or send it from the Razorpay dashboard and mark it paid by hand.',
+          );
+        }
+        throw error;
+      }
+    }
+    throw new RefundGatewayUnavailable(
+      `This payment was taken by an unknown gateway ("${String(recordedGateway).slice(0, 40)}"), so the refund was not sent. Pay it by hand and mark it paid.`,
+    );
   }
 
   /** The name shown in the checkout: the account name saved with the Razorpay keys, or "Abra Travels". */

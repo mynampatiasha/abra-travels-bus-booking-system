@@ -19,6 +19,7 @@ import {
 } from '../repositories/otp-challenge.repository';
 import { type OtpPurpose } from '../schemas/otp-challenge.schema';
 import { generateOtpCode, OtpService } from '../services/otp.service';
+import { OtpEmailBackupService } from '../services/otp-email-backup.service';
 
 const PHONE = '+919876543210';
 const CLIENT = { ip: '203.0.113.7' };
@@ -65,7 +66,12 @@ class InMemoryOtpChallenges {
 }
 
 function setup(
-  options: { whatsApp?: WhatsAppProvider; sms?: SmsProvider; channels?: string[] } = {},
+  options: {
+    whatsApp?: WhatsAppProvider;
+    sms?: SmsProvider;
+    channels?: string[];
+    emailBackup?: OtpEmailBackupService;
+  } = {},
 ) {
   const whatsApp = options.whatsApp ?? new DevelopmentWhatsAppProvider(false);
   const sms = options.sms ?? new DevelopmentSmsProvider(false);
@@ -94,6 +100,7 @@ function setup(
     limiter.asService(),
     config,
     delivery,
+    options.emailBackup ?? ({ deliver: () => Promise.resolve(false) } as never),
   );
   /** The code from the newest message to [phone] on either channel. */
   const codeSentTo = (phone: string): string => {
@@ -299,5 +306,75 @@ describe('OtpService', () => {
     expect(error.code).toBe('SERVICE_UNAVAILABLE');
     expect(error.message).not.toMatch(/token=|meta down/);
     expect(challenges.challenges[0]?.consumedAt).toBeInstanceOf(Date);
+  });
+});
+
+describe('OtpService email backup', () => {
+  beforeAll(() => {
+    Logger.overrideLogger(false);
+  });
+
+  const refusing = {
+    providerKey: 'refusing',
+    send: () => Promise.reject(new Error('refused')),
+  };
+  const down = () =>
+    ({
+      whatsApp: refusing as unknown as WhatsAppProvider,
+      sms: refusing as unknown as SmsProvider,
+    }) as const;
+
+  /** The real backup service over one account and a mail server that records what it gets. */
+  function backupFor(user: Record<string, unknown> | null) {
+    const sent: { to: string; text: string }[] = [];
+    const emailBackup = new OtpEmailBackupService(
+      { findByPhone: () => Promise.resolve(user) } as never,
+      {
+        send: (message: { to: string; text: string }) => {
+          sent.push(message);
+          return Promise.resolve();
+        },
+      } as never,
+    );
+    return { sent, emailBackup };
+  }
+
+  const account = { status: 'ACTIVE', email: 'asha@example.com', emailVerifiedAt: new Date() };
+
+  it('emails the code to the verified address when no phone channel takes it', async () => {
+    const { sent, emailBackup } = backupFor(account);
+    const { service } = setup({ ...down(), emailBackup });
+
+    const result = await service.request(PHONE, 'SIGN_IN', CLIENT);
+
+    expect(result.channel).toBe('EMAIL');
+    expect(sent.map((message) => message.to)).toEqual(['asha@example.com']);
+    const code = /^(\d{6}) /.exec(sent[0]?.text ?? '')?.[1] ?? '';
+    await expect(service.verify(PHONE, 'SIGN_IN', code)).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ['no account', null],
+    ['an unverified email', { ...account, emailVerifiedAt: null }],
+    ['no email', { ...account, email: undefined }],
+    ['a suspended account', { ...account, status: 'SUSPENDED' }],
+  ])('sends no email for %s and the code stays unusable', async (_case, user) => {
+    const { sent, emailBackup } = backupFor(user);
+    const { service, challenges } = setup({ ...down(), emailBackup });
+
+    expect((await failure(service.request(PHONE, 'SIGN_IN', CLIENT))).code).toBe(
+      'SERVICE_UNAVAILABLE',
+    );
+    expect(sent).toHaveLength(0);
+    expect(challenges.challenges[0]?.consumedAt).toBeTruthy();
+  });
+
+  it('does not email when WhatsApp takes the code', async () => {
+    const { sent, emailBackup } = backupFor(account);
+    const { service } = setup({ emailBackup });
+
+    await service.request(PHONE, 'SIGN_IN', CLIENT);
+
+    expect(sent).toHaveLength(0);
   });
 });

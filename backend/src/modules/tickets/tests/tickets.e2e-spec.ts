@@ -160,10 +160,10 @@ describe('Tickets e2e (abra_supply_test)', () => {
     expect(t.qrPayload).toMatch(/^ABR1\.[0-9a-f]{24}\.ABR[A-Z2-9]{7}\.[0-9a-f]{24}$/);
     // The code from the API reads back with the platform secret
     const real = context.app.get(AppConfigService).get('OTP_HASH_SECRET');
-    expect(readQr(real, t.qrPayload)).toEqual({ bookingId: booking.bookingId, pnr: booking.pnr });
+    expect(readQr(real, t.qrPayload)).toEqual({ pnr: booking.pnr });
     // The scanner side: a code made with the same secret reads back; a changed one does not
-    const code = buildQr(secret, booking.bookingId, booking.pnr);
-    expect(readQr(secret, code)).toEqual({ bookingId: booking.bookingId, pnr: booking.pnr });
+    const code = buildQr(secret, booking.pnr);
+    expect(readQr(secret, code)).toEqual({ pnr: booking.pnr });
     expect(readQr(secret, code.replace(booking.pnr, 'ABRAAAAAAA'))).toBeNull();
     expect(readQr('y'.repeat(40), code)).toBeNull();
     expect(readQr(secret, 'hello')).toBeNull();

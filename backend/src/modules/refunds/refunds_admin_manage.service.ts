@@ -9,6 +9,7 @@ import { type AuthenticatedUserActor } from '../../common/request-context/reques
 import { TransactionRunner } from '../../database/transaction-runner.service';
 import { BOOKING_MODEL, type BookingRow } from '../bookings/bookings_customer.service';
 import { ProofFilesService } from '../files/files_core.service';
+import { RefundGatewayUnavailable } from '../payments/payment_gateway';
 import { PaymentsCustomerService } from '../payments/payments_customer.service';
 import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
 import {
@@ -32,6 +33,9 @@ import { operatorName } from '../operators/operator-name';
  * paid, export. The admin "Cancel and refund" on a booking (D.17) lives here too. The refund
  * worker (workers/refund.worker.ts) calls sendDue, settleSent and cancelTripBookings.
  */
+
+/** How long a refund whose gateway is not available here waits before it is checked again. */
+const GATEWAY_UNAVAILABLE_WAIT_MS = 60 * 60_000;
 
 export interface RefundListQuery {
   search?: string | undefined;
@@ -206,10 +210,14 @@ export class RefundsAdminService {
     });
   }
 
+  /** A refund by its number people read (RF-M8FKW3C), or by id for older links. */
   private async find(id: string): Promise<RefundDoc> {
-    if (!Types.ObjectId.isValid(id))
-      throw new ApiException('RESOURCE_NOT_FOUND', 'Refund not found.');
-    const row = await this.refunds.findById(id).lean<RefundDoc>().exec();
+    const text = id.trim();
+    const row = /^[a-f0-9]{24}$/i.test(text)
+      ? await this.refunds.findById(text).lean<RefundDoc>().exec()
+      : /^RF-[A-Z0-9]+$/i.test(text)
+        ? await this.refunds.findOne({ refundNo: text.toUpperCase() }).lean<RefundDoc>().exec()
+        : null;
     if (!row) throw new ApiException('RESOURCE_NOT_FOUND', 'Refund not found.');
     return row;
   }
@@ -406,9 +414,16 @@ export class RefundsAdminService {
       refundPercent?: number | undefined;
       seatIds?: string[] | undefined;
       proofFileIds?: string[] | undefined;
+      refundBearer?: RefundBearer | undefined;
     },
   ): Promise<CancelResultView> {
-    return this.core.cancel(actor, client, bookingId, { ...input, cancelledBy: 'ADMIN' });
+    const { refundBearer, ...rest } = input;
+    return this.core.cancel(actor, client, bookingId, {
+      ...rest,
+      cancelledBy: 'ADMIN',
+      // Not chosen (older callers): Abra pays, as before
+      bearer: refundBearer ?? 'PLATFORM',
+    });
   }
 
   // ----- the worker -----
@@ -478,6 +493,24 @@ export class RefundsAdminService {
         });
         sent++;
       } catch (error) {
+        if (error instanceof RefundGatewayUnavailable) {
+          // No gateway was called. Not a failed try: the refund keeps waiting with the reason for
+          // the admin (who can pay it by hand and mark it paid); checked again in an hour
+          await this.refunds.updateOne(
+            { _id: refund._id },
+            {
+              $set: {
+                lastError: error.message.slice(0, 300),
+                nextAttemptAt: new Date(now.getTime() + GATEWAY_UNAVAILABLE_WAIT_MS),
+              },
+            },
+          );
+          this.logger.warn(
+            { refundId: refund._id.toHexString(), message: error.message },
+            'Refund not sent: the gateway that took the payment is not available here',
+          );
+          continue;
+        }
         const attempts = (refund.attempts ?? 0) + 1;
         const message = (error instanceof Error ? error.message : 'unknown').slice(0, 200);
         const giveUp = attempts >= MAX_REFUND_ATTEMPTS;

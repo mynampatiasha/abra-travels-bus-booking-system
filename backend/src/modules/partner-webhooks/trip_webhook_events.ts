@@ -1,6 +1,24 @@
 import { type ClientSession, type Connection, Types } from 'mongoose';
 import { type DomainEvent } from '../../events/domain-event.types';
 import { type OutboxService } from '../../events/outbox.service';
+import {
+  ACTIVE_BOOKING_STATUSES,
+  bookingContact,
+  customerBookingsOnTrip,
+  departureWords,
+  driverFactsOfTrip,
+  LIVE_BOOKING_STATUSES,
+  recordBookingEvents,
+  type TripPeopleRow,
+} from './trip_message_facts';
+
+export * from './trip_message_events';
+export {
+  ACTIVE_BOOKING_STATUSES,
+  customerBookingsOnTrip,
+  driverFactsOfTrip,
+  LIVE_BOOKING_STATUSES,
+};
 
 /*
  * Trip events on the outbox (api-architecture.md "Webhooks out"). A trip change (delayed,
@@ -22,9 +40,6 @@ export const TRIP_WEBHOOK_EVENTS = [
   'trip.arrived',
 ] as const;
 export type TripWebhookEvent = (typeof TRIP_WEBHOOK_EVENTS)[number];
-
-/** Booking states that count as "travelling on the trip" for a trip event. */
-export const LIVE_BOOKING_STATUSES = ['CONFIRMED', 'PARTIALLY_CANCELLED', 'COMPLETED'] as const;
 
 export interface PartnerBookingRef {
   partnerId: string;
@@ -58,73 +73,12 @@ export async function partnerBookingsOnTrip(
     .map((row) => ({ partnerId: row.partnerId!.toHexString(), bookingId: row._id.toHexString() }));
 }
 
-/** Booking states whose passengers are told about a delay or a cancellation (not yet travelled). */
-export const ACTIVE_BOOKING_STATUSES = ['CONFIRMED', 'PARTIALLY_CANCELLED'] as const;
-
 /** The trip events whose payload carries `customerIds` (the router's passenger audience). */
 const EVENTS_WITH_CUSTOMERS: ReadonlySet<TripWebhookEvent> = new Set<TripWebhookEvent>([
   'trip.delayed',
   'trip.cancelled',
   'trip.arrived',
 ]);
-
-interface CustomerBookingRow {
-  _id: Types.ObjectId;
-  customerId: Types.ObjectId;
-  pnr?: string;
-  contact?: { mobile?: string; email?: string };
-  passengers?: Array<{ name?: string; status?: string }>;
-}
-
-/**
- * The Abra customers' own bookings on a trip in the given states (read in the caller's
- * transaction): never partner bookings (a partner tells its own travellers, contract C37), and
- * only bookings whose buyer is a CUSTOMER account, so a partner id can never become a recipient.
- */
-export async function customerBookingsOnTrip(
-  connection: Connection,
-  tripId: Types.ObjectId,
-  statuses: readonly string[],
-  session?: ClientSession,
-): Promise<CustomerBookingRow[]> {
-  const options = session ? { session } : {};
-  const rows = await connection
-    .collection<CustomerBookingRow & { partnerId?: Types.ObjectId | null; channel?: string }>('bookings')
-    .find(
-      {
-        tripId,
-        status: { $in: [...statuses] },
-        $and: [
-          { $or: [{ partnerId: { $exists: false } }, { partnerId: null }] },
-          { channel: { $ne: 'PARTNER_API' } },
-        ],
-      },
-      { ...options, projection: { _id: 1, customerId: 1, pnr: 1, contact: 1, passengers: 1 } },
-    )
-    .toArray();
-  if (rows.length === 0) return [];
-  const customerIds = [...new Set(rows.map((row) => row.customerId.toHexString()))].map(
-    (id) => new Types.ObjectId(id),
-  );
-  const customers = await connection
-    .collection<{ _id: Types.ObjectId; userType?: string }>('users')
-    .find({ _id: { $in: customerIds }, userType: 'CUSTOMER' }, { ...options, projection: { _id: 1 } })
-    .toArray();
-  const isCustomer = new Set(customers.map((user) => user._id.toHexString()));
-  return rows.filter((row) => isCustomer.has(row.customerId.toHexString()));
-}
-
-/** "12 Jan, 10:30 pm" in the trip's time zone (the words of the customer messages). */
-function departureWords(at: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat('en-IN', {
-    day: 'numeric',
-    month: 'short',
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-    timeZone,
-  }).format(at);
-}
 
 /**
  * Records a trip event on the outbox inside `session` (the transaction of the change), with the
@@ -154,11 +108,23 @@ export async function recordTripEvent(
       )
     : [];
   const customerIds = [...new Set(customerBookings.map((row) => row.customerId.toHexString()))];
+  // The driver and the reason travel with every trip event, so the driver and the operator can be
+  // told too; what the caller sent always wins
+  const tripRow = await connection
+    .collection<TripPeopleRow>('trips')
+    .findOne(
+      { _id: tripId },
+      { session, projection: { driverId: 1, cancellationReason: 1, delayReason: 1 } },
+    )
+    .catch(() => null);
+  const reason = type === 'trip.cancelled' ? tripRow?.cancellationReason : tripRow?.delayReason;
   const event: DomainEvent = {
     type,
     aggregateType: 'trip',
     aggregateId: tripId.toHexString(),
     payload: {
+      ...(await driverFactsOfTrip(connection, tripRow, session)),
+      ...(reason ? { reason } : {}),
       ...payload,
       tripId: tripId.toHexString(),
       partnerBookings,
@@ -178,7 +144,6 @@ export async function recordTripEvent(
         ? departureWords(new Date(trip.departureAt.getTime() + minutes * 60_000), timeZone)
         : '';
     for (const booking of customerBookings) {
-      const mobile = booking.contact?.mobile ?? '';
       await outbox.record(
         {
           type: 'booking.trip-delayed',
@@ -196,18 +161,27 @@ export async function recordTripEvent(
             minutes: Number.isFinite(minutes) ? minutes : '',
             reason: typeof payload.reason === 'string' ? payload.reason : '',
             newDepartureTime,
-            contactName:
-              booking.passengers?.find((p) => p.status !== 'CANCELLED')?.name ??
-              booking.passengers?.[0]?.name ??
-              'Customer',
-            // WhatsApp needs the country code: the booking holds the ten digit Indian number
-            ...(mobile ? { contactPhone: mobile.startsWith('+') ? mobile : `+91${mobile}` } : {}),
-            ...(booking.contact?.email ? { contactEmail: booking.contact.email } : {}),
+            ...bookingContact(booking),
           },
         },
         session,
       );
     }
+  }
+  // Each passenger booking is asked for a rating once the bus has arrived
+  if (type === 'trip.arrived') {
+    await recordBookingEvents(
+      outbox,
+      'booking.trip-arrived',
+      tripId,
+      customerBookings,
+      () => ({
+        tripEventId: eventId,
+        ...(typeof payload.operatorId === 'string' ? { operatorId: payload.operatorId } : {}),
+        route: typeof payload.route === 'string' ? payload.route : '',
+      }),
+      session,
+    );
   }
   return eventId;
 }

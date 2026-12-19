@@ -16,8 +16,11 @@ class AbraWelcomeStat {
     required this.label,
     required this.value,
     required this.icon,
+    this.id,
   });
 
+  /// Which number this is, for a screen that places each one itself.
+  final String? id;
   final String label;
   final num value;
   final IconData icon;
@@ -328,8 +331,17 @@ class AbraWelcomeBackHost extends StatelessWidget {
   const AbraWelcomeBackHost({
     required this.controller,
     required this.child,
+    this.screen,
     super.key,
   });
+
+  /// An app's own "welcome back" screen; [AbraWelcomeBackSplash] without it.
+  final Widget Function(
+    String? name,
+    AbraWelcomeStatsLoader loadStats,
+    VoidCallback onDone,
+  )?
+  screen;
 
   final AbraWelcomeBackController controller;
   final Widget child;
@@ -351,11 +363,17 @@ class AbraWelcomeBackHost extends StatelessWidget {
                 ? const SizedBox.shrink()
                 : BlockSemantics(
                     key: ObjectKey(request),
-                    child: AbraWelcomeBackSplash(
-                      name: request.name,
-                      loadStats: request.loadStats,
-                      onDone: controller.dismiss,
-                    ),
+                    child:
+                        screen?.call(
+                          request.name,
+                          request.loadStats,
+                          controller.dismiss,
+                        ) ??
+                        AbraWelcomeBackSplash(
+                          name: request.name,
+                          loadStats: request.loadStats,
+                          onDone: controller.dismiss,
+                        ),
                   ),
           ),
         ],

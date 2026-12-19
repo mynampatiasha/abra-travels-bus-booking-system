@@ -5,6 +5,7 @@ import 'package:shared_authentication/shared_authentication.dart';
 import 'package:shared_core/shared_core.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart' show AbraLogo;
 import 'package:shared_models/shared_models.dart';
 import '../../app/providers.dart';
 import '../../core/l10n/driver_strings.dart';
@@ -346,7 +347,7 @@ class _AuthAccessDriverScreenState extends ConsumerState<AuthAccessDriverScreen>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const Icon(Icons.directions_bus_rounded, color: Colors.white, size: 36),
+                        const AbraLogo(size: 52),
                         const SizedBox(width: 12),
                         Flexible(
                           child: Text(

@@ -5,6 +5,7 @@ import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
 
 import '../../routing/app_routes.dart';
+import '../../routing/booking_reference.dart';
 import 'controllers/ai_assistant_controller.dart';
 
 class AiAssistantSheet extends ConsumerStatefulWidget {
@@ -28,6 +29,8 @@ class _AiAssistantSheetState extends ConsumerState<AiAssistantSheet> {
   bool _speakReplies = false;
   bool _listening = false;
   String? _voiceNote;
+  // Moves on when a question is sent: words still arriving belong to the old one
+  int _listenTurn = 0;
 
   AssistantVoice? get _voice => ref.read(customerAssistantVoiceProvider);
   String get _locale => speechLocaleOf(Localizations.maybeLocaleOf(context)?.languageCode);
@@ -39,8 +42,24 @@ class _AiAssistantSheetState extends ConsumerState<AiAssistantSheet> {
       _listening = true;
       _voiceNote = null;
     });
-    final hearing = await voice.listen(_locale);
-    if (!mounted) return;
+    final turn = ++_listenTurn;
+    // The words appear in the box while the person is still speaking
+    final live = voice is AssistantVoiceLive ? voice.heardSoFar : null;
+    void showWords() {
+      final words = live?.value ?? '';
+      if (mounted && turn == _listenTurn && words.isNotEmpty) {
+        setState(() => _inputController.text = words);
+      }
+    }
+
+    live?.addListener(showWords);
+    final VoiceHearing hearing;
+    try {
+      hearing = await voice.listen(_locale);
+    } finally {
+      live?.removeListener(showWords);
+    }
+    if (!mounted || turn != _listenTurn) return;
     setState(() {
       _listening = false;
       final heard = hearing.text?.trim() ?? '';
@@ -76,9 +95,16 @@ class _AiAssistantSheetState extends ConsumerState<AiAssistantSheet> {
   bool _showInbox = false;
   bool _inboxLoading = false;
 
+  // Kept for dispose, where ref can no longer be read
+  AssistantVoice? _speech;
+  late final AppLifecycleListener _lifecycle;
+
   @override
   void initState() {
     super.initState();
+    _speech = ref.read(customerAssistantVoiceProvider);
+    // Leaving the app stops the reading and the microphone
+    _lifecycle = AppLifecycleListener(onHide: () => _speech?.stop());
     // What is on screen already is not read out when "Speak replies" is switched on later
     _spoken.addAll(ref.read(aiAssistantMessagesProvider).map((m) => m.id));
     _loadSettings();
@@ -131,13 +157,19 @@ class _AiAssistantSheetState extends ConsumerState<AiAssistantSheet> {
     if (!mounted) return;
     navigator.pop();
     final bookingId = item.bookingId;
-    router.go(bookingId != null ? AppRoutes.myTrip(bookingId) : AppRoutes.myTrips);
+    router.go(
+      bookingId != null
+          ? AppRoutes.myTrip(bookingAddressPart(pnr: item.pnr, bookingId: bookingId))
+          : AppRoutes.myTrips,
+    );
   }
   final _inputController = TextEditingController();
   final _scrollController = ScrollController();
 
   @override
   void dispose() {
+    _lifecycle.dispose();
+    _speech?.stop();
     _inputController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -146,7 +178,14 @@ class _AiAssistantSheetState extends ConsumerState<AiAssistantSheet> {
   void _send(String text) {
     final query = text.trim();
     if (query.isEmpty) return;
+    _listenTurn++;
+    // Stops the microphone and any answer still being read
+    _voice?.stop();
     _inputController.clear();
+    setState(() {
+      _listening = false;
+      _voiceNote = null;
+    });
     ref.read(aiAssistantMessagesProvider.notifier).sendMessage(query);
     Future.delayed(const Duration(milliseconds: 200), () {
       if (_scrollController.hasClients) {

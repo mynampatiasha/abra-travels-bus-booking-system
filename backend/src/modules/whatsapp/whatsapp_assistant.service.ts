@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { type Model, Types } from 'mongoose';
 import { ApiException } from '../../common/errors/api-exception';
@@ -11,12 +11,14 @@ import {
   answerLanguage,
 } from '../chatbot/assistant_chat.service';
 import { type AssistantTextLookup } from '../chatbot/assistant_texts';
-import { MessageSenderService } from '../messages/messages_admin_manage.service';
+import { ApprovalActionsService } from '../whatsapp-approvals/approval_actions.service';
+import { DELIVERY_STATUSES, MessageSenderService } from '../messages/messages_admin_manage.service';
 import { UsersService } from '../users/services/users.service';
 import {
   type InboundOutcome,
   KEEP_IDS_DAYS,
   LIMIT_NOTE_SECONDS,
+  type MetaDeliveryStatus,
   type MetaInboundMessage,
   type MetaWebhookBody,
   type StoredConversation,
@@ -72,6 +74,8 @@ export class WhatsAppAssistantService {
     private readonly messages: MessageSenderService,
     private readonly users: UsersService,
     private readonly rateLimiter: RateLimiterService,
+    /** Approve / Reject / Acknowledge taps of staff; other messages pass through. */
+    @Optional() private readonly approvals?: ApprovalActionsService,
   ) {}
 
   /** Meta's subscription check: the challenge when the verify token matches, else refused. */
@@ -118,6 +122,7 @@ export class WhatsAppAssistantService {
         // Another number of the same Meta app is not ours to answer
         const toNumber = value.metadata?.phone_number_id;
         if (effective.phoneNumberId && toNumber && toNumber !== effective.phoneNumberId) continue;
+        await this.recordDeliveryReports(value.statuses);
         for (const message of value.messages ?? []) {
           const name = value.contacts?.find((c) => c.wa_id === message.from)?.profile?.name;
           outcomes.push(await this.handle(message, name, client));
@@ -125,6 +130,19 @@ export class WhatsAppAssistantService {
       }
     }
     return { received: true, messages: outcomes.length, outcomes };
+  }
+
+  /** Whether our messages reached the phone, and Meta's error code when they did not. */
+  private async recordDeliveryReports(reports: MetaDeliveryStatus[] | undefined): Promise<void> {
+    for (const report of reports ?? []) {
+      const status = DELIVERY_STATUSES.find((s) => s === report.status?.toUpperCase());
+      if (!report.id || !status) continue;
+      await this.messages.applyDeliveryReport({
+        providerMessageId: report.id,
+        status,
+        errorCode: report.errors?.[0]?.code,
+      });
+    }
   }
 
   /** One message from one person. Never throws: a failure is logged without the text. */
@@ -148,6 +166,18 @@ export class WhatsAppAssistantService {
     }
     const phone = `+${digits}`;
     try {
+      const approval = await this.approvals?.handle(
+        {
+          id: message.id,
+          type: message.type,
+          buttonPayload: message.button?.payload,
+          text: message.text?.body,
+        },
+        phone,
+        client,
+        now,
+      );
+      if (approval) return approval;
       return await this.answer(message, phone, contactName, client, now);
     } catch (error) {
       this.logger.error(

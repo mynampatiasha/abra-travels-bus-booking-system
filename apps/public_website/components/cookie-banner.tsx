@@ -1,13 +1,15 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { getDictionary } from '../lib/i18n';
+import { usePathname } from 'next/navigation';
+import { getDictionary, localeOfPath } from '../lib/i18n';
 
 interface CookieBannerProps {
   locale?: string;
 }
 
-export function CookieBanner({ locale = 'en' }: CookieBannerProps) {
+export function CookieBanner({ locale: fallback = 'en' }: CookieBannerProps) {
+  const locale = localeOfPath(usePathname(), fallback);
   const [mounted, setMounted] = useState(false);
   const [cookieChoice, setCookieChoice] = useState<string | null>('pending');
   const dict = getDictionary(locale);

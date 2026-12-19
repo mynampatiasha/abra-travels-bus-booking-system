@@ -7,8 +7,10 @@ import 'package:shared_models/shared_models.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_permissions/shared_permissions.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
+import '../../core/widgets/portal_table_style.dart';
 
 /// One role as `GET client/roles` answers it.
 @immutable
@@ -106,15 +108,15 @@ class _OperatorRolesPanelState extends ConsumerState<OperatorRolesPanel> {
   bool _busy = false;
 
   Future<void> _run(Future<void> Function() action, {String? done}) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     setState(() => _busy = true);
     try {
       await action();
       ref.invalidate(operatorRolesProvider);
       widget.onChanged?.call();
-      if (done != null) messenger.showSnackBar(SnackBar(content: Text(done)));
+      if (done != null) messenger.success(done);
     } on Object catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(_errorText(error)), backgroundColor: AbraColors.danger));
+      messenger.error(_errorText(error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -284,80 +286,87 @@ class _OperatorRolesPanelState extends ConsumerState<OperatorRolesPanel> {
             ],
           ),
           const SizedBox(height: AbraSpacing.md),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: DataTable(
-              headingRowHeight: 64,
-              columns: <DataColumn>[
-                const DataColumn(label: Text('Area / Page', style: TextStyle(fontWeight: FontWeight.w700))),
-                for (final role in data.roles)
-                  DataColumn(
-                    label: Row(
-                      children: <Widget>[
-                        Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
+          Container(
+            width: double.infinity,
+            decoration: PortalTableStyle.frame(context),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: PortalTable(
+                table: DataTable(
+                  headingRowHeight: 64,
+                  columns: <DataColumn>[
+                    const DataColumn(label: Text('Area / Page', style: TextStyle(fontWeight: FontWeight.w700))),
+                    for (final role in data.roles)
+                      DataColumn(
+                        label: Row(
                           children: <Widget>[
-                            Text(role.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                            Text(
-                              role.editable ? '${role.holders ?? 0} people' : 'System role',
-                              style: const TextStyle(fontSize: 11, color: AbraColors.textSecondary),
+                            Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(role.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                                Text(
+                                  role.editable ? '${role.holders ?? 0} people' : 'System role',
+                                  style: const TextStyle(fontSize: 11, color: Colors.white70),
+                                ),
+                              ],
                             ),
+                            if (role.editable && canManage)
+                              PopupMenuButton<String>(
+                                key: Key('role-menu-${role.key}'),
+                                tooltip: 'Role actions',
+                                iconColor: Colors.white,
+                                onSelected: (choice) {
+                                  switch (choice) {
+                                    case 'rename':
+                                      unawaited(_rename(role));
+                                    case 'more':
+                                      unawaited(_morePermissions(data, role));
+                                    case 'delete':
+                                      unawaited(_delete(data, role));
+                                  }
+                                },
+                                itemBuilder: (_) => const <PopupMenuEntry<String>>[
+                                  PopupMenuItem<String>(value: 'rename', child: Text('Rename')),
+                                  PopupMenuItem<String>(value: 'more', child: Text('More permissions')),
+                                  PopupMenuItem<String>(value: 'delete', child: Text('Delete')),
+                                ],
+                              ),
                           ],
                         ),
-                        if (role.editable && canManage)
-                          PopupMenuButton<String>(
-                            key: Key('role-menu-${role.key}'),
-                            tooltip: 'Role actions',
-                            onSelected: (choice) {
-                              switch (choice) {
-                                case 'rename':
-                                  unawaited(_rename(role));
-                                case 'more':
-                                  unawaited(_morePermissions(data, role));
-                                case 'delete':
-                                  unawaited(_delete(data, role));
-                              }
-                            },
-                            itemBuilder: (_) => const <PopupMenuEntry<String>>[
-                              PopupMenuItem<String>(value: 'rename', child: Text('Rename')),
-                              PopupMenuItem<String>(value: 'more', child: Text('More permissions')),
-                              PopupMenuItem<String>(value: 'delete', child: Text('Delete')),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-              ],
-              rows: <DataRow>[
-                for (final page in data.pages)
-                  DataRow(
-                    cells: <DataCell>[
-                      DataCell(Text(page.title)),
-                      for (final role in data.roles)
-                        DataCell(
-                          role.editable && canManage
-                              ? DropdownButton<String>(
-                                  key: Key('level-${role.key}-${page.id}'),
-                                  value: role.levels[page.id] ?? 'NONE',
-                                  underline: const SizedBox.shrink(),
-                                  items: <DropdownMenuItem<String>>[
-                                    for (final entry in _levels.entries)
-                                      DropdownMenuItem<String>(value: entry.key, child: Text(entry.value)),
-                                  ],
-                                  onChanged: _busy
-                                      ? null
-                                      : (level) {
-                                          if (level != null && level != role.levels[page.id]) {
-                                            unawaited(_setLevel(role, page.id, level));
-                                          }
-                                        },
-                                )
-                              : _chip(role.levels[page.id] ?? 'NONE'),
-                        ),
-                    ],
-                  ),
-              ],
+                      ),
+                  ],
+                  rows: <DataRow>[
+                    for (final page in data.pages)
+                      DataRow(
+                        cells: <DataCell>[
+                          DataCell(Text(page.title)),
+                          for (final role in data.roles)
+                            DataCell(
+                              role.editable && canManage
+                                  ? DropdownButton<String>(
+                                      key: Key('level-${role.key}-${page.id}'),
+                                      value: role.levels[page.id] ?? 'NONE',
+                                      underline: const SizedBox.shrink(),
+                                      items: <DropdownMenuItem<String>>[
+                                        for (final entry in _levels.entries)
+                                          DropdownMenuItem<String>(value: entry.key, child: Text(entry.value)),
+                                      ],
+                                      onChanged: _busy
+                                          ? null
+                                          : (level) {
+                                              if (level != null && level != role.levels[page.id]) {
+                                                unawaited(_setLevel(role, page.id, level));
+                                              }
+                                            },
+                                    )
+                                  : _chip(role.levels[page.id] ?? 'NONE'),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
         ],

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
+import '../features/welcome/captain_welcome_back.dart';
 import '../features/welcome/driver_welcome_stats.dart';
 import '../routing/driver_router.dart';
 import 'providers.dart';
@@ -44,7 +45,7 @@ class DriverApp extends ConsumerWidget {
       listenable: overrides,
       builder: (context, _) => MaterialApp.router(
         routerConfig: router,
-        title: 'Abra Driver',
+        title: 'Abra Captain',
         debugShowCheckedModeBanner: false,
         theme: AbraTheme.light(),
         themeMode: themeMode,
@@ -60,6 +61,8 @@ class DriverApp extends ConsumerWidget {
         ],
         builder: (context, child) => AbraWelcomeBackHost(
           controller: welcomeBack,
+          screen: (name, loadStats, onDone) =>
+              CaptainWelcomeBack(name: name, loadStats: loadStats, onDone: onDone),
           child: child ?? const SizedBox.shrink(),
         ),
       ),

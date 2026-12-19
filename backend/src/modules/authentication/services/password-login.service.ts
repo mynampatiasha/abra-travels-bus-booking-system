@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ApiException } from '../../../common/errors/api-exception';
 import { type ClientRequestInfo } from '../../../common/http/client-request-info';
 import { RateLimiterService } from '../../../common/rate-limit/rate-limiter.service';
@@ -7,6 +7,7 @@ import {
   normalizePhoneNumber,
 } from '../../../common/validation/contact-identifiers';
 import { UsersService } from '../../users/services/users.service';
+import { PortalSignInService } from '../portal_sign_in';
 import { AccessTokenService } from './access-token.service';
 import {
   type AuthenticationResult,
@@ -51,6 +52,8 @@ export class PasswordLoginService {
     private readonly mfa: MfaService,
     private readonly accessTokens: AccessTokenService,
     private readonly rateLimiter: RateLimiterService,
+    // Optional: only the one admin sign-in feature uses it, and nothing depends on its answer
+    @Optional() private readonly portal?: PortalSignInService,
   ) {}
 
   async login(
@@ -78,6 +81,10 @@ export class PasswordLoginService {
     if (user.passwordHash && this.hasher.needsRehash(user.passwordHash)) {
       await this.users.setPassword(user._id.toHexString(), await this.hasher.hash(input.password));
     }
+
+    // One admin sign-in: also ask the Fleet system about the same email and password (it never
+    // throws, and does nothing unless the feature is switched on)
+    await this.portal?.noteFleetAccess(user, input.password);
 
     if (user.mfa.enabled) return this.issuer.mfaChallengeFor(user);
     return this.issuer.issue(user, device, client, { mfaVerified: false });

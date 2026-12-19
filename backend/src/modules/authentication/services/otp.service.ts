@@ -11,6 +11,7 @@ import { type OtpDeliveryChannel } from '../../../integrations/otp-delivery/otp-
 import { OtpDeliveryService } from '../../../integrations/otp-delivery/otp-delivery.service';
 import { OtpChallengeRepository } from '../repositories/otp-challenge.repository';
 import { type OtpPurpose } from '../schemas/otp-challenge.schema';
+import { OtpEmailBackupService } from './otp-email-backup.service';
 
 export interface OtpRequestResult {
   expiresInSeconds: number;
@@ -18,8 +19,8 @@ export interface OtpRequestResult {
   resendAfterSeconds: number;
   /** Number of digits of the code, so the app can size its input. */
   codeLength: number;
-  /** Where the code was sent (WhatsApp, or SMS as fallback). Never the code itself. */
-  channel: OtpDeliveryChannel;
+  /** Where the code was sent (WhatsApp, SMS, or email as backup). Never the code itself. */
+  channel: OtpDeliveryChannel | 'EMAIL';
 }
 
 /** Uniformly random numeric code of `length` digits, from the OS CSPRNG. */
@@ -44,9 +45,9 @@ function otpInvalid(): ApiException {
 }
 
 /**
- * One-time codes sent by SMS (authentication.md §3).
+ * One-time codes for a phone number (authentication.md §3).
  *
- * - The code exists in plain form only in memory and in the SMS; MongoDB holds a keyed hash.
+ * - The code exists in plain form only in memory and in the message; MongoDB holds a keyed hash.
  * - Limits: cooldown between sends, sends per number and per IP per window (Redis counters),
  *   verification attempts per code (atomic counter on the challenge in MongoDB).
  * - A code is single-use, purpose-bound, and replaced by any newer code for the same number.
@@ -60,6 +61,7 @@ export class OtpService {
     private readonly rateLimiter: RateLimiterService,
     private readonly config: AppConfigService,
     private readonly delivery: OtpDeliveryService,
+    private readonly emailBackup: OtpEmailBackupService,
   ) {}
 
   /**
@@ -101,13 +103,14 @@ export class OtpService {
       requestIp: client.ip,
     });
 
+    const message = { to: phone, code, expiresInSeconds: ttlSeconds };
     try {
-      result.channel = await this.delivery.deliver({
-        to: phone,
-        code,
-        expiresInSeconds: ttlSeconds,
-      });
+      result.channel = await this.delivery.deliver(message);
     } catch (error) {
+      if (await this.emailBackup.deliver(message)) {
+        result.channel = 'EMAIL';
+        return result;
+      }
       // No channel accepted the code: make it unusable so it cannot be guessed later
       await this.challenges.consume(id, new Date());
       this.logger.error(

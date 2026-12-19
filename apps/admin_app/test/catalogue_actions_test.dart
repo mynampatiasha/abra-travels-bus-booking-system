@@ -128,24 +128,26 @@ void main() {
   });
 
   group('Export', () {
-    testWidgets('Excel file asks the server for an xlsx and saves it', (
+    testWidgets('Excel file asks the server and saves a real xlsx', (
       tester,
     ) async {
       final backend = FakeBackend(Persona.superAdmin)
         ..add('bus-types', busType());
-      backend.overrides['GET catalogue/bus-types/export?format=xlsx'] = (_) =>
-          const FakeResponse(200, 'xlsx bytes');
+      backend.overrides['GET catalogue/bus-types/export?format=csv'] = (_) =>
+          const FakeResponse(200, 'Name,Key\r\nAC Sleeper,AC_SLEEPER\r\n');
       final app = await openAs(tester, backend, AdminRoutes.busTypes);
 
-      await tapOn(tester, find.widgetWithText(AbraButton, 'Export'));
-      await tapOn(tester, find.text('Excel file'));
+      await tapOn(tester, find.widgetWithText(AbraBarButton, 'Export Excel'));
 
       expect(
-        app.requestsTo('catalogue/bus-types/export?format=xlsx', 'GET'),
+        app.requestsTo('catalogue/bus-types/export?format=csv', 'GET'),
         hasLength(1),
       );
       expect(browser.lastDownloadName, startsWith('bus-types-'));
       expect(browser.lastDownloadName, endsWith('.xlsx'));
+      final rows = AbraExcel.read(browser.lastDownloadBytes!);
+      expect(rows.first, <Object?>['Name', 'Key']);
+      expect(rows[1], <Object?>['AC Sleeper', 'AC_SLEEPER']);
     });
 
     testWidgets('a refusal from the server is shown, not a file', (
@@ -158,11 +160,16 @@ void main() {
       browser.lastDownloadName = null;
       await openAs(tester, backend, AdminRoutes.busTypes);
 
-      await tapOn(tester, find.widgetWithText(AbraButton, 'Export'));
-      await tapOn(tester, find.text('CSV file'));
+      await tapOn(tester, find.widgetWithText(AbraBarButton, 'Export Excel'));
 
       expect(browser.lastDownloadName, isNull);
-      expect(find.byType(SnackBar), findsOneWidget);
+      // "Exporting..." may still show beside it; the refusal shows once
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is AbraToastCard && w.kind == AbraToastKind.error,
+        ),
+        findsOneWidget,
+      );
     });
   });
 

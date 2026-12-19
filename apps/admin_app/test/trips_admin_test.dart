@@ -15,20 +15,20 @@ void main() {
     await app.pump(tester);
     await open(tester, AdminRoutes.trips);
 
-    // Verify header and subtitle
+    // Verify header has no description line per list-page spec
     expect(find.text('Trips'), findsWidgets);
     expect(
       find.text(
         'Every trip. Operators publish their own; here you can step in when something goes wrong.',
       ),
-      findsOneWidget,
+      findsNothing,
     );
-    expect(find.text('Add trip for operator'), findsOneWidget);
+    expect(find.text('Add'), findsOneWidget);
 
     // Verify filter bar
     expect(find.text('Operator'), findsOneWidget);
     expect(find.text('Status'), findsWidgets);
-    expect(find.text('Export'), findsOneWidget);
+    expect(find.text('Export Excel'), findsOneWidget);
 
     // Verify table headers
     expect(find.text('Trip'), findsOneWidget);

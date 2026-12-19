@@ -22,6 +22,8 @@ import '../features/customers/admin_customers.dart';
 import '../features/dashboard/admin_dashboard_page.dart';
 import '../features/invitations/invitations_page.dart';
 import '../features/kyc/admin_kyc_configuration.dart';
+import '../features/portal/choose_system_screen.dart';
+import '../features/portal/portal_choice.dart';
 import '../features/marketing/admin_announcements_page.dart';
 import '../features/marketing/admin_offers_page.dart';
 import '../features/marketing/admin_popular_routes_page.dart';
@@ -44,6 +46,7 @@ import '../features/sales/admin_partners_page.dart';
 import '../features/sales/admin_payments_page.dart';
 import '../features/sales/admin_refunds_page.dart';
 import '../features/sales/admin_settlements_page.dart';
+import '../features/settings/admin_approvers_page.dart';
 import '../features/settings/admin_feature_flags_page.dart';
 import '../features/settings/admin_translations_page.dart';
 import '../features/settings/settings_page.dart';
@@ -71,6 +74,7 @@ final adminRouterProvider = Provider<GoRouter>((ref) {
       }
       accessChanges.notify();
     })
+    ..listen(portalChoicePendingProvider, (_, _) => accessChanges.notify())
     ..onDispose(accessChanges.dispose);
 
   final pages = <String, Widget>{
@@ -134,6 +138,7 @@ final adminRouterProvider = Provider<GoRouter>((ref) {
 
     // 11. System
     AdminRoutes.settings: const SettingsPage(),
+    AdminRoutes.approvers: const AdminApproversPage(),
     AdminRoutes.staff: const StaffAdminManageScreen(),
     AdminRoutes.featureFlags: const AdminFeatureFlagsPage(),
     AdminRoutes.audit: const AuditAdminManageScreen(),
@@ -147,7 +152,9 @@ final adminRouterProvider = Provider<GoRouter>((ref) {
       access: ref.read(accessProvider),
       path: state.uri.path,
       from: state.uri.queryParameters[AdminRoutes.fromParameter],
+      tab: state.uri.queryParameters['tab'],
       welcomeFirst: !hadSession,
+      choosePending: ref.read(portalChoicePendingProvider),
     ),
     errorBuilder: (context, state) =>
         const Scaffold(body: AbraStateView(kind: AbraStateKind.notFound)),
@@ -171,6 +178,10 @@ final adminRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => StaffSetPasswordScreen(
           token: state.uri.queryParameters['token'] ?? '',
         ),
+      ),
+      GoRoute(
+        path: AdminRoutes.chooseSystem,
+        builder: (context, state) => const ChooseSystemScreen(),
       ),
       GoRoute(
         path: AdminRoutes.home,

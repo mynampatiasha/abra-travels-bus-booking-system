@@ -6,7 +6,7 @@
 #     each bundle ID below.
 #  3. Environment variable group `abra_ios` (mark them secret):
 #       MAPS_API_KEY              the iOS Google Maps key
-#       GOOGLE_SERVICE_INFO_<APP> base64 of that app's GoogleService-Info.plist (customer, driver)
+#       GOOGLE_SERVICE_INFO_<APP> base64 of that app's GoogleService-Info.plist (customer, driver, partner)
 #
 # Builds go to TestFlight only. Nothing is submitted to App Store review from here.
 
@@ -136,6 +136,10 @@ workflows:
         distribution_type: app_store
         bundle_identifier: com.abratravels.partner
     scripts:
+      - name: Firebase file
+        script: |
+          test -n "$GOOGLE_SERVICE_INFO_PARTNER" || { echo "Add the GOOGLE_SERVICE_INFO_PARTNER variable"; exit 1; }
+          echo "$GOOGLE_SERVICE_INFO_PARTNER" | base64 --decode > ios/Runner/GoogleService-Info.plist
       - *maps_key
       - *packages
       - *signing

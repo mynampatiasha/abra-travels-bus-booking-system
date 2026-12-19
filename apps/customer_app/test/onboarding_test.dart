@@ -55,7 +55,7 @@ void main() {
     });
 
     testWidgets('"Sign in" on the page leads to the language step, then '
-        'Home; the welcome is not shown again', (tester) async {
+        'the sign-in screen; the welcome is not shown again', (tester) async {
       final app = TestApp(isFirstLaunch: true);
       await app.pump(tester);
       await welcomeSignIn(tester);
@@ -64,13 +64,12 @@ void main() {
       expect(find.byType(LanguageScreen), findsOneWidget);
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
-      expect(locationOf(tester), AppRoutes.home);
-      expect(find.byType(AppShell), findsOneWidget);
+      expect(locationOf(tester), AppRoutes.login);
       expect(app.preferences.getBool(WelcomeSeen.preferenceKey), isTrue);
 
-      // The next start of the app goes straight to Home.
+      // The next start of the app does not show the welcome again.
       await app.pump(tester);
-      expect(locationOf(tester), AppRoutes.home);
+      expect(locationOf(tester), isNot(AppRoutes.onboarding));
     });
 
     testWidgets('"Skip" on the page leads to the language step, then Home', (

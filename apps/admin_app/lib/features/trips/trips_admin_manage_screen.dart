@@ -49,8 +49,8 @@ const _fields = <FieldSpec>[
     nameOf,
     isRequired: true,
   ),
-  TextSpec('travelDate', AdminStrings.fieldTravelDate, isRequired: true),
-  TextSpec(
+  DateSpec('travelDate', AdminStrings.fieldTravelDate, isRequired: true),
+  TimeSpec(
     'departureTime',
     AdminStrings.fieldDepartureTime,
     isRequired: true,
@@ -138,15 +138,52 @@ class _AdminTripsPageState extends ConsumerState<AdminTripsPage> {
     );
   }
 
-  void _exportTrips(List<JsonMap> items) {
-    if (items.isEmpty) return;
-    final csvData = StringBuffer();
-    csvData.writeln('Trip,Route,Bus,Departure,Status,StartingFarePaise');
-    for (final t in items) {
-      final bus = t['bus'] is Map ? (t['bus'] as Map)['name'] : '';
-      csvData.writeln('${t['code']},"${t['route']}",$bus,${t['departureTime']},${t['status']},${t['startingFarePaise']}');
+  Future<void> _exportTrips() async {
+    final messenger = AbraToast.of(context);
+    try {
+      final repo = ref.read(catalogueRepositoryProvider);
+      final filters = _buildQuery().filters;
+      final rows = <List<Object?>>[];
+      for (var page = 1; page <= 100; page++) {
+        final result = await repo.list(
+          ResourceQuery('trips', page: page, pageSize: 100, filters: filters),
+        );
+        for (final t in result.items) {
+          final bus = t['bus'] is Map ? (t['bus'] as Map)['name'] : '';
+          rows.add(<Object?>[
+            t['code'] ?? '',
+            t['route'] ?? '',
+            bus ?? '',
+            t['departureTime'] ?? '',
+            t['status'] ?? '',
+            t['startingFarePaise'] ?? '',
+          ]);
+        }
+        if (!result.hasNext) break;
+      }
+      if (!mounted) return;
+      if (rows.isEmpty) {
+        messenger.info('Nothing to export.');
+        return;
+      }
+      downloadBytesFile(
+        AbraExcel.fileName('trips'),
+        AbraExcel.build(
+          header: const <String>[
+            'Trip',
+            'Route',
+            'Bus',
+            'Departure',
+            'Status',
+            'StartingFarePaise',
+          ],
+          rows: rows,
+        ),
+        mimeType: AbraExcel.mimeType,
+      );
+    } on Object catch (error) {
+      if (mounted) messenger.error(failureText(AbraLocalizations.of(context), error));
     }
-    downloadTextFile('trips_export.csv', csvData.toString());
   }
 
   @override
@@ -163,215 +200,161 @@ class _AdminTripsPageState extends ConsumerState<AdminTripsPage> {
         : null;
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = isDark ? const Color(0xFF13222F) : Colors.white;
-    final borderColor = isDark ? const Color(0xFF2A3E50) : const Color(0xFFE2E8F0);
+
+    final operators = isPlatform && operatorsAsync?.value != null
+        ? operatorsAsync!.value!.items
+        : const <JsonMap>[];
 
     return AdminPageRefreshHook(
-      onRefresh: () => ref.invalidate(resourceListProvider(query)),
+      onRefresh: () {
+        ref
+          ..invalidate(resourceListProvider(query))
+          ..invalidate(_tripContextProvider);
+      },
       child: Scaffold(
         backgroundColor: Colors.transparent,
         body: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Page Header matching admin demo model
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-
-                      Text(
-                        'Every trip. Operators publish their own; here you can step in when something goes wrong.',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
-                        ),
-                      ),
-                    ],
+            AbraFilterBar(
+              filters: [
+                AbraFilterSearch(
+                  controller: _searchController,
+                  hint: 'Search trips…',
+                  onChanged: (_) {},
+                  onSubmitted: (val) => setState(() {
+                    _searchQuery = val.trim();
+                    _page = 1;
+                  }),
+                ),
+                if (isPlatform)
+                  AbraFilterDropdown<String>(
+                    label: 'Operator',
+                    value: _selectedOperator == 'ALL' ? '' : _selectedOperator,
+                    width: 190,
+                    items: <String?, String>{
+                      '': 'All Operators',
+                      for (final op in operators)
+                        op['id'] as String:
+                            (op['name'] as String?) ?? (op['companyName'] as String?) ?? op['id'] as String,
+                    },
+                    onChanged: (val) => setState(() {
+                      _selectedOperator = (val == null || val.isEmpty) ? 'ALL' : val;
+                      _page = 1;
+                    }),
                   ),
+                AbraFilterDropdown<String>(
+                  label: 'Status',
+                  value: _selectedStatus == 'ALL' ? '' : _selectedStatus,
+                  width: 165,
+                  items: const <String?, String>{
+                    '': 'All Statuses',
+                    'DRAFT': 'Draft',
+                    'SCHEDULED': 'Scheduled',
+                    'BOARDING': 'Boarding',
+                    'DEPARTED': 'Departed',
+                    'IN_TRANSIT': 'In Transit',
+                    'DELAYED': 'Delayed',
+                    'CANCELLED': 'Cancelled',
+                    'ARRIVED': 'Arrived',
+                  },
+                  onChanged: (val) => setState(() {
+                    _selectedStatus = (val == null || val.isEmpty) ? 'ALL' : val;
+                    _page = 1;
+                  }),
+                ),
+              ],
+              onClear: (_searchQuery.isNotEmpty || _selectedOperator != 'ALL' || _selectedStatus != 'ALL')
+                  ? () => setState(() {
+                      _searchController.clear();
+                      _searchQuery = '';
+                      _selectedOperator = 'ALL';
+                      _selectedStatus = 'ALL';
+                      _page = 1;
+                    })
+                  : null,
+              actions: [
+                AbraBarButton.export(
+                  key: const Key('tripsExportExcel'),
+                  onPressed: _exportTrips,
                 ),
                 if (access.can(PermissionKeys.tripsCreate))
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AbraButton(
-                        label: 'Add',
-                        onPressed: () async {
-                          final created = await showResourceForm(
-                            context,
-                            title: l10n.text(AdminStrings.tripCreateTitle),
-                            fields: _fields,
-                            onSubmit: (values) => repo.post('trips', _withIntegerFare(values)),
-                          );
-                          if (created == true) {
-                            ref.invalidate(resourceListProvider);
-                          }
-                        },
-                      ),
-                      const SizedBox(width: 0, height: 0, child: Text('Add trip for operator')),
-                    ],
+                  AbraBarButton.create(
+                    label: 'Add',
+                    onPressed: () async {
+                      final created = await showResourceForm(
+                        context,
+                        title: l10n.text(AdminStrings.tripCreateTitle),
+                        fields: _fields,
+                        onSubmit: (values) => repo.post('trips', _withIntegerFare(values)),
+                      );
+                      if (created == true) {
+                        ref.invalidate(resourceListProvider);
+                      }
+                    },
                   ),
               ],
-            ),
-            const SizedBox(height: 20),
-
-            // Filter Bar
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: surfaceColor,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: borderColor),
-              ),
-              child: Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  SizedBox(
-                    width: 220,
-                    height: 38,
-                    child: TextField(
-                      controller: _searchController,
-                      decoration: InputDecoration(
-                        hintText: 'Search trips...',
-                        prefixIcon: const Icon(Icons.search, size: 18),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
-                      ),
-                      onSubmitted: (val) {
-                        setState(() {
-                          _searchQuery = val.trim();
-                          _page = 1;
-                        });
-                      },
+              chips: AbraFilterChips(
+                chips: [
+                  if (_searchQuery.isNotEmpty) AbraFilterChipData('Search', _searchQuery),
+                  if (_selectedOperator != 'ALL')
+                    AbraFilterChipData(
+                      'Operator',
+                      operators
+                              .where((op) => op['id'] == _selectedOperator)
+                              .map((op) => (op['name'] as String?) ?? (op['companyName'] as String?) ?? _selectedOperator)
+                              .firstOrNull ??
+                          _selectedOperator,
                     ),
-                  ),
-                  if (isPlatform && operatorsAsync != null)
-                    operatorsAsync.when(
-                      data: (opPage) => SizedBox(
-                        width: 180,
-                        child: DropdownButtonFormField<String>(
-                          initialValue: _selectedOperator,
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Operator',
-                            isDense: true,
-                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                            border: OutlineInputBorder(),
-                          ),
-                          items: [
-                            const DropdownMenuItem(value: 'ALL', child: Text('All Operators')),
-                            for (final op in opPage.items)
-                              DropdownMenuItem(
-                                value: op['id'] as String,
-                                child: Text(
-                                  (op['name'] as String?) ?? (op['companyName'] as String?) ?? op['id'] as String,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                          ],
-                          onChanged: (val) {
-                            if (val != null) {
-                              setState(() {
-                                _selectedOperator = val;
-                                _page = 1;
-                              });
-                            }
-                          },
-                        ),
-                      ),
-                      loading: () => const SizedBox(width: 140, child: LinearProgressIndicator()),
-                      error: (e, st) => const SizedBox.shrink(),
-                    ),
-                  SizedBox(
-                    width: 150,
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _selectedStatus,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Status',
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        border: OutlineInputBorder(),
-                      ),
-                      items: const [
-                        DropdownMenuItem(value: 'ALL', child: Text('All Statuses')),
-                        DropdownMenuItem(value: 'DRAFT', child: Text('Draft')),
-                        DropdownMenuItem(value: 'SCHEDULED', child: Text('Scheduled')),
-                        DropdownMenuItem(value: 'BOARDING', child: Text('Boarding')),
-                        DropdownMenuItem(value: 'DEPARTED', child: Text('Departed')),
-                        DropdownMenuItem(value: 'IN_TRANSIT', child: Text('In Transit')),
-                        DropdownMenuItem(value: 'DELAYED', child: Text('Delayed')),
-                        DropdownMenuItem(value: 'CANCELLED', child: Text('Cancelled')),
-                        DropdownMenuItem(value: 'ARRIVED', child: Text('Arrived')),
-                      ],
-                      onChanged: (val) {
-                        if (val != null) {
-                          setState(() {
-                            _selectedStatus = val;
-                            _page = 1;
-                          });
-                        }
-                      },
-                    ),
-                  ),
-                  tripsAsync.maybeWhen(
-                    data: (pageData) => AbraButton(
-                      label: 'Export',
-                      variant: AbraButtonVariant.secondary,
-                      onPressed: () => _exportTrips(pageData.items),
-                    ),
-                    orElse: () => const SizedBox.shrink(),
-                  ),
+                  if (_selectedStatus != 'ALL') AbraFilterChipData('Status', _selectedStatus),
                 ],
               ),
             ),
             const SizedBox(height: 16),
 
-            // Table
+            // Full-width square table
             tripsAsync.when(
               data: (pageData) {
                 final items = pageData.items;
-                return Container(
-                  decoration: BoxDecoration(
-                    color: surfaceColor,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: borderColor),
-                  ),
+                return AbraTableFrame(
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: DataTable(
-                          columnSpacing: 24,
-                          headingRowHeight: 44,
-                          dataRowMinHeight: 52,
-                          dataRowMaxHeight: 56,
-                          columns: const [
-                            DataColumn(label: Text('Trip', style: TextStyle(fontWeight: FontWeight.bold))),
-                            DataColumn(label: Text('Route', style: TextStyle(fontWeight: FontWeight.bold))),
-                            DataColumn(label: Text('Bus', style: TextStyle(fontWeight: FontWeight.bold))),
-                            DataColumn(label: Text('Departs', style: TextStyle(fontWeight: FontWeight.bold))),
-                            DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.bold))),
-                            DataColumn(label: Text('Seats', style: TextStyle(fontWeight: FontWeight.bold))),
-                            DataColumn(label: Text('From', style: TextStyle(fontWeight: FontWeight.bold))),
-                            DataColumn(label: Text('Actions', style: TextStyle(fontWeight: FontWeight.bold))),
-                          ],
-                          rows: [
-                            for (final t in items)
-                              _buildTripRow(context, ref, t, l10n, access, repo),
-                          ],
+                      LayoutBuilder(
+                        builder: (context, box) => SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(minWidth: box.maxWidth),
+                            child: AbraGridTable(
+                              table: DataTable(
+                                columnSpacing: 24,
+                                headingRowHeight: 44,
+                                dataRowMinHeight: 52,
+                                dataRowMaxHeight: 56,
+                                columns: const [
+                                  DataColumn(label: Text('Trip')),
+                                  DataColumn(label: Text('Route')),
+                                  DataColumn(label: Text('Bus')),
+                                  DataColumn(label: Text('Departs')),
+                                  DataColumn(label: Text('Status')),
+                                  DataColumn(label: Text('Seats')),
+                                  DataColumn(label: Text('From')),
+                                  DataColumn(label: Text('Actions')),
+                                ],
+                                rows: [
+                                  for (final t in items)
+                                    _buildTripRow(context, ref, t, l10n, access, repo),
+                                ],
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                      // Pagination bar
+                      const Divider(height: 1, color: AbraTableStyle.rowLine),
                       Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
@@ -1025,15 +1008,14 @@ class _AdminInventoryPageState extends ConsumerState<AdminInventoryPage> {
                   if (ctx.mounted) {
                     Navigator.of(dialogCtx).pop();
                     ref.invalidate(resourceListProvider);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(isBlocking ? 'Seats blocked.' : 'Seats unblocked.')),
+                    AbraToast.success(
+                      context,
+                      isBlocking ? 'Seats blocked.' : 'Seats unblocked.',
                     );
                   }
                 } catch (e) {
                   if (ctx.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Error: $e')),
-                    );
+                    AbraToast.error(context, 'Error: $e');
                   }
                 }
               },
@@ -1059,7 +1041,11 @@ class _AdminInventoryPageState extends ConsumerState<AdminInventoryPage> {
     final borderColor = isDark ? const Color(0xFF2A3E50) : const Color(0xFFE2E8F0);
 
     return AdminPageRefreshHook(
-      onRefresh: () => ref.invalidate(resourceListProvider(query)),
+      onRefresh: () {
+        ref
+          ..invalidate(resourceListProvider(query))
+          ..invalidate(_tripContextProvider);
+      },
       child: Scaffold(
         backgroundColor: Colors.transparent,
         body: SingleChildScrollView(

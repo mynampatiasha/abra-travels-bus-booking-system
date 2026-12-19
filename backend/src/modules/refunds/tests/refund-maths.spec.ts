@@ -20,7 +20,9 @@ describe('refund maths', () => {
     expect(refundPercentFor(policy, 47.9)).toBe(75);
     expect(refundPercentFor(policy, 6)).toBe(50);
     expect(refundPercentFor(policy, 2)).toBe(0);
-    expect(refundPercentFor([], 100)).toBe(0);
+    // No slabs saved: a full refund (the rule the admin Payout and fees page states)
+    expect(refundPercentFor([], 100)).toBe(100);
+    expect(refundPercentFor([], 0)).toBe(100);
     // The order of the slabs does not matter
     expect(refundPercentFor([...policy].reverse(), 30)).toBe(75);
   });

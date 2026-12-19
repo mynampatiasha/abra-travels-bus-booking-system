@@ -1,6 +1,7 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { type Model, Schema, Types } from 'mongoose';
+import { LIVE_ADDRESSES } from '../../config/live-addresses';
 import { AppConfigService } from '../../config/app-config.service';
 import { ApiException } from '../../common/errors/api-exception';
 import { type ClientRequestInfo } from '../../common/http/client-request-info';
@@ -24,7 +25,11 @@ export const welcomeOfferSettingSchema = new Schema<WelcomeOfferSettingRow>(
     key: { type: String, required: true, unique: true },
     couponId: { type: Schema.Types.ObjectId, default: null },
   },
-  { collection: 'welcome_offer_settings', timestamps: { createdAt: false, updatedAt: true }, versionKey: false },
+  {
+    collection: 'welcome_offer_settings',
+    timestamps: { createdAt: false, updatedAt: true },
+    versionKey: false,
+  },
 );
 
 export interface WelcomeOfferAdminView {
@@ -217,9 +222,8 @@ export class WelcomeOfferService {
     if (!contactPhone.trim()) return null;
     const offer = await this.activeOffer(now);
     if (!offer) return null;
-    const link = this.config?.get('CLIENT_PORTAL_URL') || 'https://abratravels.com';
-    // Use public website/app booking link cleanly rather than portal URL when localhost
-    const bookingLink = link.includes('localhost:5000') ? 'https://abratravels.com' : link;
+    // The customer books on the public website, never on the operator app
+    const bookingLink = this.config?.get('PUBLIC_WEBSITE_URL') || LIVE_ADDRESSES.website;
     return {
       customerId,
       contactName: contactName.trim() || 'Traveller',

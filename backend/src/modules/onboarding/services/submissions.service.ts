@@ -288,6 +288,8 @@ export class SubmissionsService {
             busId: updated.busId?.toHexString() ?? null,
             ...labels,
             resubmission,
+            // Which send this is: an approval message of an earlier one is out of date
+            submittedAt: now.toISOString(),
           },
         },
         session,

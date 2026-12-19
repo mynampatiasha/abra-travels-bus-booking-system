@@ -17,8 +17,8 @@ const List<String> clientAssistantSuggestions = <String>[
   'Daily summary',
   'Bookings today',
   'Occupancy today',
-  'Trips without a driver',
-  'My drivers',
+  'Trips without a captain',
+  'My captains',
 ];
 
 JsonAssistantBackend clientAssistantBackend(ApiClient client) => JsonAssistantBackend(
@@ -49,7 +49,7 @@ Future<void> openClientAssistant(BuildContext context, ApiClient client, {Assist
     backend: clientAssistantBackend(client),
     suggestions: clientAssistantSuggestions,
     greeting:
-        'Ask about your bookings, trips, drivers and today\'s numbers. To assign a driver, say for example "assign Ravi Kumar to TRP-1042"; nothing changes until you confirm.',
+        'Ask about your bookings, trips, captains and today\'s numbers. To assign a captain, say for example "assign Ravi Kumar to TRP-1042"; nothing changes until you confirm.',
     language: Localizations.localeOf(context).languageCode,
     voice: voice,
     onOpenInboxItem: router == null ? null : (item) => router.go(clientInboxTarget(item)),

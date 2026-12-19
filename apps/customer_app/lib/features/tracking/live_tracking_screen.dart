@@ -14,6 +14,7 @@ import 'controllers/tracking_controller.dart';
 import 'models/tracking_models.dart';
 import 'widgets/sos_hold_button.dart';
 import 'widgets/tracking_map.dart';
+import '../../routing/booking_reference.dart';
 
 /// Where the bus is: the map, when it arrives at the customer's stop, how
 /// fresh the position is and who drives. A position older than three minutes
@@ -614,7 +615,7 @@ class _TrackBar extends StatelessWidget {
       label: l10n.text(CustomerStrings.trackShareTrip),
       icon: Icons.share_rounded,
       expand: true,
-      onPressed: () => context.push(AppRoutes.myTripShare(bookingId)),
+      onPressed: () => context.push(AppRoutes.myTripShare(currentBookingAddressPart(context, bookingId))),
     );
     final sos = FilledButton(
       style: FilledButton.styleFrom(
@@ -627,7 +628,7 @@ class _TrackBar extends StatelessWidget {
         ),
         shape: const RoundedRectangleBorder(borderRadius: AbraRadius.medium),
       ),
-      onPressed: () => context.push(AppRoutes.myTripSafety(bookingId)),
+      onPressed: () => context.push(AppRoutes.myTripSafety(currentBookingAddressPart(context, bookingId))),
       child: Text(l10n.text(CustomerStrings.trackSos)),
     );
     return DecoratedBox(

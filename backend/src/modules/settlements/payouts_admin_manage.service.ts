@@ -8,7 +8,7 @@ import { type ClientRequestInfo } from '../../common/http/client-request-info';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
 import { AppConfigService } from '../../config/app-config.service';
 import { TransactionRunner } from '../../database/transaction-runner.service';
-import { CSV_BOM, cellText, csvOf } from '../catalogue-shared/catalogue_export_manage.service';
+import { cellText, csvOf } from '../catalogue-shared/catalogue_export_manage.service';
 import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
 import {
   PAYOUT_BATCH_MODEL,
@@ -453,9 +453,9 @@ export class PayoutsCoreService {
         ].map(cellText),
       );
     }
+    // csvOf already starts with the byte order mark; adding another made a double BOM
     const body = Buffer.from(
-      CSV_BOM +
-        csvOf(['Settlement', 'Operator', 'Account holder', 'Bank', 'IFSC', 'Account number', 'Amount (Rs)', 'Narration'], table),
+      csvOf(['Settlement', 'Operator', 'Account holder', 'Bank', 'IFSC', 'Account number', 'Amount (Rs)', 'Narration'], table),
       'utf8',
     );
     await this.changes.run<{ _id: Types.ObjectId }>({

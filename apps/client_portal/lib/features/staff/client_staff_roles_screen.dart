@@ -11,8 +11,11 @@ import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
+import '../../core/widgets/pinned_actions_table.dart';
+import '../../core/widgets/portal_filter_bar.dart';
+import '../../core/widgets/portal_table_style.dart';
+import '../../shell/portal_refresh_provider.dart';
 import '../../core/browser_files.dart';
-import '../../core/widgets/portal_section_title.dart';
 import '../../core/widgets/portal_status_chip.dart';
 import '../../l10n/portal_strings.dart';
 import 'operator_roles_panel.dart';
@@ -341,60 +344,56 @@ class _ClientStaffRolesScreenState
 
   Future<void> _exportCsv() async {
     try {
+      final query = Uri(
+        queryParameters: <String, String>{
+          'format': 'csv',
+          if (_searchCtrl.text.trim().isNotEmpty)
+            'search': _searchCtrl.text.trim(),
+          if (_statusFilter != 'ALL') 'status': _statusFilter,
+        },
+      ).query;
       final bytes = await ref
           .read(appDependenciesProvider)
           .apiClient
-          .getBytes('client/users/export?format=csv');
-      final stamp = DateTime.now().toIso8601String().substring(0, 10);
-      downloadTextFile('portal_users_$stamp.csv', utf8.decode(bytes));
+          .getBytes('client/users/export?$query');
+      final excelBytes = AbraExcel.fromCsv(
+        utf8.decode(bytes),
+        sheetName: 'Portal users',
+      );
+      downloadBytesFile(
+        AbraExcel.fileName('portal-users'),
+        excelBytes,
+        AbraExcel.mimeType,
+      );
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('The file is ready.')),
-        );
+        AbraToast.success(context, 'The file is ready.');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to export CSV: $e')),
-        );
+        AbraToast.error(context, 'Failed to export CSV: $e');
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    return PortalPageRefreshHook(
+      onRefresh: () {
+        unawaited(_loadUsers());
+        unawaited(_loadMatrix());
+        unawaited(_loadRoleOptions());
+      },
+      child: _page(context),
+    );
+  }
+
+  Widget _page(BuildContext context) {
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(AbraSpacing.xxl),
+      padding: PortalListLayout.padding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          PortalSectionTitle(
-            title: 'Staff and roles',
-            subtitle:
-                'Who in your company can use this portal, and what they can do.',
-            breadcrumbs: const ['System', 'Staff and roles'],
-            actions: [
-              if (_activeTab == 'list') ...[
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.download, size: 16),
-                  label: const Text('Export CSV'),
-                  onPressed: _exportCsv,
-                ),
-                const SizedBox(width: 8),
-                FilledButton.icon(
-                  icon: const Icon(Icons.add, size: 16),
-                  label: const Text('Add user'),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AbraColors.blue,
-                  ),
-                  onPressed: () => _showAddUserDialog(context),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: AbraSpacing.xl),
-
-          // Prototype Tabs: [Portal users (N) | Permission matrix]
+          // Prototype Tabs: [Portal users (N) | Permission matrix | Roles]
           Container(
             padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
@@ -402,23 +401,28 @@ class _ClientStaffRolesScreenState
               borderRadius: BorderRadius.circular(AbraRadius.md),
               border: Border.all(color: AbraColors.border),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _tabChip(
-                  'list',
-                  'Portal users (${_users.length})',
-                ),
-                const SizedBox(width: 4),
-                _tabChip('mat', 'Permission matrix'),
-                if (ref.watch(accessProvider).can(PermissionKeys.rolesRead)) ...[
+            // Scrolls sideways when the page is narrower than the tabs
+            // (for example beside the tablet rail) instead of overflowing.
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _tabChip(
+                    'list',
+                    'Portal users (${_users.length})',
+                  ),
                   const SizedBox(width: 4),
-                  _tabChip('roles', 'Roles'),
+                  _tabChip('mat', 'Permission matrix'),
+                  if (ref.watch(accessProvider).can(PermissionKeys.rolesRead)) ...[
+                    const SizedBox(width: 4),
+                    _tabChip('roles', 'Roles'),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
-          const SizedBox(height: AbraSpacing.lg),
+          const SizedBox(height: PortalListLayout.gap),
 
           if (_activeTab == 'list')
             _buildUsersContent()
@@ -462,45 +466,41 @@ class _ClientStaffRolesScreenState
   // ===== USERS TAB ==================================================================
 
   Widget _buildUsersContent() {
+    final search = _searchCtrl.text.trim();
+    const statusLabels = <String, String>{
+      'ACTIVE': 'Active',
+      'INVITED': 'Invited',
+      'DEACTIVATED': 'Deactivated',
+    };
+    final hasFilters = search.isNotEmpty || _statusFilter != 'ALL';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Filters toolbar matching prototype
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(AbraRadius.md),
-            border: Border.all(color: AbraColors.border),
+        // Search and status (asked of the server), Table/List switch,
+        // ✕ Clear, then Export and Add user. Wraps cleanly on narrow/tablet
+        // screens and stacks full width on phones.
+        PortalFilterBar(
+          search: TextField(
+            controller: _searchCtrl,
+            decoration: portalSearchDecoration(
+              hint: 'Search by person name or email...',
+              onClear: search.isEmpty
+                  ? null
+                  : () {
+                      _searchCtrl.clear();
+                      unawaited(_loadUsers());
+                    },
+            ),
+            onSubmitted: (_) => unawaited(_loadUsers()),
           ),
-          child: Row(
-            children: [
-              Expanded(
-                child: SizedBox(
-                  height: 38,
-                  child: TextField(
-                    controller: _searchCtrl,
-                    decoration: InputDecoration(
-                      hintText: 'Search by person name or email...',
-                      hintStyle: const TextStyle(fontSize: 13),
-                      prefixIcon: const Icon(Icons.search, size: 18),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(AbraRadius.sm),
-                        borderSide: const BorderSide(color: AbraColors.border),
-                      ),
-                    ),
-                    onSubmitted: (_) => unawaited(_loadUsers()),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              DropdownButton<String>(
-                value: _statusFilter,
-                underline: const SizedBox(),
+          filters: [
+            PortalFilter(
+              width: 170,
+              child: DropdownButtonFormField<String>(
+                key: ValueKey('staff-status-$_statusFilter'),
+                isExpanded: true,
+                initialValue: _statusFilter,
+                decoration: portalFilterDecoration(label: 'Status'),
                 items: const [
                   DropdownMenuItem(value: 'ALL', child: Text('All statuses')),
                   DropdownMenuItem(value: 'ACTIVE', child: Text('Active')),
@@ -517,13 +517,17 @@ class _ClientStaffRolesScreenState
                   }
                 },
               ),
-              const SizedBox(width: 8),
+            ),
+          ],
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
               IconButton(
                 tooltip: 'Refresh',
                 icon: const Icon(Icons.refresh, size: 20),
                 onPressed: () => unawaited(_loadUsers()),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 4),
               AbraViewSwitch(
                 key: const Key('staffViewSwitch'),
                 view: AbraViewSwitch.resolveFor(context, _shown),
@@ -531,8 +535,44 @@ class _ClientStaffRolesScreenState
               ),
             ],
           ),
+          onClear: hasFilters
+              ? () {
+                  setState(() {
+                    _searchCtrl.clear();
+                    _statusFilter = 'ALL';
+                  });
+                  unawaited(_loadUsers());
+                }
+              : null,
+          actions: [
+            OutlinedButton.icon(
+              icon: const Icon(Icons.download, size: 16),
+              label: const Text('Export Excel'),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 44),
+              ),
+              onPressed: _exportCsv,
+            ),
+            FilledButton.icon(
+              icon: const Icon(Icons.add, size: 16),
+              label: const Text('Add user'),
+              style: FilledButton.styleFrom(
+                backgroundColor: AbraColors.blue,
+                minimumSize: const Size(0, 44),
+              ),
+              onPressed: () => _showAddUserDialog(context),
+            ),
+          ],
+          chips: [
+            if (search.isNotEmpty) PortalFilterChipData('Search', search),
+            if (_statusFilter != 'ALL')
+              PortalFilterChipData(
+                'Status',
+                statusLabels[_statusFilter] ?? _statusFilter,
+              ),
+          ],
         ),
-        const SizedBox(height: AbraSpacing.md),
+        const SizedBox(height: PortalListLayout.gap),
 
         if (_isLoading)
           const Padding(
@@ -610,17 +650,11 @@ class _ClientStaffRolesScreenState
 
   Widget _buildUsersTable() {
     return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(AbraRadius.lg),
-        border: Border.all(color: AbraColors.border),
-        boxShadow: AbraShadows.soft,
-      ),
+      decoration: PortalTableStyle.frame(context),
       child: SizedBox(
         width: double.infinity,
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: DataTable(
+        child: PinnedActionsTable(
+          table: DataTable(
             headingTextStyle: const TextStyle(
               fontWeight: FontWeight.w700,
               color: AbraColors.textPrimary,
@@ -854,7 +888,7 @@ class _ClientStaffRolesScreenState
                         dialogError = null;
                       });
 
-                      final messenger = ScaffoldMessenger.of(context);
+                      final messenger = AbraToast.of(context);
                       final nav = Navigator.of(ctx);
 
                       try {
@@ -872,9 +906,7 @@ class _ClientStaffRolesScreenState
                         final created = response.decodeObject((JsonMap json) => json);
 
                         nav.pop();
-                        messenger.showSnackBar(
-                          const SnackBar(content: Text('Invitation sent')),
-                        );
+                        messenger.success('Invitation sent');
                         if (mounted) {
                           unawaited(_loadUsers());
                           // The set-password link, for this owner only: copy or share it
@@ -1037,7 +1069,7 @@ class _ClientStaffRolesScreenState
                         dialogError = null;
                       });
 
-                      final messenger = ScaffoldMessenger.of(context);
+                      final messenger = AbraToast.of(context);
                       final nav = Navigator.of(ctx);
 
                       try {
@@ -1053,9 +1085,7 @@ class _ClientStaffRolesScreenState
                             );
 
                         nav.pop();
-                        messenger.showSnackBar(
-                          const SnackBar(content: Text('Saved')),
-                        );
+                        messenger.success('Saved');
                         if (mounted) {
                           unawaited(_loadUsers());
                         }
@@ -1095,7 +1125,7 @@ class _ClientStaffRolesScreenState
                 ? null
                 : FilledButton.styleFrom(backgroundColor: AbraColors.danger),
             onPressed: () async {
-              final messenger = ScaffoldMessenger.of(context);
+              final messenger = AbraToast.of(context);
               Navigator.pop(ctx);
               try {
                 final endpoint = activate ? 'activate' : 'deactivate';
@@ -1104,16 +1134,12 @@ class _ClientStaffRolesScreenState
                     .apiClient
                     .post('client/users/${user.id}/$endpoint');
 
-                messenger.showSnackBar(
-                  SnackBar(content: Text('$actionName successful')),
-                );
+                messenger.success('$actionName successful');
                 if (mounted) {
                   unawaited(_loadUsers());
                 }
               } catch (e) {
-                messenger.showSnackBar(
-                  SnackBar(content: Text('Action failed: $e')),
-                );
+                messenger.error('Action failed: $e');
               }
             },
             child: Text(actionName),
@@ -1184,7 +1210,7 @@ class _ClientStaffRolesScreenState
           const SizedBox(height: 20),
 
           const Text(
-            'What each role can view and manage in the operator portal:',
+            'What each role can view and manage in the partner portal:',
             style: TextStyle(
               fontWeight: FontWeight.w700,
               fontSize: 15,
@@ -1224,78 +1250,49 @@ class _ClientStaffRolesScreenState
             ),
           )
         else
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SizedBox(
-              width: 820,
-              child: Table(
-                border: TableBorder.all(color: AbraColors.divider),
-                columnWidths: const {
-                  0: FlexColumnWidth(3.0),
-                  1: FlexColumnWidth(1.8),
-                  2: FlexColumnWidth(1.8),
-                  3: FlexColumnWidth(1.8),
-                  4: FlexColumnWidth(1.8),
-                },
-                children: [
-                  const TableRow(
-                    decoration: BoxDecoration(color: AbraColors.lightGray),
-                    children: [
-                      Padding(
-                        padding: EdgeInsets.all(12),
-                        child: Text(
-                          'Area / Page',
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      Padding(
-                        padding: EdgeInsets.all(12),
-                        child: Center(
-                          child: Text(
-                            'Owner\n(Full access)',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                      ),
-                      Padding(
-                        padding: EdgeInsets.all(12),
-                        child: Center(
-                          child: Text(
-                            'Manager',
-                            style: TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                      ),
-                      Padding(
-                        padding: EdgeInsets.all(12),
-                        child: Center(
-                          child: Text(
-                            'Booking staff',
-                            style: TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                      ),
-                      Padding(
-                        padding: EdgeInsets.all(12),
-                        child: Center(
-                          child: Text(
-                            'Accounts',
-                            style: TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                      ),
-                    ],
+          Container(
+            width: double.infinity,
+            decoration: PortalTableStyle.frame(context),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: 820,
+                child: Table(
+                  border: const TableBorder(
+                    horizontalInside: BorderSide(color: PortalTableStyle.rowLine),
+                    verticalInside: BorderSide(color: PortalTableStyle.columnLine),
                   ),
-                  for (final row in _matrixRows!)
-                    _matrixRow(
-                      row.title,
-                      row.owner,
-                      row.manager,
-                      row.booking,
-                      row.accounts,
+                  columnWidths: const {
+                    0: FlexColumnWidth(3.0),
+                    1: FlexColumnWidth(1.8),
+                    2: FlexColumnWidth(1.8),
+                    3: FlexColumnWidth(1.8),
+                    4: FlexColumnWidth(1.8),
+                  },
+                  children: [
+                    TableRow(
+                      decoration: const BoxDecoration(
+                        gradient: PortalTableStyle.headerGradient,
+                      ),
+                      children: [
+                        _matrixHeaderCell('Area / Page', align: TextAlign.left),
+                        _matrixHeaderCell('Owner\n(Full access)'),
+                        _matrixHeaderCell('Manager'),
+                        _matrixHeaderCell('Booking staff'),
+                        _matrixHeaderCell('Accounts'),
+                      ],
                     ),
-                ],
+                    for (var i = 0; i < _matrixRows!.length; i++)
+                      _matrixRow(
+                        _matrixRows![i].title,
+                        _matrixRows![i].owner,
+                        _matrixRows![i].manager,
+                        _matrixRows![i].booking,
+                        _matrixRows![i].accounts,
+                        striped: i.isOdd,
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1354,14 +1351,50 @@ class _ClientStaffRolesScreenState
     );
   }
 
+  static Widget _matrixHeaderCell(
+    String text, {
+    TextAlign align = TextAlign.center,
+  }) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: align == TextAlign.left
+        ? null
+        : const BoxDecoration(
+            border: Border(
+              left: BorderSide(color: PortalTableStyle.headerColumnLine),
+            ),
+          ),
+    child: align == TextAlign.left
+        ? Text(
+            text,
+            style: const TextStyle(
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+            ),
+          )
+        : Center(
+            child: Text(
+              text,
+              textAlign: align,
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+              ),
+            ),
+          ),
+  );
+
   static TableRow _matrixRow(
     String section,
     String owner,
     String manager,
     String booking,
-    String accounts,
-  ) {
+    String accounts, {
+    bool striped = false,
+  }) {
     return TableRow(
+      decoration: striped
+          ? const BoxDecoration(color: PortalTableStyle.stripe)
+          : null,
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),

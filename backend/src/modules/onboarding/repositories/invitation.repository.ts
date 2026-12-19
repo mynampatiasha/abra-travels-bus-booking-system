@@ -28,6 +28,11 @@ export class InvitationRepository {
       .exec();
   }
 
+  /** Whether this address was ever invited, whatever became of the invitation. */
+  async existsForEmail(email: string): Promise<boolean> {
+    return (await this.model.exists({ email }).exec()) !== null;
+  }
+
   findByTokenHash(tokenHash: string, session?: ClientSession): Promise<StoredInvitation | null> {
     return this.model
       .findOne({ tokenHash })

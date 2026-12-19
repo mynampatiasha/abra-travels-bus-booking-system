@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, type Model, Types } from 'mongoose';
+import { LIVE_ADDRESSES } from '../../config/live-addresses';
 import { ApiException } from '../../common/errors/api-exception';
 import { type ClientRequestInfo } from '../../common/http/client-request-info';
 import { PaginatedResult } from '../../common/interceptors/response-envelope.interceptor';
@@ -106,7 +107,7 @@ export class StaffClientManageService {
   ) {}
 
   private get clientBaseUrl(): string {
-    return process.env.CLIENT_PORTAL_URL || 'http://localhost:5000';
+    return (process.env.CLIENT_PORTAL_URL || LIVE_ADDRESSES.operatorApp).replace(/\/+$/, '');
   }
 
   private resolveRoleKey(requested: string): string {
@@ -398,7 +399,7 @@ export class StaffClientManageService {
       return user;
     });
 
-    const inviteUrl = `${this.clientBaseUrl}/accept-invite?token=${token}`;
+    const inviteUrl = `${this.clientBaseUrl}/#/accept-invite?token=${token}`;
 
     try {
       await this.messageSender.send({

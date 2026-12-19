@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart' show FormData, MultipartFile;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -21,11 +23,21 @@ import 'sales_widgets.dart';
 /*
  * Admin Refunds (plan D.19, demo page `refunds`): the four number cards, the
  * list with Search, Status and Paid by, Approve and Reject for a refund waiting
- * for approval, Mark paid while it is processing, Retry when it failed, bulk
+ * for approval, Mark paid while it is waiting or processing, Retry when it failed, bulk
  * Approve selected, View, and Export CSV. Every amount comes from the server.
  */
 
 // ===== 1. MODELS =====
+
+/// One word for who paid a refund, everywhere: "Abra" or "Operator".
+String bearerWord(String bearer) => switch (bearer) {
+  'PLATFORM' => 'Abra',
+  'OPERATOR' => 'Operator',
+  _ => readable(bearer),
+};
+
+/// "Seat 2" or "Seats 1, 2" (seat numbers, not a count).
+String seatWords(List<Object?> seats) => seats.isEmpty ? '-' : '${seats.length == 1 ? 'Seat' : 'Seats'} ${seats.join(', ')}';
 
 const refundStatuses = <String>['INITIATED', 'PROCESSING', 'COMPLETED', 'FAILED'];
 const refundBearers = <String>['OPERATOR', 'PLATFORM'];
@@ -262,19 +274,19 @@ class _AdminRefundsPageState extends ConsumerState<AdminRefundsPage> {
       if (!mounted) return;
       await showDialog<void>(
         context: context,
+        // Belongs to this page: it closes when the admin goes to another page
+        useRootNavigator: false,
         builder: (_) => _RefundDetailDialog(
-          id: id,
-          title: '${res['pnr'] ?? id}',
+          // The address may hold the number people read; the buttons need the real id.
+          id: '${res['id'] ?? id}',
+          title: '${res['refundNo'] ?? 'Refund'}',
         ),
       );
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              AbraLocalizations.of(context).text(AbraStrings.stateNoLongerAvailable),
-            ),
-          ),
+        AbraToast.info(
+          context,
+          AbraLocalizations.of(context).text(AbraStrings.stateNoLongerAvailable),
         );
       }
     }
@@ -298,29 +310,35 @@ class _AdminRefundsPageState extends ConsumerState<AdminRefundsPage> {
   }
 
   Future<void> _run(Future<void> Function() action, String done) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     final l10n = AbraLocalizations.of(context);
     setState(() => _busy = true);
     try {
       await action();
-      messenger.showSnackBar(SnackBar(content: Text(done)));
+      messenger.success(done);
       _selected.clear();
       _reload();
     } on Object catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(failureText(l10n, error))));
+      messenger.error(failureText(l10n, error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _export() async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       final bytes = await ref.read(refundsApiProvider).export(_query);
-      final stamp = DateTime.now().toIso8601String().substring(0, 10);
-      downloadBytesFile('refunds-$stamp.csv', bytes, mimeType: 'text/csv');
+      downloadBytesFile(
+        AbraExcel.fileName('refunds'),
+        AbraExcel.fromCsv(utf8.decode(bytes, allowMalformed: true)),
+        mimeType: AbraExcel.mimeType,
+      );
     } on Object {
-      messenger.showSnackBar(const SnackBar(content: Text('The file could not be made. Please try again.')));
+      messenger.error(
+        'The file could not be made.',
+        message: 'Please try again.',
+      );
     }
   }
 
@@ -338,7 +356,7 @@ class _AdminRefundsPageState extends ConsumerState<AdminRefundsPage> {
   }
 
   Future<void> _view(RefundRow row) =>
-      showDialog<void>(context: context, builder: (_) => _RefundDetailDialog(id: row.id, title: row.pnr));
+      showDialog<void>(context: context, useRootNavigator: false, builder: (_) => _RefundDetailDialog(id: row.id, title: '${row.refundNo} · ${row.pnr}'));
 
   @override
   Widget build(BuildContext context) {
@@ -354,53 +372,96 @@ class _AdminRefundsPageState extends ConsumerState<AdminRefundsPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            SalesHeader(
-              section: 'Sales',
-              title: 'Refunds',
-              help: 'Approve, track and retry refunds.',
+            AbraFilterBar(
+              filters: <Widget>[
+                AbraFilterSearch(
+                  controller: _search,
+                  hint: 'Search refund, PNR, customer',
+                  onSubmitted: (text) => _set(_query.copyWith(search: text, page: 1)),
+                  onChanged: (_) {},
+                ),
+                AbraFilterDropdown<String>(
+                  label: 'Status',
+                  value: _query.status,
+                  width: 190,
+                  items: <String?, String>{
+                    '': 'All statuses',
+                    for (final s in refundStatuses) s: readable(s),
+                  },
+                  onChanged: (v) => _set(_query.copyWith(status: v ?? '', page: 1)),
+                ),
+                AbraFilterDropdown<String>(
+                  label: 'Paid by',
+                  value: _query.bearer,
+                  width: 170,
+                  items: <String?, String>{
+                    '': 'All',
+                    for (final b in refundBearers) b: bearerWord(b),
+                  },
+                  onChanged: (v) => _set(_query.copyWith(bearer: v ?? '', page: 1)),
+                ),
+              ],
+              onClear: () {
+                _search.clear();
+                _set(const RefundQuery());
+              },
               actions: <Widget>[
                 if (canExport)
-                  OutlinedButton.icon(onPressed: _export, icon: const Icon(Icons.download, size: 16), label: const Text('Export CSV')),
-              ],
-            ),
-            const SizedBox(height: AbraSpacing.lg),
-            Wrap(
-              spacing: AbraSpacing.md,
-              runSpacing: AbraSpacing.md,
-              children: <Widget>[
-                _NumberCard(icon: Icons.refresh, count: summary?.waiting, label: 'Waiting for approval', onTap: () => _set(_query.copyWith(status: 'INITIATED', page: 1))),
-                _NumberCard(icon: Icons.schedule, count: summary?.processing, label: 'Processing', onTap: () => _set(_query.copyWith(status: 'PROCESSING', page: 1))),
-                _NumberCard(icon: Icons.check, count: summary?.completed, label: 'Completed', onTap: () => _set(_query.copyWith(status: 'COMPLETED', page: 1))),
-                _NumberCard(icon: Icons.error_outline, count: summary?.failed, label: 'Failed', onTap: () => _set(_query.copyWith(status: 'FAILED', page: 1))),
-              ],
-            ),
-            const SizedBox(height: AbraSpacing.lg),
-            Wrap(
-              spacing: AbraSpacing.md,
-              runSpacing: AbraSpacing.md,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: <Widget>[
-                SizedBox(
-                  width: 260,
-                  child: TextField(
-                    controller: _search,
-                    decoration: const InputDecoration(labelText: 'Search', prefixIcon: Icon(Icons.search), isDense: true),
-                    onSubmitted: (text) => _set(_query.copyWith(search: text, page: 1)),
+                  AbraBarButton.export(
+                    key: const Key('refundsExportExcel'),
+                    onPressed: _export,
                   ),
-                ),
-                _Choice(label: 'Status', value: _query.status, options: refundStatuses, onChanged: (v) => _set(_query.copyWith(status: v, page: 1))),
-                _Choice(label: 'Paid by', value: _query.bearer, options: refundBearers, onChanged: (v) => _set(_query.copyWith(bearer: v, page: 1))),
-                TextButton(
-                  onPressed: () {
-                    _search.clear();
-                    _set(const RefundQuery());
-                  },
-                  child: const Text('Clear'),
-                ),
                 AbraViewSwitch(
                   key: const Key('refundsViewSwitch'),
                   view: AbraViewSwitch.resolveFor(context, _shown),
                   onChanged: (v) => setState(() => _shown = v),
+                ),
+              ],
+              chips: AbraFilterChips(
+                chips: <AbraFilterChipData>[
+                  if (_query.search.trim().isNotEmpty)
+                    AbraFilterChipData('Search', _query.search.trim()),
+                  if (_query.status.isNotEmpty)
+                    AbraFilterChipData('Status', readable(_query.status)),
+                  if (_query.bearer.isNotEmpty)
+                    AbraFilterChipData('Paid by', bearerWord(_query.bearer)),
+                ],
+              ),
+            ),
+            const SizedBox(height: AbraSpacing.lg),
+            AbraSummaryCards(
+              cards: <Widget>[
+                AbraSummaryCard(
+                  icon: Icons.refresh,
+                  value: summary == null ? '-' : '${summary.waiting}',
+                  label: 'Waiting for approval',
+                  tone: AbraCardTone.amber,
+                  selected: _query.status == 'INITIATED',
+                  onTap: () => _set(_query.copyWith(status: 'INITIATED', page: 1)),
+                ),
+                AbraSummaryCard(
+                  icon: Icons.schedule,
+                  value: summary == null ? '-' : '${summary.processing}',
+                  label: 'Processing',
+                  tone: AbraCardTone.blue,
+                  selected: _query.status == 'PROCESSING',
+                  onTap: () => _set(_query.copyWith(status: 'PROCESSING', page: 1)),
+                ),
+                AbraSummaryCard(
+                  icon: Icons.check,
+                  value: summary == null ? '-' : '${summary.completed}',
+                  label: 'Completed',
+                  tone: AbraCardTone.green,
+                  selected: _query.status == 'COMPLETED',
+                  onTap: () => _set(_query.copyWith(status: 'COMPLETED', page: 1)),
+                ),
+                AbraSummaryCard(
+                  icon: Icons.error_outline,
+                  value: summary == null ? '-' : '${summary.failed}',
+                  label: 'Failed',
+                  tone: AbraCardTone.violet,
+                  selected: _query.status == 'FAILED',
+                  onTap: () => _set(_query.copyWith(status: 'FAILED', page: 1)),
                 ),
               ],
             ),
@@ -419,7 +480,10 @@ class _AdminRefundsPageState extends ConsumerState<AdminRefundsPage> {
                           : () => _run(() async {
                               final result = await ref.read(refundsApiProvider).bulkApprove(_selected.toList());
                               if (!context.mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${result['approved']} refunds approved')));
+                              AbraToast.success(
+                                context,
+                                '${result['approved']} refunds approved',
+                              );
                             }, 'Done'),
                       icon: const Icon(Icons.check, size: 16),
                       label: const Text('Approve selected'),
@@ -461,18 +525,19 @@ class _AdminRefundsPageState extends ConsumerState<AdminRefundsPage> {
                                     ),
                                   ),
                                 const DataColumn(label: Text('Refund')),
+                                // Status and the buttons first, so they stay on screen on a narrow window
+                                const DataColumn(label: Text('Status')),
+                                const DataColumn(label: Text('Actions')),
                                 const DataColumn(label: Text('Customer')),
                                 const DataColumn(label: Text('Amount')),
                                 const DataColumn(label: Text('Reason')),
                                 const DataColumn(label: Text('Proof')),
                                 const DataColumn(label: Text('Paid by')),
-                                const DataColumn(label: Text('Status')),
                                 const DataColumn(label: Text('Started ▼')),
-                                const DataColumn(label: Text('Actions')),
                               ],
                               rows: <DataRow>[
                                 for (final row in data.items)
-                                  DataRow(cells: <DataCell>[
+                                  DataRow(onSelectChanged: (_) => _view(row), cells: <DataCell>[
                                     if (canManage)
                                       DataCell(Checkbox(
                                         value: _selected.contains(row.id),
@@ -481,14 +546,14 @@ class _AdminRefundsPageState extends ConsumerState<AdminRefundsPage> {
                                             : null,
                                       )),
                                     DataCell(_TwoLines(row.refundNo, row.pnr, bold: true)),
+                                    DataCell(StatusWord(row.statusWord)),
+                                    DataCell(Row(mainAxisSize: MainAxisSize.min, children: _actions(row, canManage))),
                                     DataCell(_TwoLines(row.customerName, row.customerPhone)),
                                     DataCell(_TwoLines(money(row.amountPaise), '${row.refundPercent}%')),
                                     DataCell(SizedBox(width: 200, child: Text(row.rejected ? (row.rejectReason ?? row.reason) : row.reason, maxLines: 2, overflow: TextOverflow.ellipsis))),
                                     DataCell(Text(row.proofCount == 0 ? '-' : '${row.proofCount} file${row.proofCount == 1 ? '' : 's'}')),
-                                    DataCell(Text(readable(row.bearer))),
-                                    DataCell(StatusWord(row.statusWord)),
+                                    DataCell(Text(bearerWord(row.bearer))),
                                     DataCell(Text(row.requestedAt == null ? '-' : dayTime(row.requestedAt!.toIso8601String()))),
-                                    DataCell(Row(mainAxisSize: MainAxisSize.min, children: _actions(row, canManage))),
                                   ]),
                               ],
                             ),
@@ -511,7 +576,7 @@ class _AdminRefundsPageState extends ConsumerState<AdminRefundsPage> {
     );
   }
 
-  /// The demo's buttons per status: Approve and Reject, Mark paid, Retry. View is always there.
+  /// The buttons per status: Approve, Reject and Mark paid; Mark paid; Retry. View is always there.
   List<Widget> _actions(RefundRow row, bool canManage) => <Widget>[
     TextButton(onPressed: () => _view(row), child: const Text('View')),
     if (canManage && row.status == 'INITIATED') ...<Widget>[
@@ -525,6 +590,8 @@ class _AdminRefundsPageState extends ConsumerState<AdminRefundsPage> {
         icon: const Icon(Icons.close, size: 16, color: AbraColors.orangeDark),
         label: const Text('Reject'),
       ),
+      // Paid outside the gateway (for example a payment whose gateway is not set up here)
+      TextButton.icon(onPressed: _busy ? null : () => _markPaid(row), icon: const Icon(Icons.check, size: 16), label: const Text('Mark paid')),
     ],
     if (canManage && row.status == 'PROCESSING' && row.reference == null)
       TextButton.icon(onPressed: _busy ? null : () => _markPaid(row), icon: const Icon(Icons.check, size: 16), label: const Text('Mark paid')),
@@ -538,69 +605,6 @@ class _AdminRefundsPageState extends ConsumerState<AdminRefundsPage> {
 }
 
 // ===== 4. WIDGETS =====
-
-class _NumberCard extends StatelessWidget {
-  const _NumberCard({required this.icon, required this.count, required this.label, required this.onTap});
-
-  final IconData icon;
-  final int? count;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 220,
-    child: Card(
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: AbraRadius.large,
-        child: Padding(
-          padding: const EdgeInsets.all(AbraSpacing.lg),
-          child: Row(
-            children: <Widget>[
-              CircleAvatar(backgroundColor: AbraColors.lightBlue, child: Icon(icon, color: AbraColors.blue)),
-              const SizedBox(width: AbraSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(count == null ? '-' : '$count', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-                    Text(label, style: const TextStyle(fontSize: 13)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-class _Choice extends StatelessWidget {
-  const _Choice({required this.label, required this.value, required this.options, required this.onChanged});
-
-  final String label;
-  final String value;
-  final List<String> options;
-  final ValueChanged<String> onChanged;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 220,
-    child: DropdownButtonFormField<String>(
-      initialValue: value,
-      isDense: true,
-      isExpanded: true,
-      decoration: InputDecoration(labelText: label, isDense: true),
-      items: <DropdownMenuItem<String>>[
-        const DropdownMenuItem<String>(value: '', child: Text('All')),
-        for (final option in options) DropdownMenuItem<String>(value: option, child: Text(readable(option))),
-      ],
-      onChanged: (v) => onChanged(v ?? ''),
-    ),
-  );
-}
 
 class _TwoLines extends StatelessWidget {
   const _TwoLines(this.top, this.bottom, {this.bold = false});
@@ -640,7 +644,7 @@ class _RefundCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 4),
-          Text('${row.customerName} · ${money(row.amountPaise)} (${row.refundPercent}%) · ${readable(row.bearer)}'),
+          Text('${row.customerName} · ${money(row.amountPaise)} (${row.refundPercent}%) · Paid by ${bearerWord(row.bearer)}'),
           Text(row.rejected ? (row.rejectReason ?? row.reason) : row.reason, style: const TextStyle(fontSize: 12)),
           Wrap(children: actions),
         ],
@@ -679,12 +683,12 @@ class _RefundDetailDialog extends ConsumerWidget {
               ('Customer', '${r['customerName']}'),
               ('Operator', '${r['operatorName']}'),
               ('Route', '${r['route']}'),
-              ('Seats', (r['seatIds'] as List? ?? const <Object?>[]).join(', ')),
+              ('Seat numbers', seatWords(r['seatIds'] as List? ?? const <Object?>[])),
               ('Fare of the seats', money((r['farePaise'] as num?)?.toInt() ?? 0)),
               ('Cancellation charge', money((r['chargePaise'] as num?)?.toInt() ?? 0)),
               if (((r['taxAndFeePaise'] as num?)?.toInt() ?? 0) > 0) ('GST and fee back', money((r['taxAndFeePaise'] as num).toInt())),
               ('Refund', '${money((r['amountPaise'] as num?)?.toInt() ?? 0)} (${r['refundPercent']}%)'),
-              ('Paid by', readable('${r['bearer']}')),
+              ('Paid by', '${r['bearer']}' == 'OPERATOR' ? 'Operator (taken off its next settlement)' : 'Abra (not charged to the operator)'),
               ('Status', r['rejected'] == true ? 'Rejected: ${r['rejectReason']}' : readable('${r['status']}')),
               ('Reason', '${r['reason']}'),
               ('Reference', '${r['reference'] ?? '-'}'),

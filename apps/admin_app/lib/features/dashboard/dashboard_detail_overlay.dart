@@ -7,7 +7,6 @@ import 'package:shared_ui/shared_ui.dart';
 import '../../app/providers.dart';
 import '../../routing/admin_route_guard.dart';
 import '../../routing/admin_routes.dart';
-import '../../shell/admin_refresh_provider.dart';
 // Pages that can be shown inside the overlay (same imports the router uses).
 import '../assistant/assistant_insights_page.dart';
 import '../audit/audit_admin_manage_screen.dart';
@@ -215,7 +214,6 @@ class _DashboardDetailOverlayState
   late final Uri _target = Uri.parse(widget.goTo);
   late final bool _hasTarget = widget.goTo.trim().isNotEmpty;
   late final Widget? _page = _hasTarget ? _embeddedPage(_target) : null;
-  late final ProviderContainer _container;
   late final String _startLocation;
   bool _closing = false;
 
@@ -225,7 +223,6 @@ class _DashboardDetailOverlayState
   @override
   void initState() {
     super.initState();
-    _container = ProviderScope.containerOf(context, listen: false);
     _startLocation = _location();
     widget.router.routerDelegate.addListener(_onRouteChanged);
   }
@@ -244,14 +241,6 @@ class _DashboardDetailOverlayState
   @override
   void dispose() {
     widget.router.routerDelegate.removeListener(_onRouteChanged);
-    // An embedded page may have set the top bar's refresh button; clear it.
-    Future<void>.microtask(() {
-      try {
-        _container.read(adminPageRefreshProvider.notifier).setRefresh(null);
-      } on Object {
-        // The app is shutting down; nothing to reset.
-      }
-    });
     super.dispose();
   }
 

@@ -4,13 +4,16 @@ import { buildPageMetadata } from '../lib/seo-metadata-builder';
 
 export const revalidate = 900;
 
-export const metadata: Metadata = buildPageMetadata({
+const pageMetadata = buildPageMetadata({
   title: 'Book bus tickets the easy way',
   description:
     'Book bus tickets between cities in South India. Compare verified operators, timings and fares, and track your bus live.',
   path: '/',
   locale: 'en',
 });
+
+// The home page tab shows the company name only
+export const metadata: Metadata = { ...pageMetadata, title: 'Abra Travels' };
 
 export default function HomePage() {
   return <HomeView locale="en" />;

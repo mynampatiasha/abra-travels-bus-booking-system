@@ -3,9 +3,10 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Icon } from './icon';
+import { textFor } from '../lib/text';
 import { getDictionary } from '../lib/i18n';
 import { todayInIndia } from '../lib/format-india-time';
-import { buildSearchHandoverUrl } from '../lib/booking-app-links';
+import { buildSearchHandoverUrl, hasBookingApp } from '../lib/booking-app-links';
 import type { CityView } from '../lib/types';
 
 interface HomeSearchFormProps {
@@ -47,12 +48,16 @@ export function HomeSearchForm({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!fromCity || !toCity) {
+      showToast(textFor(locale)('No cities are available to search yet.'));
+      return;
+    }
     if (fromCity.toLowerCase() === toCity.toLowerCase()) {
-      showToast('Origin and destination must be different.');
+      showToast(textFor(locale)('Origin and destination must be different.'));
       return;
     }
 
-    if (handoverDirectly) {
+    if (handoverDirectly && hasBookingApp()) {
       const handoverUrl = buildSearchHandoverUrl(fromCity, toCity, travelDate);
       window.location.href = handoverUrl;
     } else {

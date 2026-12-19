@@ -288,7 +288,7 @@ void main() {
     const link = 'http://localhost:5000/accept-invite?token=PORTALTOKEN';
     const message =
         'Hello%20Anita%20Accounts%2C%20you%20have%20been%20invited%20to%20the%20'
-        'Abra%20Travels%20operator%20portal%20as%20Booking%20staff.%20Open%20this%20'
+        'Abra%20Travels%20partner%20portal%20as%20Booking%20staff.%20Open%20this%20'
         'link%20to%20set%20your%20password%3A%20http%3A%2F%2Flocalhost%3A5000%2F'
         'accept-invite%3Ftoken%3DPORTALTOKEN';
     late List<Uri> opened;
@@ -356,7 +356,7 @@ void main() {
       expect(
         opened.last.toString(),
         'mailto:anita@kaveriexpress.in'
-        '?subject=Your%20Abra%20Travels%20operator%20portal%20invitation'
+        '?subject=Your%20Abra%20Travels%20partner%20portal%20invitation'
         '&body=$message',
       );
     });

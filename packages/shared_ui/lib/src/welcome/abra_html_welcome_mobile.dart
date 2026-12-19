@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 class AbraHtmlWelcome extends StatefulWidget {
   const AbraHtmlWelcome({
@@ -35,6 +37,11 @@ class _AbraHtmlWelcomeState extends State<AbraHtmlWelcome> {
           ..setBackgroundColor(const Color(0xFF071A3F))
           ..addJavaScriptChannel('AbraBridge', onMessageReceived: _onMessage)
           ..loadFlutterAsset(widget.asset);
+        // Lets the welcome page's silent video start by itself on Android
+        final platform = _controller!.platform;
+        if (platform is AndroidWebViewController) {
+          unawaited(platform.setMediaPlaybackRequiresUserGesture(false));
+        }
       }
     } catch (_) {}
   }

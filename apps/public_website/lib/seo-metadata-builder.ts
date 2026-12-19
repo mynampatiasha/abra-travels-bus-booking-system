@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 
-const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://abratravels.in';
+const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://booking.abra-travels.com';
 
 export const SUPPORTED_LOCALES = ['en', 'kn', 'te', 'hi', 'ta', 'ml', 'mr', 'bn'] as const;
 export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
@@ -73,7 +73,6 @@ export function buildOrganizationJsonLd(phone = '') {
     '@type': 'Organization',
     name: 'Abra Travels',
     url: BASE_URL,
-    logo: `${BASE_URL}/logo.png`,
     ...(phone
       ? {
           contactPoint: {

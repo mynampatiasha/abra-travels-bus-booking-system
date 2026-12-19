@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -25,6 +27,8 @@ import 'widgets/fare_widgets.dart';
 import 'widgets/hold_widgets.dart';
 import 'widgets/payment_states.dart';
 import 'widgets/payment_widgets.dart';
+import '../my_trips/repositories/trips_repository.dart';
+import '../../routing/booking_reference.dart';
 
 /// Payment: the four ways to pay, one open at a time, then "processing",
 /// and, when it goes wrong, "payment failed" with a way on. The seats stay
@@ -88,7 +92,7 @@ class _PaymentFlow extends ConsumerWidget {
     switch (result.outcome) {
       case PaymentOutcome.success:
         ref.read(seatHoldProvider(tripId).notifier).release();
-        context.go(AppRoutes.bookingConfirmed(result.bookingId ?? ''));
+        unawaited(_openConfirmed(context, ref, result.bookingId ?? ''));
       case PaymentOutcome.timeout:
         context.go(AppRoutes.tripHoldExpired(tripId));
       case PaymentOutcome.failed:
@@ -168,6 +172,16 @@ class _PaymentFlow extends ConsumerWidget {
     final state = ref.watch(paymentProvider(tripId));
     final notifier = ref.read(paymentProvider(tripId).notifier);
     final currency = booking.trip.currency;
+    // Someone else paid the shared link: on to the ticket
+    ref.listen(paymentProvider(tripId).select((s) => s.sharedResult), (_, paid) {
+      if (paid == null) return;
+      ref.read(seatHoldProvider(tripId).notifier).release();
+      if (paid.outcome == PaymentOutcome.success) {
+        unawaited(_openConfirmed(context, ref, paid.bookingId ?? ''));
+      } else {
+        context.go(AppRoutes.tripHoldExpired(tripId));
+      }
+    });
     final amount = formatRupees(
       l10n,
       FareCalculator.compute(
@@ -262,4 +276,17 @@ class _PaymentFlow extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// Opens the confirmation page at the booking's PNR, so the address never shows the database id.
+/// Uses the id only when the PNR cannot be read.
+Future<void> _openConfirmed(BuildContext context, WidgetRef ref, String bookingId) async {
+  var reference = bookingId;
+  try {
+    final booking = await ref.read(tripsRepositoryProvider).booking(bookingId);
+    reference = bookingAddressPart(pnr: booking.ticket.pnr, bookingId: bookingId);
+  } catch (_) {
+    // The page opens by id instead
+  }
+  if (context.mounted) context.go(AppRoutes.bookingConfirmed(reference));
 }

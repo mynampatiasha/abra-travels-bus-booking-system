@@ -109,19 +109,31 @@ class DayPoint {
     required this.bookings,
     required this.grossPaise,
     required this.commissionPaise,
-  });
+    this.refundedPaise = 0,
+    int? netPaise,
+  }) : netPaise = netPaise ?? grossPaise - refundedPaise;
 
   factory DayPoint.fromJson(JsonMap json) => DayPoint(
     day: _str(json['day']),
     bookings: _int(json['bookings']),
     grossPaise: _int(json['grossPaise']),
     commissionPaise: _int(json['commissionPaise']),
+    refundedPaise: _int(json['refundedPaise']),
+    netPaise: json['netPaise'] == null ? null : _int(json['netPaise']),
   );
 
   final String day;
   final int bookings;
+
+  /// What customers paid for the bookings made that day.
   final int grossPaise;
   final int commissionPaise;
+
+  /// Refund money of those bookings (paid or on its way).
+  final int refundedPaise;
+
+  /// [grossPaise] less [refundedPaise].
+  final int netPaise;
 }
 
 class DashboardData {

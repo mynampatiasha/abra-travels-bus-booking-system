@@ -38,7 +38,7 @@ function fakeModel() {
 function build(options: {
   emailSend?: () => Promise<void>;
   whatsApp?: { enabled: boolean; template?: string; approved?: string[] };
-  whatsAppSend?: () => Promise<void>;
+  whatsAppSend?: () => Promise<{ providerMessageId: string } | void>;
   smsSend?: () => Promise<void>;
 }) {
   const model = fakeModel();
@@ -269,6 +269,15 @@ describe('MessageSenderService', () => {
     const view = await sender.send({ ...emailInput, channel: 'SMS', address: '+919876543210' });
     expect(view.status).toBe('FAILED');
     expect(JSON.stringify(view)).not.toContain('secret');
+  });
+
+  it("keeps WhatsApp's message id so a delivery report can find the message", async () => {
+    const { sender, model } = build({
+      whatsApp: { enabled: true, template: 'abra_update' },
+      whatsAppSend: () => Promise.resolve({ providerMessageId: 'wamid.sent-1' }),
+    });
+    await sender.send({ ...emailInput, channel: 'WHATSAPP', address: '+919876543210' });
+    expect(model.docs[0]).toMatchObject({ providerMessageId: 'wamid.sent-1' });
   });
 
   it('does nothing the second time for the same event, channel and address', async () => {

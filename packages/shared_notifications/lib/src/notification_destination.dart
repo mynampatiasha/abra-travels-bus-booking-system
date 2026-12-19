@@ -110,7 +110,8 @@ class NotificationDestination {
     }
 
     if (data['bookingId'] != null && data['bookingId']!.isNotEmpty) {
-      final bookingId = data['bookingId']!;
+      // The PNR people know goes in the address; the id only when no PNR was sent
+      final bookingId = _readable(data['pnr']) ?? data['bookingId']!;
       return NotificationDestination(
         path: '/bookings',
         queryParams: {'open': bookingId},
@@ -138,7 +139,8 @@ class NotificationDestination {
     }
 
     if (data['sosId'] != null && data['sosId']!.isNotEmpty) {
-      final sosId = data['sosId']!;
+      // The alert number (SOS-2026-9882) goes in the address; the id only when none was sent
+      final sosId = _readable(data['alertNumber']) ?? data['sosId']!;
       return NotificationDestination(
         path: '/sos',
         queryParams: {'open': sosId},
@@ -234,4 +236,10 @@ class NotificationDestination {
     if (path.startsWith('/buses/')) return '/buses';
     return path;
   }
+}
+
+/// [value] when it has text, otherwise null.
+String? _readable(String? value) {
+  final text = value?.trim() ?? '';
+  return text.isEmpty ? null : text;
 }

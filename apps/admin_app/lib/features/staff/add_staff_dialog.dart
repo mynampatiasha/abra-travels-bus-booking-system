@@ -51,25 +51,38 @@ String generateStaffPassword({int length = 12, Random? random}) {
   return chars.join();
 }
 
-/// The welcome message the admin sends. Holds no sign-in link.
+/// Why the admin is handing a password over: a new account, or a new
+/// password for an existing one (Edit staff → Set new password).
+enum StaffCredentialsKind { created, passwordReset }
+
+/// The message the admin sends with the login. Holds no sign-in link.
 String staffWelcomeMessage({
   required String name,
   required String email,
   required String password,
   required String role,
   required bool askToChangePassword,
+  StaffCredentialsKind kind = StaffCredentialsKind.created,
 }) {
   final firstName = name.trim().split(RegExp(r'\s+')).first;
   final lines = <String>[
-    'Hi $firstName, welcome to Abra Travels! 🎉',
-    'Your staff account is ready.',
+    if (kind == StaffCredentialsKind.created) ...<String>[
+      'Hi $firstName, welcome to Abra Travels! 🎉',
+      'Your staff account is ready.',
+    ] else ...<String>[
+      'Hi $firstName, your Abra Travels password has been reset.',
+      'Please sign in with these details.',
+    ],
     '',
     'Email: $email',
     'Password: $password',
     'Role: $role',
     if (askToChangePassword) ...<String>[
       '',
-      'Please change your password after your first login.',
+      if (kind == StaffCredentialsKind.created)
+        'Please change your password after your first login.'
+      else
+        'You will be asked to choose a new password when you sign in.',
     ],
   ];
   return lines.join('\n');
@@ -96,14 +109,12 @@ class _AddStaffDialogState extends ConsumerState<AddStaffDialog> {
       ? 'SUPPORT'
       : (widget.roles.isNotEmpty ? widget.roles.first.key : 'SUPPORT');
   bool _askToChangePassword = true;
-  bool _showPassword = false;
   bool _submitting = false;
   String? _error;
 
   /// Set once the account is made: the dialog then shows the summary.
   StaffMember? _created;
   String? _createdPassword;
-  bool _showCreatedPassword = false;
 
   @override
   void dispose() {
@@ -145,18 +156,6 @@ class _AddStaffDialogState extends ConsumerState<AddStaffDialog> {
 
   // ----- Actions ----------------------------------------------------------
 
-  void _generatePassword() {
-    setState(() {
-      _password.text = generateStaffPassword();
-      _showPassword = true;
-    });
-  }
-
-  Future<void> _copyPassword() async {
-    if (_password.text.isEmpty) return;
-    await AbraShare.copy(context, _password.text, confirmation: 'Password copied');
-  }
-
   Future<void> _create() async {
     if (_submitting) return;
     setState(() => _error = null);
@@ -187,54 +186,18 @@ class _AddStaffDialogState extends ConsumerState<AddStaffDialog> {
     }
   }
 
-  String get _message {
-    final created = _created!;
-    return staffWelcomeMessage(
-      name: created.name,
-      email: created.email,
-      password: _createdPassword!,
-      role: created.roleLabel,
-      askToChangePassword: _askToChangePassword,
-    );
-  }
-
-  Future<void> _shareWhatsApp() => AbraShare.whatsApp(
-        context,
-        message: _message,
-        phone: _created!.phone ?? _fullPhone,
-      );
-
-  /// The system share sheet; a browser without one copies the message.
-  Future<void> _shareSystem() async {
-    final message = _message;
-    if (kIsWeb && !browserCanShare(message)) {
-      await AbraShare.copy(
-        context,
-        message,
-        confirmation: 'Sharing is not available here. Message copied.',
-      );
-      return;
-    }
-    try {
-      await Share.share(message, subject: 'Your Abra Travels staff account');
-    } catch (_) {
-      if (!mounted) return;
-      await AbraShare.copy(
-        context,
-        message,
-        confirmation: 'Could not open sharing. Message copied.',
-      );
-    }
-  }
-
-  Future<void> _copyMessage() =>
-      AbraShare.copy(context, _message, confirmation: 'Copied');
-
   // ----- Build ------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
-    return _created == null ? _buildForm(context) : _buildSuccess(context);
+    final created = _created;
+    if (created == null) return _buildForm(context);
+    return StaffCredentialsSummary(
+      member: created,
+      password: _createdPassword!,
+      askToChangePassword: _askToChangePassword,
+      fallbackPhone: _fullPhone,
+    );
   }
 
   Widget _buildForm(BuildContext context) {
@@ -343,93 +306,18 @@ class _AddStaffDialogState extends ConsumerState<AddStaffDialog> {
                       : (v) => setState(() => _role = v ?? _role),
                 ),
                 const SizedBox(height: 12),
-                TextFormField(
-                  key: const Key('add-staff-password'),
+                StaffPasswordFields(
+                  keyPrefix: 'add-staff',
                   controller: _password,
                   enabled: !_submitting,
-                  obscureText: !_showPassword,
-                  autofillHints: const [AutofillHints.newPassword],
-                  decoration: InputDecoration(
-                    labelText: 'Password',
-                    helperText: 'At least $staffPasswordMinLength characters',
-                    border: const OutlineInputBorder(),
-                    suffixIcon: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: _showPassword ? 'Hide password' : 'Show password',
-                          icon: Icon(
-                            _showPassword
-                                ? Icons.visibility_off_outlined
-                                : Icons.visibility_outlined,
-                            size: 20,
-                          ),
-                          onPressed: () =>
-                              setState(() => _showPassword = !_showPassword),
-                        ),
-                        IconButton(
-                          tooltip: 'Copy password',
-                          icon: const Icon(Icons.content_copy_rounded, size: 18),
-                          onPressed: _copyPassword,
-                        ),
-                      ],
-                    ),
-                  ),
-                  validator: (v) {
-                    final password = v ?? '';
-                    if (password.isEmpty) return 'Password is required';
-                    if (password.length < staffPasswordMinLength) {
-                      return 'Use at least $staffPasswordMinLength characters';
-                    }
-                    return null;
-                  },
-                ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    key: const Key('add-staff-generate'),
-                    onPressed: _submitting ? null : _generatePassword,
-                    icon: const Icon(Icons.autorenew_rounded, size: 18),
-                    label: const Text('Generate'),
-                    style: TextButton.styleFrom(foregroundColor: AbraColors.blue),
-                  ),
-                ),
-                CheckboxListTile(
-                  key: const Key('add-staff-must-change'),
-                  value: _askToChangePassword,
-                  onChanged: _submitting
-                      ? null
-                      : (v) => setState(() => _askToChangePassword = v ?? true),
-                  title: const Text('Ask to change password on first login'),
-                  controlAffinity: ListTileControlAffinity.leading,
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
+                  required: true,
+                  askToChangePassword: _askToChangePassword,
+                  onAskToChangePasswordChanged: (v) =>
+                      setState(() => _askToChangePassword = v),
                 ),
                 if (_error != null) ...[
                   const SizedBox(height: 8),
-                  Container(
-                    key: const Key('add-staff-error'),
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: Colors.red.shade50,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: Colors.red.shade200),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(Icons.error_outline, color: Colors.red.shade700, size: 18),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _error!,
-                            style: TextStyle(fontSize: 12, color: Colors.red.shade900),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                  StaffFormError(key: const Key('add-staff-error'), message: _error!),
                 ],
               ],
             ),
@@ -459,12 +347,249 @@ class _AddStaffDialogState extends ConsumerState<AddStaffDialog> {
       ],
     );
   }
+}
 
-  Widget _buildSuccess(BuildContext context) {
-    final created = _created!;
-    final password = _createdPassword!;
+/// The password box with show/hide and copy, **Generate**, and "Ask to change
+/// password on first login". Used by Add staff (a password is required) and
+/// Edit staff → Set new password (left empty, nothing changes). Keys start
+/// with [keyPrefix]: `<prefix>-password`, `-generate`, `-must-change`.
+class StaffPasswordFields extends StatefulWidget {
+  const StaffPasswordFields({
+    required this.keyPrefix,
+    required this.controller,
+    required this.askToChangePassword,
+    required this.onAskToChangePasswordChanged,
+    this.required = true,
+    this.enabled = true,
+    this.label = 'Password',
+    super.key,
+  });
+
+  final String keyPrefix;
+  final TextEditingController controller;
+  final bool askToChangePassword;
+  final ValueChanged<bool> onAskToChangePasswordChanged;
+
+  /// When false an empty box is valid (no new password).
+  final bool required;
+  final bool enabled;
+  final String label;
+
+  @override
+  State<StaffPasswordFields> createState() => _StaffPasswordFieldsState();
+}
+
+class _StaffPasswordFieldsState extends State<StaffPasswordFields> {
+  bool _showPassword = false;
+
+  void _generate() {
+    setState(() {
+      widget.controller.text = generateStaffPassword();
+      _showPassword = true;
+    });
+  }
+
+  Future<void> _copy() async {
+    if (widget.controller.text.isEmpty) return;
+    await AbraShare.copy(context, widget.controller.text, confirmation: 'Password copied');
+  }
+
+  String? _validate(String? value) {
+    final password = value ?? '';
+    if (password.isEmpty) {
+      return widget.required ? 'Password is required' : null;
+    }
+    if (password.length < staffPasswordMinLength) {
+      return 'Use at least $staffPasswordMinLength characters';
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final prefix = widget.keyPrefix;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextFormField(
+          key: Key('$prefix-password'),
+          controller: widget.controller,
+          enabled: widget.enabled,
+          obscureText: !_showPassword,
+          autofillHints: const [AutofillHints.newPassword],
+          decoration: InputDecoration(
+            labelText: widget.label,
+            helperText: 'At least $staffPasswordMinLength characters',
+            border: const OutlineInputBorder(),
+            suffixIcon: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  key: Key('$prefix-password-visibility'),
+                  tooltip: _showPassword ? 'Hide password' : 'Show password',
+                  icon: Icon(
+                    _showPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                    size: 20,
+                  ),
+                  onPressed: () => setState(() => _showPassword = !_showPassword),
+                ),
+                IconButton(
+                  key: Key('$prefix-password-copy'),
+                  tooltip: 'Copy password',
+                  icon: const Icon(Icons.content_copy_rounded, size: 18),
+                  onPressed: _copy,
+                ),
+              ],
+            ),
+          ),
+          validator: _validate,
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            key: Key('$prefix-generate'),
+            onPressed: widget.enabled ? _generate : null,
+            icon: const Icon(Icons.autorenew_rounded, size: 18),
+            label: const Text('Generate'),
+            style: TextButton.styleFrom(foregroundColor: AbraColors.blue),
+          ),
+        ),
+        CheckboxListTile(
+          key: Key('$prefix-must-change'),
+          value: widget.askToChangePassword,
+          onChanged: widget.enabled
+              ? (v) => widget.onAskToChangePasswordChanged(v ?? true)
+              : null,
+          title: const Text('Ask to change password on first login'),
+          controlAffinity: ListTileControlAffinity.leading,
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+        ),
+      ],
+    );
+  }
+}
+
+/// The red box under a staff form with the server's answer (for example the
+/// password rules: "Password: must not contain your email address or phone
+/// number").
+class StaffFormError extends StatelessWidget {
+  const StaffFormError({required this.message, super.key});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.red.shade50,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: Colors.red.shade200),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.error_outline, color: Colors.red.shade700, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(fontSize: 12, color: Colors.red.shade900),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The login details just handed out (Add staff, or Edit staff → Set new
+/// password): name, email, role and the password (masked until shown), with
+/// Share on WhatsApp (to the person's saved number), Share… and Copy. The
+/// password lives only in this dialog: the server keeps a hash.
+class StaffCredentialsSummary extends StatefulWidget {
+  const StaffCredentialsSummary({
+    required this.member,
+    required this.password,
+    required this.askToChangePassword,
+    this.kind = StaffCredentialsKind.created,
+    this.fallbackPhone,
+    this.onDone,
+    super.key,
+  });
+
+  /// Done; closes the dialog when not given.
+  final VoidCallback? onDone;
+
+  final StaffMember member;
+  final String password;
+  final bool askToChangePassword;
+  final StaffCredentialsKind kind;
+
+  /// The WhatsApp number when the record has none (E.164).
+  final String? fallbackPhone;
+
+  @override
+  State<StaffCredentialsSummary> createState() => _StaffCredentialsSummaryState();
+}
+
+class _StaffCredentialsSummaryState extends State<StaffCredentialsSummary> {
+  bool _showPassword = false;
+
+  String get _message => staffWelcomeMessage(
+        name: widget.member.name,
+        email: widget.member.email,
+        password: widget.password,
+        role: widget.member.roleLabel,
+        askToChangePassword: widget.askToChangePassword,
+        kind: widget.kind,
+      );
+
+  String get _shareSubject => widget.kind == StaffCredentialsKind.created
+      ? 'Your Abra Travels staff account'
+      : 'Your new Abra Travels password';
+
+  Future<void> _shareWhatsApp() => AbraShare.whatsApp(
+        context,
+        message: _message,
+        phone: widget.member.phone ?? widget.fallbackPhone,
+      );
+
+  /// The system share sheet; a browser without one copies the message.
+  Future<void> _shareSystem() async {
+    final message = _message;
+    if (kIsWeb && !browserCanShare(message)) {
+      await AbraShare.copy(
+        context,
+        message,
+        confirmation: 'Sharing is not available here. Message copied.',
+      );
+      return;
+    }
+    try {
+      await Share.share(message, subject: _shareSubject);
+    } catch (_) {
+      if (!mounted) return;
+      await AbraShare.copy(
+        context,
+        message,
+        confirmation: 'Could not open sharing. Message copied.',
+      );
+    }
+  }
+
+  Future<void> _copyMessage() => AbraShare.copy(context, _message, confirmation: 'Copied');
+
+  @override
+  Widget build(BuildContext context) {
+    final member = widget.member;
+    final password = widget.password;
     final labelStyle = TextStyle(fontSize: 12, color: Colors.grey.shade600);
     const valueStyle = TextStyle(fontWeight: FontWeight.w600);
+    final created = widget.kind == StaffCredentialsKind.created;
 
     Widget row(String label, Widget value) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
@@ -479,11 +604,11 @@ class _AddStaffDialogState extends ConsumerState<AddStaffDialog> {
 
     return AlertDialog(
       scrollable: true,
-      title: const Row(
+      title: Row(
         children: [
-          Icon(Icons.check_circle, color: Colors.green),
-          SizedBox(width: 8),
-          Text('Staff created'),
+          const Icon(Icons.check_circle, color: Colors.green),
+          const SizedBox(width: 8),
+          Text(created ? 'Staff created' : 'Password changed'),
         ],
       ),
       content: SizedBox(
@@ -501,31 +626,29 @@ class _AddStaffDialogState extends ConsumerState<AddStaffDialog> {
               ),
               child: Column(
                 children: [
-                  row('Name', SelectableText(created.name, style: valueStyle)),
-                  row('Email', SelectableText(created.email, style: valueStyle)),
-                  row('Role', Text(created.roleLabel, style: valueStyle)),
+                  row('Name', SelectableText(member.name, style: valueStyle)),
+                  row('Email', SelectableText(member.email, style: valueStyle)),
+                  row('Role', Text(member.roleLabel, style: valueStyle)),
                   row(
                     'Password',
                     Row(
                       children: [
                         Expanded(
                           child: SelectableText(
-                            _showCreatedPassword ? password : '•' * password.length,
+                            _showPassword ? password : '•' * password.length,
                             key: const Key('add-staff-created-password'),
                             style: valueStyle.copyWith(fontFamily: 'monospace'),
                           ),
                         ),
                         IconButton(
-                          tooltip: _showCreatedPassword ? 'Hide password' : 'Show password',
+                          tooltip: _showPassword ? 'Hide password' : 'Show password',
                           icon: Icon(
-                            _showCreatedPassword
+                            _showPassword
                                 ? Icons.visibility_off_outlined
                                 : Icons.visibility_outlined,
                             size: 20,
                           ),
-                          onPressed: () => setState(
-                            () => _showCreatedPassword = !_showCreatedPassword,
-                          ),
+                          onPressed: () => setState(() => _showPassword = !_showPassword),
                         ),
                       ],
                     ),
@@ -535,7 +658,10 @@ class _AddStaffDialogState extends ConsumerState<AddStaffDialog> {
             ),
             const SizedBox(height: 10),
             Text(
-              'Share the login details with them. This password is not shown again.',
+              created
+                  ? 'Share the login details with them. This password is not shown again.'
+                  : 'They have been signed out on every device. Share the new login '
+                      'details with them. This password is not shown again.',
               style: labelStyle,
             ),
             const SizedBox(height: 12),
@@ -572,7 +698,7 @@ class _AddStaffDialogState extends ConsumerState<AddStaffDialog> {
       actions: [
         ElevatedButton(
           key: const Key('add-staff-done'),
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: widget.onDone ?? () => Navigator.of(context).pop(),
           style: ElevatedButton.styleFrom(
             backgroundColor: AbraColors.blue,
             foregroundColor: Colors.white,

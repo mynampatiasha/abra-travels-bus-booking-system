@@ -1,5 +1,6 @@
 'use client';
 
+import { textFor } from '../lib/text';
 import { useState } from 'react';
 import { Icon } from '../components/icon';
 import { LivePosition } from '../components/live-position';
@@ -9,6 +10,7 @@ import type { TrackingBookingView } from '../lib/types';
 
 interface TrackViewProps {
   initialPnr?: string;
+  locale?: string;
 }
 
 const STATUS_WORDS: Record<string, string> = {
@@ -32,7 +34,8 @@ const inputStyle = {
 } as const;
 
 /** Track my bus (master plan H.5): the PNR and the phone number used for the booking. */
-export function TrackView({ initialPnr = '' }: TrackViewProps) {
+export function TrackView({ initialPnr = '', locale = 'en' }: TrackViewProps) {
+  const tx = textFor(locale);
   const [pnr, setPnr] = useState(initialPnr);
   const [phone, setPhone] = useState('');
   const [result, setResult] = useState<TrackingBookingView | null>(null);
@@ -77,8 +80,8 @@ export function TrackView({ initialPnr = '' }: TrackViewProps) {
   return (
     <section>
       <div className="w" style={{ maxWidth: '720px' }}>
-        <h2>Track your bus</h2>
-        <p className="lead">Enter the PNR from your ticket and the phone number you booked with.</p>
+        <h2>{tx('Track your bus')}</h2>
+        <p className="lead">{tx('Enter the PNR from your ticket and the phone number you booked with.')}</p>
 
         <form onSubmit={handleTrack} className="row rw" style={{ gap: '10px' }}>
           <div className="grow">
@@ -96,10 +99,10 @@ export function TrackView({ initialPnr = '' }: TrackViewProps) {
           <div className="grow">
             <input
               type="tel"
-              aria-label="Phone number"
+              aria-label={tx('Phone number')}
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              placeholder="Phone number"
+              placeholder={tx('Phone number')}
               style={inputStyle}
               maxLength={20}
               required
@@ -107,7 +110,7 @@ export function TrackView({ initialPnr = '' }: TrackViewProps) {
           </div>
           <button type="submit" className="cta" style={{ minHeight: '48px' }} disabled={loading}>
             <Icon name="search" size={18} />
-            {loading ? 'Searching...' : 'Track'}
+            {loading ? tx('Searching...') : tx('Track')}
           </button>
         </form>
 
@@ -126,7 +129,7 @@ export function TrackView({ initialPnr = '' }: TrackViewProps) {
                   {result.route?.from} to {result.route?.to}
                 </b>
                 <span className={`st ${result.status === 'CANCELLED' ? 'r' : result.isLive ? 'g' : 'b'}`}>
-                  {STATUS_WORDS[result.status ?? ''] ?? result.status}
+                  {tx(STATUS_WORDS[result.status ?? ''] ?? result.status ?? '')}
                 </span>
               </div>
               <div className="sm m" style={{ marginTop: '4px' }}>
@@ -134,8 +137,9 @@ export function TrackView({ initialPnr = '' }: TrackViewProps) {
               </div>
               {result.status !== 'CANCELLED' && result.status !== 'ARRIVED' && (
                 <>
-                  <RefreshBar key={tracked?.pnr} refresh={refresh} />
+                  <RefreshBar key={tracked?.pnr} locale={locale} refresh={refresh} />
                   <LivePosition
+                    locale={locale}
                     latitude={result.latitude}
                     longitude={result.longitude}
                     lastSeenSecondsAgo={result.lastSeenSecondsAgo}
@@ -146,7 +150,7 @@ export function TrackView({ initialPnr = '' }: TrackViewProps) {
                     nextStopName={result.nextStopName}
                     progressPercent={result.progressPercent}
                     stops={result.stops}
-                    waitingText="The bus position appears when the driver starts the trip."
+                    waitingText={tx('The bus position appears when the driver starts the trip.')}
                   />
                 </>
               )}

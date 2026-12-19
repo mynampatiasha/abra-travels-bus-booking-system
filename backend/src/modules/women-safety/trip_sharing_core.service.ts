@@ -2,15 +2,20 @@ import { randomBytes } from 'node:crypto';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { type Model, Types } from 'mongoose';
+import { LIVE_ADDRESSES } from '../../config/live-addresses';
 import { ApiException } from '../../common/errors/api-exception';
 import { type ClientRequestInfo } from '../../common/http/client-request-info';
 import { RateLimiterService } from '../../common/rate-limit/rate-limiter.service';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
 import { BOOKING_MODEL, type BookingRow } from '../bookings/bookings_customer.service';
-import { LIVE_TRACKING_MODEL, type LiveTracking } from '../live-tracking/schemas/live-tracking.schema';
+import {
+  LIVE_TRACKING_MODEL,
+  type LiveTracking,
+} from '../live-tracking/schemas/live-tracking.schema';
 import { EventRouter } from '../notifications/event_router_core.service';
 import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
 import { TRIP_MODEL, type Trip } from '../trips/schemas/trip.schema';
+import { tripLabels } from '../trips/trip_labels';
 import { TRIP_SHARE_MODEL, type TripShare } from './schemas/trip-share.schema';
 import { routeEndsOf } from '../trips/route_ends';
 import { AppConfigService } from '../../config/app-config.service';
@@ -48,6 +53,11 @@ export function shareEndsAt(trip: { arrivalAt?: Date; delayMinutes?: number }, n
   return new Date(Math.max(due, now.getTime()) + SHARE_AFTER_ARRIVAL_MS);
 }
 
+/** A trip that arrived or was cancelled: nothing left for family to follow. */
+export function tripHasEnded(status: string | undefined): boolean {
+  return status === 'ARRIVED' || status === 'CANCELLED';
+}
+
 @Injectable()
 export class TripSharingCoreService {
   private readonly logger = new Logger(TripSharingCoreService.name);
@@ -64,9 +74,24 @@ export class TripSharingCoreService {
     @Optional() private readonly roads?: RoadRouteService,
   ) {}
 
+  /** The sharer's own name for the message; never fails the share. */
+  private async sharerName(userId: string): Promise<string> {
+    try {
+      const user = await this.trips.db
+        .collection<{ name?: string }>('users')
+        .findOne({ _id: new Types.ObjectId(userId) }, { projection: { name: 1 } });
+      return user?.name?.trim() || 'A passenger';
+    } catch {
+      return 'A passenger';
+    }
+  }
+
   /** The full web address family members open. */
   private linkFor(token: string): string {
-    const site = (this.config?.get('PUBLIC_WEBSITE_URL') ?? 'https://abratravels.in').replace(/\/+$/, '');
+    const site = (this.config?.get('PUBLIC_WEBSITE_URL') ?? LIVE_ADDRESSES.website).replace(
+      /\/+$/,
+      '',
+    );
     return `${site}/track/share/${token}`;
   }
 
@@ -81,6 +106,13 @@ export class TripSharingCoreService {
     const trip = await this.trips.findById(tripObjectId).lean<Trip>().exec();
     if (!trip) {
       throw new ApiException('RESOURCE_NOT_FOUND', 'Trip not found.');
+    }
+    // Family cannot follow a bus that has already arrived or will not run
+    if (tripHasEnded(trip.status)) {
+      throw new ApiException(
+        'INVALID_STATE_TRANSITION',
+        'This trip has ended, so it can no longer be shared.',
+      );
     }
 
     if (this.rateLimiter) {
@@ -105,7 +137,10 @@ export class TripSharingCoreService {
       }
       const booking = await this.bookings.findOne(bookingQuery).lean<BookingRow>().exec();
       if (!booking) {
-        throw new ApiException('PERMISSION_DENIED', 'You do not have an active booking on this trip to share.');
+        throw new ApiException(
+          'PERMISSION_DENIED',
+          'You do not have an active booking on this trip to share.',
+        );
       }
     }
 
@@ -115,7 +150,10 @@ export class TripSharingCoreService {
     const share = await this.shares.create({
       token,
       tripId: tripObjectId,
-      bookingId: input.bookingId && Types.ObjectId.isValid(input.bookingId) ? new Types.ObjectId(input.bookingId) : undefined,
+      bookingId:
+        input.bookingId && Types.ObjectId.isValid(input.bookingId)
+          ? new Types.ObjectId(input.bookingId)
+          : undefined,
       customerId: new Types.ObjectId(actor.userId),
       sharedWithName: input.sharedWithName.trim(),
       sharedWithPhone: input.sharedWithPhone.trim(),
@@ -150,8 +188,9 @@ export class TripSharingCoreService {
     this.routeDomainEvent('trip.shared', {
       sharedWithName: input.sharedWithName.trim(),
       sharedWithPhone: input.sharedWithPhone.trim(),
-      customerName: 'A passenger',
+      customerName: await this.sharerName(actor.userId),
       route: trip.route ?? '',
+      busRegistration: trip.bus?.registrationNumber ?? '',
       trackingUrl: shareUrl,
     });
 
@@ -211,7 +250,10 @@ export class TripSharingCoreService {
 
     const trip = await this.trips.findById(share.tripId).lean<Trip>().exec();
     if (!trip || trip.status === 'ARRIVED' || trip.status === 'CANCELLED') {
-      return { active: false, message: 'Trip sharing has ended because the bus has arrived at its destination.' };
+      return {
+        active: false,
+        message: 'Trip sharing has ended because the bus has arrived at its destination.',
+      };
     }
 
     // A position is shown only while the bus is running, never an old one from before
@@ -219,14 +261,17 @@ export class TripSharingCoreService {
       ? await this.tracking.findOne({ tripId: share.tripId }).lean<LiveTracking>().exec()
       : null;
     const now = new Date();
-    const secondsAgo = track ? Math.max(0, Math.round((now.getTime() - new Date(track.recordedAt).getTime()) / 1000)) : undefined;
+    const secondsAgo = track
+      ? Math.max(0, Math.round((now.getTime() - new Date(track.recordedAt).getTime()) / 1000))
+      : undefined;
     const isLive = secondsAgo !== undefined && secondsAgo < STALE_AFTER_SECONDS;
     const delayMinutes = isActiveTrip(trip.status) ? (trip.delayMinutes ?? 0) : 0;
     const straight = routeProgress(trip, track ?? undefined, now);
     // The family sees the same road, and progress along it, as the passenger and the driver
     const routePolyline = await this.roads?.roadLine(straight.stops);
     const road = decodeRoadLine(routePolyline);
-    const progress = road.length > 1 ? routeProgress(trip, track ?? undefined, now, road) : straight;
+    const progress =
+      road.length > 1 ? routeProgress(trip, track ?? undefined, now, road) : straight;
 
     return {
       active: true,
@@ -241,7 +286,9 @@ export class TripSharingCoreService {
       isLive,
       busStatus: busStatus(trip.status, secondsAgo),
       lastSeenSecondsAgo: secondsAgo,
-      etaMinutes: isActiveTrip(trip.status) ? minutesUntil(trip.arrivalAt, delayMinutes, now) : undefined,
+      etaMinutes: isActiveTrip(trip.status)
+        ? minutesUntil(trip.arrivalAt, delayMinutes, now)
+        : undefined,
       delayMinutes,
       nextStopName: progress.nextStopName,
       progressPercent: progress.progressPercent,
@@ -271,7 +318,10 @@ export class TripSharingCoreService {
       throw new ApiException('RESOURCE_NOT_FOUND', 'Share not found.');
     }
     const id = new Types.ObjectId(shareId);
-    const existing = await this.shares.findById(id).lean<TripShare & { _id: Types.ObjectId }>().exec();
+    const existing = await this.shares
+      .findById(id)
+      .lean<TripShare & { _id: Types.ObjectId }>()
+      .exec();
     if (!existing) {
       throw new ApiException('RESOURCE_NOT_FOUND', 'Share not found.');
     }
@@ -284,13 +334,18 @@ export class TripSharingCoreService {
       before: { isRevoked: existing.isRevoked },
       describe: () => ({ isRevoked: true }),
       apply: async (session) => {
-        const doc = await this.shares.findOneAndUpdate(
-          { _id: id, isRevoked: false },
-          { $set: { isRevoked: true } },
-          { new: true, session },
-        ).exec();
+        const doc = await this.shares
+          .findOneAndUpdate(
+            { _id: id, isRevoked: false },
+            { $set: { isRevoked: true } },
+            { new: true, session },
+          )
+          .exec();
         if (!doc) {
-          throw new ApiException('INVALID_STATE_TRANSITION', 'This share was already revoked or not found.');
+          throw new ApiException(
+            'INVALID_STATE_TRANSITION',
+            'This share was already revoked or not found.',
+          );
         }
         return doc as any;
       },
@@ -299,12 +354,42 @@ export class TripSharingCoreService {
     return { success: true };
   }
 
-  async listAllShares(): Promise<TripShare[]> {
-    return this.shares
-      .find({})
-      .sort({ createdAt: -1 })
-      .lean<TripShare[]>()
-      .exec();
+  /** Every share for the admin audit, with the names and codes people read in place of ids. */
+  async listAllShares(): Promise<
+    Array<TripShare & { customerName: string; pnr: string | null; tripLabel: string; busNumber: string | null }>
+  > {
+    const shares = await this.shares.find({}).sort({ createdAt: -1 }).lean<TripShare[]>().exec();
+    const labels = await tripLabels(this.trips, shares.map((s) => s.tripId));
+    const customerIds = [...new Set(shares.map((s) => String(s.customerId)))]
+      .filter((id) => Types.ObjectId.isValid(id))
+      .map((id) => new Types.ObjectId(id));
+    const users = customerIds.length
+      ? await this.trips.db
+          .collection<{ _id: Types.ObjectId; name?: string }>('users')
+          .find({ _id: { $in: customerIds } }, { projection: { name: 1 } })
+          .toArray()
+      : [];
+    const names = new Map(users.map((u) => [u._id.toHexString(), u.name?.trim() || '']));
+    const bookingIds = shares.map((s) => s.bookingId).filter((id): id is Types.ObjectId => !!id);
+    const bookings =
+      this.bookings && bookingIds.length
+        ? await this.bookings
+            .find({ _id: { $in: bookingIds } }, { pnr: 1 })
+            .lean<Array<{ _id: Types.ObjectId; pnr?: string }>>()
+            .exec()
+        : [];
+    const pnrs = new Map(bookings.map((b) => [b._id.toHexString(), b.pnr ?? null]));
+    return shares.map((share) => {
+      const trip = labels.get(String(share.tripId));
+      return {
+        ...share,
+        customerName: names.get(String(share.customerId)) || 'Customer',
+        pnr: share.bookingId ? (pnrs.get(String(share.bookingId)) ?? null) : null,
+        tripLabel: trip?.label ?? 'Trip',
+        busNumber: trip?.busNumber ?? null,
+        shareUrl: this.linkFor(share.token),
+      };
+    });
   }
 
   async listCustomerShares(customerId: string): Promise<TripShare[]> {

@@ -10,6 +10,7 @@ import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_permissions/shared_permissions.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/browser_files.dart';
@@ -189,9 +190,8 @@ class _AdminTranslationsPageState extends ConsumerState<AdminTranslationsPage> {
       .firstWhere((l) => l.tag == _language)
       .nativeName;
 
-  void _toast(String message) => ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: Text(message)));
+  void _toast(String message, {required AbraToastKind kind}) =>
+      AbraToast.show(context, kind, message);
 
   // ----- export and import -----
 
@@ -204,9 +204,13 @@ class _AdminTranslationsPageState extends ConsumerState<AdminTranslationsPage> {
         bytes,
         mimeType: 'text/csv',
       );
-      if (mounted) _toast('Translation pack downloaded.');
+      if (mounted) {
+        _toast('Translation pack downloaded.', kind: AbraToastKind.success);
+      }
     } on Object catch (error) {
-      if (mounted) _toast(translationErrorText(error));
+      if (mounted) {
+        _toast(translationErrorText(error), kind: AbraToastKind.error);
+      }
     }
   }
 
@@ -228,7 +232,9 @@ class _AdminTranslationsPageState extends ConsumerState<AdminTranslationsPage> {
     try {
       check = await _upload(name, bytes, dryRun: true);
     } on Object catch (error) {
-      if (mounted) _toast(translationErrorText(error));
+      if (mounted) {
+        _toast(translationErrorText(error), kind: AbraToastKind.error);
+      }
       return;
     }
     if (!mounted) return;
@@ -243,10 +249,13 @@ class _AdminTranslationsPageState extends ConsumerState<AdminTranslationsPage> {
       if (!mounted) return;
       _toast(
         '${saved['changed']} texts saved. The apps show them on their next start.',
+        kind: AbraToastKind.success,
       );
       _reload();
     } on Object catch (error) {
-      if (mounted) _toast(translationErrorText(error));
+      if (mounted) {
+        _toast(translationErrorText(error), kind: AbraToastKind.error);
+      }
     }
   }
 
@@ -262,7 +271,10 @@ class _AdminTranslationsPageState extends ConsumerState<AdminTranslationsPage> {
       ),
     );
     if (saved == true && mounted) {
-      _toast('Saved. The apps show it on their next start.');
+      _toast(
+        'Saved. The apps show it on their next start.',
+        kind: AbraToastKind.success,
+      );
       _reload(firstPage: false);
     }
   }

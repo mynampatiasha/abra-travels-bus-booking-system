@@ -6,6 +6,7 @@ import { TicketsModule } from '../tickets/tickets.module';
 import { RbacModule } from '../rbac/rbac.module';
 import { RealtimeModule } from '../realtime/live_updates_channel';
 import { UsersModule } from '../users/users.module';
+import { WhatsAppApprovalSenderModule } from '../whatsapp-approvals/approval_sender.module';
 import {
   EventRouter,
   type AudienceSpec,
@@ -41,6 +42,8 @@ const OWNERS: AudienceSpec = { kind: 'operator-owners' };
 const CUSTOMERS: AudienceSpec = { kind: 'users', field: 'customerIds' };
 const CUSTOMER: AudienceSpec = { kind: 'user', field: 'customerId' };
 const DRIVER: AudienceSpec = { kind: 'user', field: 'driverId' };
+/** The SOS approvers of one level (their account ids, from the SOS service). */
+const SOS_LEVEL: AudienceSpec = { kind: 'users', field: 'sosStaffIds' };
 const staff = (permission: string): AudienceSpec => ({ kind: 'staff', permission });
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -127,7 +130,7 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
         to: [{ kind: 'user', field: 'agentId' }],
         title: 'Ticket {ticketNumber} is yours',
         body: 'A {categoryLabel} ticket was given to you automatically.',
-        goTo: '/tickets/{ticketId}',
+        goTo: '/tickets/{ticketNumber}',
       },
     ],
   },
@@ -154,7 +157,7 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
         to: [staff('settlements.read')],
         title: 'Settlement query',
         body: '{operatorName}: {query}',
-        goTo: '/settlements/{settlementId}',
+        goTo: '/settlements/{settlementRef}',
       },
     ],
     live: [
@@ -217,7 +220,7 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
       { to: [DRIVER], title: 'New trip assigned', body: tripLabel, goTo: '/trips/{tripId}' },
       {
         to: [OWNERS],
-        title: 'Driver changed',
+        title: 'Captain changed',
         body: '{driverName} now drives {route}, {departureText}.',
         goTo: '/trips/{tripId}',
       },
@@ -240,6 +243,7 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
     notices: [
       {
         to: [CUSTOMERS],
+        appOnly: true,
         title: 'Trip cancelled',
         body: '{route} on {departureText} was cancelled. Your full refund has started.',
         goTo: '/my-trips',
@@ -276,6 +280,7 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
     notices: [
       {
         to: [CUSTOMERS],
+        appOnly: true,
         title: 'Bus running late',
         body: '{route}: about {minutes} minutes late. {reason}',
         goTo: '/my-trips',
@@ -312,6 +317,7 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
     notices: [
       {
         to: [CUSTOMERS],
+        appOnly: true,
         title: 'Boarding started',
         body: 'Your bus {busRegistration} is boarding now.',
         goTo: '/my-trips',
@@ -330,6 +336,7 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
     notices: [
       {
         to: [CUSTOMERS],
+        appOnly: true,
         title: 'Your trip has started',
         body: 'Track your bus live.',
         goTo: '/my-trips',
@@ -344,15 +351,9 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
     ],
   },
   {
+    // The passengers are told by `booking.trip-arrived`, one per booking, so a tap opens that
+    // booking's rating form
     event: 'trip.arrived',
-    notices: [
-      {
-        to: [CUSTOMERS],
-        title: 'You have arrived',
-        body: 'Thanks for travelling. Please rate your trip.',
-        goTo: '/my-trips',
-      },
-    ],
     live: [
       {
         type: 'trip.status-changed',
@@ -502,13 +503,13 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
     messages: [
       {
         template: 'travel_reminder_24h',
-        channels: PHONE_CHANNELS,
+        channels: ALL_CHANNELS,
         contact: BOOKING_CONTACT,
         when: (p) => !isTwoHourReminder(p),
       },
       {
         template: 'travel_reminder_2h',
-        channels: PHONE_CHANNELS,
+        channels: ALL_CHANNELS,
         contact: BOOKING_CONTACT,
         when: isTwoHourReminder,
       },
@@ -521,8 +522,13 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
   {
     event: 'booking.boarding-started',
     messages: [
-      { template: 'boarding_started', channels: PHONE_CHANNELS, contact: BOOKING_CONTACT },
+      { template: 'boarding_started', channels: ALL_CHANNELS, contact: BOOKING_CONTACT },
     ],
+  },
+  {
+    // The app notice comes from `trip.started`; this is the message to each booking's contact
+    event: 'booking.trip-started',
+    messages: [{ template: 'trip_started', channels: ALL_CHANNELS, contact: BOOKING_CONTACT }],
   },
   {
     // The app notices come from `trip.cancelled`; this is the message to each booking's contact
@@ -550,10 +556,18 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
     ],
   },
   {
-    // The app notice comes from `trip.arrived`; this asks each booking's contact for a rating
+    // Tells the customer and asks each booking's contact for a rating
     event: 'booking.trip-arrived',
+    notices: [
+      {
+        to: [CUSTOMER],
+        title: 'You have arrived',
+        body: 'Thanks for travelling. Please rate your trip.',
+        goTo: '/my-trips/{pnr}/rate',
+      },
+    ],
     messages: [
-      { template: 'trip_completed_feedback', channels: ['WHATSAPP'], contact: BOOKING_CONTACT },
+      { template: 'trip_completed_feedback', channels: ALL_CHANNELS, contact: BOOKING_CONTACT },
     ],
   },
   {
@@ -562,7 +576,8 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
       {
         to: [CUSTOMER],
         title: 'Payment failed',
-        body: 'Seats held for {holdMinutes} min. Tap to retry.',
+        // The seats are released as soon as a payment fails, so no hold time is promised
+        body: 'Your seats were released. Tap to book again.',
         goTo: '/my-trips',
       },
     ],
@@ -616,12 +631,12 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
           `SOS from ${raisedByDriver(p) ? 'Driver ' : ''}${text(p.raisedByName)}`,
         body: '{note} {route}',
         goTo: '/sos',
-        when: firstContact,
+        when: (p) => firstContact(p) && !p.sosStaffIds,
       },
       {
         to: [OWNERS],
         title: (p) =>
-          raisedByDriver(p) ? `SOS from Driver ${text(p.raisedByName)}` : 'SOS on your bus',
+          raisedByDriver(p) ? `SOS from Captain ${text(p.raisedByName)}` : 'SOS on your bus',
         body: '{note} {route}',
         goTo: '/live',
         when: firstContact,
@@ -632,6 +647,16 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
         body: 'A passenger raised an SOS. Stop safely and check. The Abra safety team has been alerted.',
         goTo: '/trip',
         when: (p) => firstContact(p) && !raisedByDriver(p),
+      },
+      {
+        // With approver levels set up, only L1 is told at once
+        to: [SOS_LEVEL],
+        title: (p) =>
+          `SOS from ${raisedByDriver(p) ? 'Driver ' : ''}${text(p.raisedByName)}`,
+        body: '{note} {route}',
+        goTo: '/sos',
+        approval: 'SOS',
+        when: (p) => firstContact(p) && Boolean(p.sosStaffIds),
       },
     ],
     live: [
@@ -649,6 +674,34 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
         channels: PHONE_CHANNELS,
         contact: { nameField: 'emergencyContactName', phoneField: 'emergencyContactPhone' },
         when: (p) => !raisedByDriver(p),
+      },
+    ],
+  },
+  {
+    // One event per safety-team member (sos_core.service.ts), told on their own phone and email
+    event: 'sos.team-alert',
+    messages: [
+      {
+        template: 'sos_safety_team',
+        channels: ALL_CHANNELS,
+        contact: {
+          nameField: 'safetyMemberName',
+          phoneField: 'safetyMemberPhone',
+          emailField: 'safetyMemberEmail',
+        },
+      },
+    ],
+  },
+  {
+    // The next approver level, because nobody acknowledged in time
+    event: 'sos.level-alert',
+    notices: [
+      {
+        to: [SOS_LEVEL],
+        title: 'SOS {alertNumber} not acknowledged (level {level})',
+        body: 'Nobody has acknowledged it after {minutes} minutes. Act on it now. {route}',
+        goTo: '/sos',
+        approval: 'SOS',
       },
     ],
   },
@@ -702,7 +755,25 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
         to: [staff('support.read')],
         title: 'New support ticket',
         body: '{ticketRef} - {subject}',
-        goTo: '/tickets/{ticketId}',
+        goTo: '/tickets/{ticketRef}',
+      },
+      {
+        to: [CUSTOMER],
+        title: 'We have your request',
+        body: '{ticketRef}: our team will reply soon.',
+        goTo: '/support',
+      },
+    ],
+    messages: [
+      {
+        template: 'support_received',
+        channels: ['WHATSAPP', 'EMAIL'],
+        contact: {
+          userField: 'customerId',
+          nameField: 'contactName',
+          phoneField: 'contactPhone',
+          emailField: 'contactEmail',
+        },
       },
     ],
   },
@@ -730,7 +801,7 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
         to: [staff('support.read')],
         title: 'Customer replied',
         body: '{subject}',
-        goTo: '/tickets/{ticketId}',
+        goTo: '/tickets/{ticketRef}',
       },
     ],
     live: [{ type: 'ticket.replied', to: [{ user: 'customerId' }, 'staff'], data: ['ticketId'] }],
@@ -780,7 +851,7 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
     notices: [
       {
         to: [OWNERS],
-        title: 'Driver report received',
+        title: 'Captain report received',
         body: (p) =>
           `${text(p.driverName)} sent the ${text(p.reportType)} for ${text(p.period)}${p.late === true ? ' (late)' : ''}.`,
         goTo: '/driver-reports',
@@ -793,7 +864,7 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
     notices: [
       {
         to: [OWNERS],
-        title: 'Driver report sent again',
+        title: 'Captain report sent again',
         body: '{driverName} fixed the {reportType}.',
         goTo: '/driver-reports',
       },
@@ -827,7 +898,7 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
       },
       {
         to: [OWNERS],
-        title: 'Driver report missing',
+        title: 'Captain report missing',
         body: '{driverName}: {reportType} for {period}.',
         goTo: '/driver-reports',
         when: (p) => p.target !== 'DRIVER',
@@ -860,6 +931,7 @@ export class CoreEventRulesRegistration implements OnModuleInit {
     UsersModule,
     TicketsModule,
     CustomersModule,
+    WhatsAppApprovalSenderModule,
   ],
   providers: [EventRouter, CoreEventRulesRegistration],
   exports: [EventRouter],

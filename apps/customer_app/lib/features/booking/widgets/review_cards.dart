@@ -5,7 +5,6 @@ import 'package:shared_ui/shared_ui.dart';
 
 import '../../../core/format/dates.dart';
 import '../../../core/format/rupees.dart';
-import '../../../core/ui/chips.dart';
 import '../../../core/ui/route_label.dart';
 import '../../../core/ui/tonal_button.dart';
 import '../../../l10n/customer_strings.dart';
@@ -161,24 +160,27 @@ class ReviewPointsCard extends StatelessWidget {
   }
 }
 
-/// The coupon box: a field with "Apply", the codes worth trying, the applied
-/// state with "Remove", and the "not valid" state.
+/// The coupon box: a field with "Apply", the full server error when a code is
+/// refused, the coupons the customer can use on this booking as tappable cards,
+/// and the applied state with "Remove".
 class CouponCard extends StatefulWidget {
   const CouponCard({
     required this.coupon,
-    required this.suggestions,
+    required this.eligibleCoupons,
     required this.isChecking,
     required this.onApply,
     required this.onRemove,
+    this.onClearError,
     this.currencyCode = 'INR',
     super.key,
   });
 
   final CouponState coupon;
-  final List<String> suggestions;
+  final List<EligibleCoupon> eligibleCoupons;
   final bool isChecking;
   final ValueChanged<String> onApply;
   final VoidCallback onRemove;
+  final VoidCallback? onClearError;
   final String currencyCode;
 
   @override
@@ -191,16 +193,50 @@ class _CouponCardState extends State<CouponCard> {
   );
 
   @override
+  void didUpdateWidget(covariant CouponCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.coupon.isApplied &&
+        !oldWidget.coupon.isApplied &&
+        _code.text != widget.coupon.code) {
+      _code.value = TextEditingValue(
+        text: widget.coupon.code,
+        selection: TextSelection.collapsed(offset: widget.coupon.code.length),
+      );
+    }
+  }
+
+  @override
   void dispose() {
     _code.dispose();
     super.dispose();
   }
 
+  void _pickCoupon(String code) {
+    if (widget.isChecking) return;
+    _code.value = TextEditingValue(
+      text: code,
+      selection: TextSelection.collapsed(offset: code.length),
+    );
+    if (widget.coupon.status == CouponStatus.invalid) {
+      widget.onClearError?.call();
+    }
+    widget.onApply(code);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AbraLocalizations.of(context);
-    final textTheme = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
+    final textTheme = theme.textTheme;
+    final errorColor = theme.colorScheme.error;
     final coupon = widget.coupon;
+    final isInvalid = coupon.status == CouponStatus.invalid;
+    final errorMessage = isInvalid
+        ? (coupon.message?.trim().isNotEmpty == true
+              ? coupon.message!.trim()
+              : l10n.text(CustomerStrings.couponInvalid))
+        : null;
+
     return AbraCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -258,10 +294,27 @@ class _CouponCardState extends State<CouponCard> {
                     textInputAction: TextInputAction.done,
                     decoration: InputDecoration(
                       labelText: l10n.text(CustomerStrings.couponCodeLabel),
-                      errorText: coupon.status == CouponStatus.invalid
-                          ? l10n.text(CustomerStrings.couponInvalid)
+                      enabledBorder: isInvalid
+                          ? OutlineInputBorder(
+                              borderRadius: AbraRadius.medium,
+                              borderSide: BorderSide(color: errorColor),
+                            )
+                          : null,
+                      focusedBorder: isInvalid
+                          ? OutlineInputBorder(
+                              borderRadius: AbraRadius.medium,
+                              borderSide: BorderSide(
+                                color: errorColor,
+                                width: 1.5,
+                              ),
+                            )
                           : null,
                     ),
+                    onChanged: (_) {
+                      if (widget.coupon.status == CouponStatus.invalid) {
+                        widget.onClearError?.call();
+                      }
+                    },
                     onSubmitted: widget.onApply,
                   ),
                 ),
@@ -276,27 +329,184 @@ class _CouponCardState extends State<CouponCard> {
                 ),
               ],
             ),
-            if (coupon.status != CouponStatus.invalid &&
-                widget.suggestions.isNotEmpty) ...<Widget>[
-              const SizedBox(height: AbraSpacing.sm),
-              Wrap(
-                spacing: AbraSpacing.sm,
-                runSpacing: AbraSpacing.sm,
-                children: <Widget>[
-                  for (final code in widget.suggestions)
-                    SelectChip(
-                      label: code,
-                      selected: false,
-                      onSelected: (_) {
-                        _code.text = code;
-                        widget.onApply(code);
-                      },
+            if (errorMessage != null) ...<Widget>[
+              const SizedBox(height: AbraSpacing.xs + 2),
+              Semantics(
+                liveRegion: true,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Icon(
+                        Icons.error_outline_rounded,
+                        size: 16,
+                        color: errorColor,
+                      ),
                     ),
-                ],
+                    const SizedBox(width: AbraSpacing.xs),
+                    Expanded(
+                      child: Text(
+                        errorMessage,
+                        softWrap: true,
+                        style: textTheme.bodySmall?.copyWith(color: errorColor),
+                      ),
+                    ),
+                  ],
+                ),
               ),
+            ],
+            if (widget.eligibleCoupons.isNotEmpty) ...<Widget>[
+              const SizedBox(height: AbraSpacing.md),
+              Text(
+                l10n.text(CustomerStrings.couponForYouTitle),
+                style: textTheme.labelLarge?.copyWith(
+                  color: AbraColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: AbraSpacing.sm),
+              for (var i = 0; i < widget.eligibleCoupons.length; i++) ...<Widget>[
+                if (i > 0) const SizedBox(height: AbraSpacing.sm),
+                _EligibleCouponTile(
+                  coupon: widget.eligibleCoupons[i],
+                  currencyCode: widget.currencyCode,
+                  enabled: !widget.isChecking,
+                  onTap: () => _pickCoupon(widget.eligibleCoupons[i].code),
+                ),
+              ],
             ],
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _EligibleCouponTile extends StatelessWidget {
+  const _EligibleCouponTile({
+    required this.coupon,
+    required this.currencyCode,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final EligibleCoupon coupon;
+  final String currencyCode;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AbraLocalizations.of(context);
+    final textTheme = Theme.of(context).textTheme;
+    final saved = formatRupees(
+      l10n,
+      coupon.discountPaise,
+      currencyCode: currencyCode,
+    );
+    final conditions = coupon.terms.join(' ');
+
+    return Material(
+      color: AbraColors.tealDark.withValues(alpha: 0.04),
+      borderRadius: AbraRadius.medium,
+      child: InkWell(
+        borderRadius: AbraRadius.medium,
+        onTap: enabled ? onTap : null,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: const EdgeInsets.all(AbraSpacing.md),
+          decoration: BoxDecoration(
+            borderRadius: AbraRadius.medium,
+            border: Border.all(
+              color: AbraColors.tealDark.withValues(alpha: 0.25),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Wrap(
+                spacing: AbraSpacing.sm,
+                runSpacing: AbraSpacing.xs,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
+                children: <Widget>[
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: AbraColors.white,
+                      borderRadius: AbraRadius.small,
+                      border: Border.all(
+                        color: AbraColors.tealDark.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AbraSpacing.sm,
+                        vertical: AbraSpacing.xs,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          const Icon(
+                            Icons.local_offer_outlined,
+                            size: 14,
+                            color: AbraColors.tealDark,
+                          ),
+                          const SizedBox(width: AbraSpacing.xs),
+                          Text(
+                            coupon.code,
+                            style: textTheme.labelLarge?.copyWith(
+                              color: AbraColors.tealDark,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Text(
+                    l10n.text(CustomerStrings.couponYouSave, <String, Object?>{
+                      'amount': saved,
+                    }),
+                    style: textTheme.bodySmall?.copyWith(
+                      color: AbraColors.tealDark,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              if (coupon.offer.isNotEmpty) ...<Widget>[
+                const SizedBox(height: AbraSpacing.xs + 2),
+                Text(
+                  coupon.offer,
+                  style: textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+              if (conditions.isNotEmpty) ...<Widget>[
+                const SizedBox(height: AbraSpacing.xs),
+                Text(
+                  conditions,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: AbraColors.textSecondary,
+                  ),
+                ),
+              ],
+              const SizedBox(height: AbraSpacing.xs + 2),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  l10n.text(CustomerStrings.couponTapToApply),
+                  style: textTheme.labelMedium?.copyWith(
+                    color: AbraColors.tealDark,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

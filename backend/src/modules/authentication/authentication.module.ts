@@ -5,6 +5,7 @@ import {
   GoogleSignInService,
   FirebaseGoogleVerifier,
 } from './google_sign_in';
+import { FleetBridge, PortalController, PortalSignInService } from './portal_sign_in';
 import { USER_MODEL, userSchema } from '../users/schemas/user.schema';
 import { OPERATOR_MODEL, operatorSchema } from '../operators/schemas/operator.schema';
 import { ROLE_MODEL, roleSchema } from '../rbac/schemas/role.schema';
@@ -17,6 +18,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { MongooseModule } from '@nestjs/mongoose';
 import { CryptoModule } from '../../common/crypto/crypto.module';
 import { RateLimitModule } from '../../common/rate-limit/rate-limit.module';
+import { EmailModule } from '../../integrations/email/email.module';
 import { OtpDeliveryModule } from '../../integrations/otp-delivery/otp-delivery.module';
 import { CouponsModule } from '../coupons/coupons.module';
 import { CustomersModule } from '../customers/customers.module';
@@ -33,6 +35,7 @@ import { LoginThrottleService } from './services/login-throttle.service';
 import { MfaService } from './services/mfa.service';
 import { OtpLoginService } from './services/otp-login.service';
 import { OtpService } from './services/otp.service';
+import { OtpEmailBackupService } from './services/otp-email-backup.service';
 import { PasswordHasher } from './services/password-hasher.service';
 import { PasswordLoginService } from './services/password-login.service';
 import { PasswordManagementService } from './services/password-management.service';
@@ -57,6 +60,7 @@ import { TokenRefreshService } from './services/token-refresh.service';
     CryptoModule,
     RateLimitModule,
     OtpDeliveryModule,
+    EmailModule,
     CouponsModule,
     UsersModule,
     CustomersModule,
@@ -68,6 +72,7 @@ import { TokenRefreshService } from './services/token-refresh.service';
     GoogleSignInController,
     ClientPhoneSignInController,
     ClientLoginMethodsController,
+    PortalController,
   ],
   providers: [
     GoogleSignInService,
@@ -76,10 +81,13 @@ import { TokenRefreshService } from './services/token-refresh.service';
     AccessTokenService,
     OtpChallengeRepository,
     OtpService,
+    OtpEmailBackupService,
     LoginThrottleService,
     MfaService,
     AuthSessionIssuer,
     PasswordLoginService,
+    FleetBridge,
+    PortalSignInService,
     OtpLoginService,
     PasswordManagementService,
     TokenRefreshService,

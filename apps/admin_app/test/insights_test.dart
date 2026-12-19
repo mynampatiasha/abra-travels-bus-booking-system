@@ -7,6 +7,7 @@ import 'package:admin_app/routing/admin_routes.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_network/shared_network.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import 'support/test_admin.dart';
 
@@ -258,9 +259,9 @@ void main() {
       tester,
     ) async {
       await openAt(tester, Persona.superAdmin, AdminRoutes.reports);
-      expect(find.textContaining('Gross sales: ₹500'), findsOneWidget);
+      expect(find.textContaining('Customers paid: ₹500'), findsOneWidget);
       expect(find.text('A1'), findsOneWidget);
-      expect(find.text('Gross sales by day'), findsOneWidget);
+      expect(find.text('Sales after refunds, by day booked'), findsOneWidget);
     });
 
     testWidgets(
@@ -316,6 +317,9 @@ void main() {
           },
         );
 
+        // The message card sits over this switch: close it first, as a person would
+        AbraToast.dismissAll(tester.element(find.byType(Scaffold).first));
+        await tester.pump();
         await tester.tap(find.byKey(const Key('shown-p1')));
         await settle(tester);
         expect(
@@ -323,6 +327,9 @@ void main() {
           hasLength(1),
         );
 
+        // The message card sits over this button: close it first, as a person would
+        AbraToast.dismissAll(tester.element(find.byType(Scaffold).first));
+        await tester.pump();
         await tester.tap(find.byKey(const Key('popular-add')));
         await settle(tester);
         await tester.tap(find.byKey(const Key('popular-add-confirm')));
@@ -332,6 +339,9 @@ void main() {
           <String, Object?>{'slug': 'guntur-to-nellore'},
         );
 
+        // The message cards sit over this button: close them first
+        AbraToast.dismissAll(tester.element(find.byType(Scaffold).first));
+        await tester.pump();
         await tester.tap(find.byKey(const Key('delete-p2')));
         await settle(tester);
         await tester.tap(find.byKey(const Key('confirm-delete')));

@@ -1,15 +1,21 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
-import '../../shell/admin_refresh_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_localization/shared_localization.dart';
+import 'package:shared_models/shared_models.dart';
 import 'package:shared_permissions/shared_permissions.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/async_value_view.dart';
 import '../../core/browser_files.dart';
 import '../../core/failure_text.dart';
+import '../catalogue/catalogue_repository.dart' show optionsProvider;
+import '../catalogue/widgets/catalogue_common.dart' show operatorNameOf;
 import 'admin_refunds_page.dart' show pickRefundProof, refundsApiProvider;
+import '../../shell/admin_refresh_provider.dart';
 import 'sales_api.dart';
 import 'sales_widgets.dart';
 
@@ -60,13 +66,20 @@ class _AdminBookingsPageState extends ConsumerState<AdminBookingsPage> {
   void _set(SalesQuery query) => setState(() => _query = query);
 
   Future<void> _export() async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       final bytes = await ref.read(salesApiProvider).export('admin/bookings', _query);
-      final stamp = DateTime.now().toIso8601String().substring(0, 10);
-      downloadBytesFile('bookings-$stamp.csv', bytes, mimeType: 'text/csv');
+      // The server's CSV, the same rows and columns, as an Excel file.
+      downloadBytesFile(
+        AbraExcel.fileName('bookings'),
+        AbraExcel.fromCsv(utf8.decode(bytes, allowMalformed: true)),
+        mimeType: AbraExcel.mimeType,
+      );
     } on Object {
-      messenger.showSnackBar(const SnackBar(content: Text('The file could not be made. Please try again.')));
+      messenger.error(
+        'The file could not be made.',
+        message: 'Please try again.',
+      );
     }
   }
 
@@ -77,6 +90,12 @@ class _AdminBookingsPageState extends ConsumerState<AdminBookingsPage> {
       return _BookingDetailView(id: openId, onBack: () => setState(() => _openId = null));
     }
     final page = ref.watch(adminBookingsProvider(_query));
+    final isPlatform = ref.watch(accessProvider).hasPlatformScope;
+    final operators = <String, String>{
+      if (isPlatform)
+        for (final record in ref.watch(optionsProvider('operators')).value ?? const <JsonMap>[])
+          if (record['id'] is String) record['id']! as String: operatorNameOf(record),
+    };
     return AdminPageRefreshHook(
       onRefresh: () => ref.invalidate(adminBookingsProvider(_query)),
       child: Scaffold(
@@ -86,25 +105,47 @@ class _AdminBookingsPageState extends ConsumerState<AdminBookingsPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            SalesHeader(
-              section: 'Sales',
-              title: 'Bookings',
-              help: 'Every booking with who, where and how much. Open one to see the passengers and payments.',
-              actions: <Widget>[
-                OutlinedButton.icon(onPressed: _export, icon: const Icon(Icons.download, size: 16), label: const Text('Export CSV')),
-              ],
-            ),
-            const SizedBox(height: AbraSpacing.lg),
             SalesFilterBar(
               controller: _search,
               statuses: _bookingStatuses,
               status: _query.status,
+              filters: <Widget>[
+                SalesDateFilter(
+                  label: 'Booked from',
+                  value: _query.from,
+                  onChanged: (day) => _set(_query.copyWith(from: day, page: 1)),
+                ),
+                SalesDateFilter(
+                  label: 'Booked to',
+                  value: _query.to,
+                  onChanged: (day) => _set(_query.copyWith(to: day, page: 1)),
+                ),
+                if (isPlatform)
+                  AbraFilterDropdown<String>(
+                    label: 'Operator',
+                    value: _query.operatorId,
+                    width: 200,
+                    items: <String?, String>{'': 'All operators', ...operators},
+                    onChanged: (id) => _set(_query.copyWith(operatorId: id ?? '', page: 1)),
+                  ),
+              ],
               onSearch: (text) => _set(_query.copyWith(search: text, page: 1)),
               onStatus: (status) => _set(_query.copyWith(status: status, page: 1)),
               onClear: () {
                 _search.clear();
                 _set(const SalesQuery());
               },
+              actions: <Widget>[
+                AbraBarButton.export(key: const Key('bookingsExportExcel'), onPressed: _export),
+              ],
+              chips: <AbraFilterChipData>[
+                if (_query.search.trim().isNotEmpty) AbraFilterChipData('Search', _query.search.trim()),
+                if (_query.from.isNotEmpty) AbraFilterChipData('Booked from', salesDay(_query.from)),
+                if (_query.to.isNotEmpty) AbraFilterChipData('Booked to', salesDay(_query.to)),
+                if (_query.operatorId.isNotEmpty)
+                  AbraFilterChipData('Operator', operators[_query.operatorId] ?? _query.operatorId),
+                if (_query.status.isNotEmpty) AbraFilterChipData('Status', readable(_query.status)),
+              ],
             ),
             const SizedBox(height: AbraSpacing.lg),
             AsyncValueView<SalesPage<BookingRow>>(
@@ -123,13 +164,13 @@ class _AdminBookingsPageState extends ConsumerState<AdminBookingsPage> {
                             showCheckboxColumn: false,
                             columns: const <DataColumn>[
                               DataColumn(label: Text('PNR')),
+                              DataColumn(label: Text('Status')),
                               DataColumn(label: Text('Passenger')),
                               DataColumn(label: Text('Route')),
                               DataColumn(label: Text('Operator')),
                               DataColumn(label: Text('Departure')),
                               DataColumn(label: Text('Seats')),
-                              DataColumn(label: Text('Amount')),
-                              DataColumn(label: Text('Status')),
+                              DataColumn(label: Text('Paid')),
                               DataColumn(label: Text('Payment')),
                               DataColumn(label: Text('')),
                             ],
@@ -139,6 +180,7 @@ class _AdminBookingsPageState extends ConsumerState<AdminBookingsPage> {
                                   onSelectChanged: (_) => setState(() => _openId = row.id),
                                   cells: <DataCell>[
                                     DataCell(Text(row.pnr, style: const TextStyle(fontWeight: FontWeight.w700))),
+                                    DataCell(_BookingStatus(row)),
                                     DataCell(Column(
                                       mainAxisAlignment: MainAxisAlignment.center,
                                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -147,9 +189,12 @@ class _AdminBookingsPageState extends ConsumerState<AdminBookingsPage> {
                                     DataCell(Text(row.route)),
                                     DataCell(Text(row.operatorName)),
                                     DataCell(Text(dayTime(row.departureAt))),
-                                    DataCell(Text(row.seats)),
-                                    DataCell(Text(money(row.amountPaise))),
-                                    DataCell(StatusWord(row.status)),
+                                    DataCell(Text(row.seatsText)),
+                                    DataCell(
+                                      row.refundedPaise > 0
+                                          ? Text('${money(row.amountPaise)}\n-${money(row.refundedPaise)} refunded')
+                                          : Text(money(row.amountPaise)),
+                                    ),
                                     DataCell(StatusWord(row.paymentStatus)),
                                     DataCell(TextButton(onPressed: () => setState(() => _openId = row.id), child: const Text('View'))),
                                   ],
@@ -230,7 +275,7 @@ class _DetailBody extends ConsumerWidget {
     final cancellable = const <String>['CONFIRMED', 'PARTIALLY_CANCELLED'].contains(row.status) &&
         ref.watch(accessProvider).can(PermissionKeys.bookingsCancel);
     Future<void> cancel() async {
-      final messenger = ScaffoldMessenger.of(context);
+      final messenger = AbraToast.of(context);
       final active = <String>[
         for (final p in detail.passengers)
           if ('${p['status']}' != 'CANCELLED') '${p['seatId']}',
@@ -240,16 +285,16 @@ class _DetailBody extends ConsumerWidget {
         builder: (_) => _CancelBookingDialog(id: row.id, pnr: row.pnr, seats: active),
       );
       if (done != true) return;
-      messenger.showSnackBar(const SnackBar(content: Text('Cancelled. Seats returned to sale.')));
+      messenger.success('Cancelled.', message: 'Seats returned to sale.');
       ref.invalidate(adminBookingDetailProvider(row.id));
     }
     Future<void> resend() async {
-      final messenger = ScaffoldMessenger.of(context);
+      final messenger = AbraToast.of(context);
       try {
         await ref.read(salesApiProvider).resendTicket(row.id);
-        messenger.showSnackBar(const SnackBar(content: Text('The ticket message is queued again.')));
+        messenger.success('The ticket message is queued again.');
       } on Object {
-        messenger.showSnackBar(const SnackBar(content: Text('It could not be sent. Please try again.')));
+        messenger.error('It could not be sent.', message: 'Please try again.');
       }
     }
 
@@ -260,7 +305,7 @@ class _DetailBody extends ConsumerWidget {
           children: <Widget>[
             Text(row.pnr, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
             const SizedBox(width: AbraSpacing.md),
-            StatusWord(row.status),
+            _BookingStatus(row),
             const Spacer(),
             if (cancellable) ...<Widget>[
               OutlinedButton.icon(
@@ -314,11 +359,21 @@ class _DetailBody extends ConsumerWidget {
         const Divider(height: 32),
         const Text('Amount', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
         const SizedBox(height: AbraSpacing.sm),
-        _line('Fare', money(detail.baseFarePaise)),
-        _line('GST', money(detail.gstPaise)),
-        _line('Platform fee', money(detail.feePaise)),
-        _line(detail.couponCode == null ? 'Discount' : 'Discount (${detail.couponCode})', '-${money(detail.discountPaise)}'),
-        _line('Total', money(row.amountPaise)),
+        _line('Seat fare', money(detail.baseFarePaise)),
+        _line('  Operator fare', money(detail.baseFarePaise - detail.commissionPaise)),
+        _line('  Abra commission', money(detail.commissionPaise)),
+        if (detail.gstPaise > 0) _line('GST', money(detail.gstPaise)),
+        if (detail.feePaise > 0) _line('Convenience fee', money(detail.feePaise)),
+        if (detail.discountPaise > 0)
+          _line(detail.couponCode == null ? 'Discount' : 'Discount (${detail.couponCode})', '-${money(detail.discountPaise)}'),
+        _line('Customer paid', money(row.amountPaise)),
+        for (final r in detail.refunds)
+          _line(
+            'Refund ${r['refundNo'] ?? ''}',
+            '-${money((r['amountPaise'] as num?)?.toInt() ?? 0)} · seat ${(r['seatIds'] as List<Object?>?)?.join(', ') ?? ''} · '
+                '${r['rejected'] == true ? 'Rejected' : readable('${r['status']}')}',
+          ),
+        if (row.refundedPaise > 0) _line('Paid, after refunds', money(row.netPaidPaise ?? row.amountPaise - row.refundedPaise)),
         const Divider(height: 32),
         const Text('Payments', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
         const SizedBox(height: AbraSpacing.sm),
@@ -351,6 +406,8 @@ class _CancelBookingDialogState extends ConsumerState<_CancelBookingDialog> {
   final _reason = TextEditingController();
   late final Set<String> _chosen = widget.seats.toSet();
   final List<(String, String)> _files = <(String, String)>[];
+  /// Who pays the refund: 'PLATFORM' (Abra) or 'OPERATOR'. The admin must choose; no default.
+  String? _bearer;
   String? _problem;
   bool _busy = false;
 
@@ -382,6 +439,7 @@ class _CancelBookingDialogState extends ConsumerState<_CancelBookingDialog> {
     if (percentText.isNotEmpty && (percent == null || percent < 0 || percent > 100)) {
       return setState(() => _problem = 'Refund percent must be 0 to 100');
     }
+    if (_bearer == null) return setState(() => _problem = 'Choose who pays the refund');
     if (_reason.text.trim().length < 3) return setState(() => _problem = 'Write the reason');
     setState(() {
       _busy = true;
@@ -394,6 +452,7 @@ class _CancelBookingDialogState extends ConsumerState<_CancelBookingDialog> {
         seatIds: widget.seats.where(_chosen.contains).toList(),
         refundPercent: percent,
         proofFileIds: _files.map((f) => f.$1).toList(),
+        refundBearer: _bearer,
       );
       if (mounted) Navigator.of(context).pop(true);
     } on Object catch (error) {
@@ -435,6 +494,39 @@ class _CancelBookingDialogState extends ConsumerState<_CancelBookingDialog> {
               ),
             ),
             const SizedBox(height: AbraSpacing.md),
+            const Text('Who pays the refund? *', style: TextStyle(fontSize: 13)),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                ChoiceChip(
+                  key: const ValueKey<String>('cancel-bearer-platform'),
+                  label: const Text('Abra pays'),
+                  selected: _bearer == 'PLATFORM',
+                  onSelected: (_) => setState(() => _bearer = 'PLATFORM'),
+                ),
+                ChoiceChip(
+                  key: const ValueKey<String>('cancel-bearer-operator'),
+                  label: const Text('Operator pays'),
+                  selected: _bearer == 'OPERATOR',
+                  onSelected: (_) => setState(() => _bearer = 'OPERATOR'),
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                switch (_bearer) {
+                  'PLATFORM' => 'Abra pays the refund. The operator keeps its full payout for these seats.',
+                  'OPERATOR' =>
+                    'The refund is taken off the operator\'s next settlement, and Abra gives back its commission on these seats.',
+                  _ => 'Choose one. Abra pays: the operator is not charged. Operator pays: it comes off the operator\'s payout.',
+                },
+                style: const TextStyle(fontSize: 12, color: AbraColors.textSecondary),
+              ),
+            ),
+            const SizedBox(height: AbraSpacing.md),
             TextField(controller: _reason, minLines: 2, maxLines: 4, decoration: const InputDecoration(labelText: 'Reason *')),
             const SizedBox(height: AbraSpacing.md),
             const Text('Proof (screenshot or file)', style: TextStyle(fontSize: 13)),
@@ -471,4 +563,24 @@ class _CancelBookingDialogState extends ConsumerState<_CancelBookingDialog> {
       ),
     ],
   );
+}
+
+/// The booking's real state in words ("Part cancelled", "Completed"), from the server; the stored
+/// word from an older server.
+class _BookingStatus extends StatelessWidget {
+  const _BookingStatus(this.row);
+
+  final BookingRow row;
+
+  @override
+  Widget build(BuildContext context) {
+    if (row.statusLabel.isEmpty) return StatusWord(row.status);
+    final color = switch (row.shownStatus) {
+      'CONFIRMED' || 'COMPLETED' => AbraColors.teal,
+      'PARTIALLY_CANCELLED' || 'REFUND_PENDING' || 'PAYMENT_PENDING' => AbraColors.orange,
+      'CANCELLED' || 'FAILED' || 'EXPIRED' => AbraColors.danger,
+      _ => AbraColors.textSecondary,
+    };
+    return Text(row.statusLabel, style: TextStyle(color: color, fontWeight: FontWeight.w700));
+  }
 }

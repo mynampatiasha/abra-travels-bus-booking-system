@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import '../../core/widgets/pinned_actions_table.dart';
 import '../../shell/portal_refresh_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_core/shared_core.dart';
@@ -7,12 +10,14 @@ import 'package:shared_models/shared_models.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_permissions/shared_permissions.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/async_value_view.dart';
 import '../../core/browser_files.dart';
+import '../../core/widgets/portal_filter_bar.dart';
 import '../../core/widgets/portal_kpi_card.dart';
-import '../../core/widgets/portal_section_title.dart';
+import '../../core/widgets/portal_table_style.dart';
 import '../../core/widgets/portal_status_chip.dart';
 
 /// "₹850" for 85000 paise (whole rupees; paise only when there are some); "-₹108" below zero.
@@ -52,6 +57,12 @@ class ClientBooking {
     required this.departureAt,
     required this.seats,
     required this.amountPaise,
+    this.displayStatus = '',
+    this.statusLabel = '',
+    this.activeSeats = '',
+    this.cancelledSeats = '',
+    this.refundedPaise = 0,
+    this.netPaidPaise,
   });
 
   final String id;
@@ -64,6 +75,31 @@ class ClientBooking {
   final String seats;
   final int amountPaise;
 
+  /// What the booking really is now (CONFIRMED = upcoming, COMPLETED, PARTIALLY_CANCELLED...),
+  /// worked out by the server from the seats and the trip. Empty from an older server.
+  final String displayStatus;
+
+  /// The words for [displayStatus], e.g. "Part cancelled".
+  final String statusLabel;
+  final String activeSeats;
+  final String cancelledSeats;
+
+  /// Refund money of the booking (paid or on its way).
+  final int refundedPaise;
+
+  /// What the customer paid less [refundedPaise].
+  final int? netPaidPaise;
+
+  String get shownStatus => displayStatus.isEmpty ? status : displayStatus;
+  String get shownLabel => statusLabel.isEmpty ? readable(status) : statusLabel;
+
+  /// Seats that stand, with the cancelled ones after: "1 (2 cancelled)".
+  String get seatsText {
+    final standing = activeSeats.isEmpty && cancelledSeats.isEmpty ? seats : activeSeats;
+    if (cancelledSeats.isEmpty) return standing;
+    return standing.isEmpty ? '$cancelledSeats cancelled' : '$standing ($cancelledSeats cancelled)';
+  }
+
   static ClientBooking fromJson(JsonMap json) => ClientBooking(
     id: '${json['id']}',
     pnr: '${json['pnr']}',
@@ -74,44 +110,94 @@ class ClientBooking {
     departureAt: json['departureAt'] as String?,
     seats: '${json['seats'] ?? ''}',
     amountPaise: (json['amountPaise'] as num?)?.toInt() ?? 0,
+    displayStatus: '${json['displayStatus'] ?? ''}',
+    statusLabel: '${json['statusLabel'] ?? ''}',
+    activeSeats: '${json['activeSeats'] ?? ''}',
+    cancelledSeats: '${json['cancelledSeats'] ?? ''}',
+    refundedPaise: (json['refundedPaise'] as num?)?.toInt() ?? 0,
+    netPaidPaise: (json['netPaidPaise'] as num?)?.toInt(),
   );
 }
 
+/// The numbers on top of the page. Each paid booking is in one group, so the groups add up to
+/// [total]; the money is what customers paid less what went (or is going) back to them.
 @immutable
 class ClientBookingSummary {
-  const ClientBookingSummary({required this.total, required this.confirmed, required this.cancelled, required this.confirmedAmountPaise});
+  const ClientBookingSummary({
+    required this.total,
+    required this.upcoming,
+    required this.completed,
+    required this.partCancelled,
+    required this.cancelled,
+    required this.paidPaise,
+    required this.refundedPaise,
+    required this.netPaidPaise,
+  });
 
   final int total;
-  final int confirmed;
+  final int upcoming;
+  final int completed;
+  final int partCancelled;
   final int cancelled;
-  final int confirmedAmountPaise;
+  final int paidPaise;
+  final int refundedPaise;
+  final int netPaidPaise;
 
-  static ClientBookingSummary fromJson(JsonMap json) => ClientBookingSummary(
-    total: (json['total'] as num?)?.toInt() ?? 0,
-    confirmed: (json['confirmed'] as num?)?.toInt() ?? 0,
-    cancelled: (json['cancelled'] as num?)?.toInt() ?? 0,
-    confirmedAmountPaise: (json['confirmedAmountPaise'] as num?)?.toInt() ?? 0,
-  );
+  static ClientBookingSummary fromJson(JsonMap json) {
+    int n(String key) => (json[key] as num?)?.toInt() ?? 0;
+    return ClientBookingSummary(
+      total: n('total'),
+      upcoming: json.containsKey('upcoming') ? n('upcoming') : n('confirmed'),
+      completed: n('completed'),
+      partCancelled: n('partCancelled'),
+      cancelled: n('cancelled'),
+      paidPaise: json.containsKey('paidPaise') ? n('paidPaise') : n('confirmedAmountPaise'),
+      refundedPaise: n('refundedPaise'),
+      netPaidPaise: json.containsKey('netPaidPaise') ? n('netPaidPaise') : n('confirmedAmountPaise'),
+    );
+  }
 }
 
 @immutable
 class BookingsQuery {
-  const BookingsQuery({this.search = '', this.status = '', this.page = 1});
+  const BookingsQuery({this.search = '', this.status = '', this.page = 1, this.from = '', this.to = ''});
 
   static const pageSize = 20;
   final String search;
   final String status;
   final int page;
 
-  BookingsQuery copyWith({String? search, String? status, int? page}) =>
-      BookingsQuery(search: search ?? this.search, status: status ?? this.status, page: page ?? this.page);
+  /// Booked on or after this day (YYYY-MM-DD), or ''. The server filters by it.
+  final String from;
+
+  /// Booked on or before this day (YYYY-MM-DD), or ''.
+  final String to;
+
+  BookingsQuery copyWith({String? search, String? status, int? page, String? from, String? to}) => BookingsQuery(
+    search: search ?? this.search,
+    status: status ?? this.status,
+    page: page ?? this.page,
+    from: from ?? this.from,
+    to: to ?? this.to,
+  );
 
   @override
-  bool operator ==(Object other) => other is BookingsQuery && other.search == search && other.status == status && other.page == page;
+  bool operator ==(Object other) =>
+      other is BookingsQuery &&
+      other.search == search &&
+      other.status == status &&
+      other.page == page &&
+      other.from == from &&
+      other.to == to;
 
   @override
-  int get hashCode => Object.hash(search, status, page);
+  int get hashCode => Object.hash(search, status, page, from, to);
 }
+
+String _ymd(DateTime d) =>
+    '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+DateTime? _day(String ymd) => ymd.isEmpty ? null : DateTime.tryParse(ymd);
 
 @immutable
 class ClientBookingsPage {
@@ -133,6 +219,8 @@ final clientBookingsProvider = FutureProvider.autoDispose.family<ClientBookingsP
     query: <String, Object?>{
       if (query.search.trim().isNotEmpty) 'search': query.search.trim(),
       if (query.status.isNotEmpty) 'status': query.status,
+      if (query.from.isNotEmpty) 'from': query.from,
+      if (query.to.isNotEmpty) 'to': query.to,
       'page': query.page,
       'pageSize': BookingsQuery.pageSize,
     },
@@ -152,7 +240,15 @@ final clientBookingDetailProvider = FutureProvider.autoDispose.family<JsonMap, S
   return (await client.get('client/bookings/${Uri.encodeComponent(id)}')).decodeObject((json) => json);
 });
 
-const _statuses = <String>['CONFIRMED', 'PARTIALLY_CANCELLED', 'COMPLETED', 'CANCELLED', 'REFUND_PENDING', 'REFUNDED'];
+/// The status filter: the same groups as the cards (the server matches what the list shows).
+const _statuses = <String, String>{
+  'CONFIRMED': 'Upcoming',
+  'COMPLETED': 'Completed',
+  'PARTIALLY_CANCELLED': 'Part cancelled',
+  'CANCELLED': 'Cancelled',
+  'REFUND_PENDING': 'Cancelled, refund pending',
+  'REFUNDED': 'Cancelled, refunded',
+};
 
 /// The bookings on this company's trips, from the server. Filters and pages are asked of the server.
 class ClientBookingsScreen extends ConsumerStatefulWidget {
@@ -185,12 +281,9 @@ class _ClientBookingsScreenState extends ConsumerState<ClientBookingsScreen> {
       _open(id);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              AbraLocalizations.of(context).text(AbraStrings.stateNoLongerAvailable),
-            ),
-          ),
+        AbraToast.info(
+          context,
+          AbraLocalizations.of(context).text(AbraStrings.stateNoLongerAvailable),
         );
       }
     }
@@ -216,89 +309,39 @@ class _ClientBookingsScreenState extends ConsumerState<ClientBookingsScreen> {
     return PortalPageRefreshHook(
       onRefresh: () => ref.invalidate(clientBookingsProvider(_query)),
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(AbraSpacing.xxl),
+        padding: PortalListLayout.padding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          const PortalSectionTitle(
-            title: 'Bookings',
-            subtitle: 'Bookings on your trips from the Abra customer app.',
-            breadcrumbs: <String>['Sales', 'Bookings'],
-          ),
-          const SizedBox(height: AbraSpacing.lg),
+          _filterBar(context),
+          const SizedBox(height: PortalListLayout.gap),
           summary.when(
             loading: () => const SizedBox(height: 90, child: Center(child: CircularProgressIndicator())),
             error: (_, _) => const SizedBox.shrink(),
-            data: (s) => Wrap(
-              spacing: AbraSpacing.md,
-              runSpacing: AbraSpacing.md,
+            data: (s) => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                SizedBox(width: 240, child: PortalKpiCard(icon: Icons.confirmation_number_outlined, value: '${s.total}', label: 'Bookings')),
-                SizedBox(width: 240, child: PortalKpiCard(icon: Icons.check_circle_outline, value: '${s.confirmed}', label: 'Confirmed', iconColor: AbraColors.teal)),
-                SizedBox(width: 240, child: PortalKpiCard(icon: Icons.cancel_outlined, value: '${s.cancelled}', label: 'Cancelled', iconColor: AbraColors.danger)),
-                SizedBox(width: 240, child: PortalKpiCard(icon: Icons.payments_outlined, value: money(s.confirmedAmountPaise), label: 'Paid by customers', iconColor: AbraColors.deepBlue)),
+                PortalKpiRow(
+                  cards: <Widget>[
+                    PortalKpiCard(key: const Key('kpi-total'), icon: Icons.confirmation_number_outlined, value: '${s.total}', label: 'Bookings', tone: PortalKpiTone.at(0)),
+                    PortalKpiCard(key: const Key('kpi-upcoming'), icon: Icons.schedule, value: '${s.upcoming}', label: 'Upcoming', tone: PortalKpiTone.at(1)),
+                    PortalKpiCard(key: const Key('kpi-completed'), icon: Icons.check_circle_outline, value: '${s.completed}', label: 'Completed', tone: PortalKpiTone.at(2)),
+                    PortalKpiCard(key: const Key('kpi-part'), icon: Icons.remove_circle_outline, value: '${s.partCancelled}', label: 'Part cancelled', tone: PortalKpiTone.at(3)),
+                    PortalKpiCard(key: const Key('kpi-cancelled'), icon: Icons.cancel_outlined, value: '${s.cancelled}', label: 'Cancelled', tone: PortalKpiTone.at(4)),
+                    PortalKpiCard(key: const Key('kpi-net'), icon: Icons.payments_outlined, value: money(s.netPaidPaise), label: 'Paid, after refunds', tone: PortalKpiTone.at(5)),
+                  ],
+                ),
+                const SizedBox(height: AbraSpacing.xs),
+                Text(
+                  'Customers paid ${money(s.paidPaise)}; ${money(s.refundedPaise)} was refunded or is being refunded. '
+                  'This is what customers paid, not your fare: your fare is on the Dashboard and in Earnings.',
+                  key: const Key('kpi-money-note'),
+                  style: const TextStyle(fontSize: 12, color: AbraColors.textSecondary),
+                ),
               ],
             ),
           ),
-          const SizedBox(height: AbraSpacing.lg),
-          Wrap(
-            spacing: AbraSpacing.md,
-            runSpacing: AbraSpacing.sm,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: <Widget>[
-              SizedBox(
-                width: 300,
-                child: TextField(
-                  controller: _search,
-                  onSubmitted: (text) => _set(_query.copyWith(search: text, page: 1)),
-                  decoration: InputDecoration(
-                    hintText: 'Search PNR, name, phone',
-                    prefixIcon: const Icon(Icons.search, size: 18),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    isDense: true,
-                  ),
-                ),
-              ),
-              DropdownButton<String>(
-                value: _query.status,
-                underline: const SizedBox(),
-                items: <DropdownMenuItem<String>>[
-                  const DropdownMenuItem<String>(value: '', child: Text('All statuses')),
-                  for (final s in _statuses) DropdownMenuItem<String>(value: s, child: Text(readable(s))),
-                ],
-                onChanged: (value) => _set(_query.copyWith(status: value ?? '', page: 1)),
-              ),
-              FilledButton.tonal(onPressed: () => _set(_query.copyWith(search: _search.text, page: 1)), child: const Text('Search')),
-              TextButton.icon(
-                onPressed: () {
-                  _search.clear();
-                  _set(const BookingsQuery());
-                },
-                icon: const Icon(Icons.clear, size: 14),
-                label: const Text('Clear'),
-              ),
-              OutlinedButton.icon(
-                key: const Key('bookings-export'),
-                icon: const Icon(Icons.download, size: 16),
-                label: const Text('Export CSV'),
-                onPressed: () async {
-                  final messenger = ScaffoldMessenger.of(context);
-                  try {
-                    final query = <String, String>{
-                      if (_query.search.trim().isNotEmpty) 'search': _query.search.trim(),
-                      if (_query.status.isNotEmpty) 'status': _query.status,
-                    };
-                    final bytes = await ref.read(appDependenciesProvider).apiClient.getBytes('client/bookings/export?${Uri(queryParameters: query).query}');
-                    downloadBytesFile('bookings.csv', bytes, 'text/csv');
-                  } on Object {
-                    messenger.showSnackBar(const SnackBar(content: Text('The file could not be made. Try again.')));
-                  }
-                },
-              ),
-            ],
-          ),
-          const SizedBox(height: AbraSpacing.lg),
+          const SizedBox(height: PortalListLayout.gap),
           AsyncValueView<ClientBookingsPage>(
             value: page,
             onRetry: () => ref.invalidate(clientBookingsProvider(_query)),
@@ -307,12 +350,13 @@ class _ClientBookingsScreenState extends ConsumerState<ClientBookingsScreen> {
                     padding: EdgeInsets.all(AbraSpacing.xxl),
                     child: Center(child: Text('No bookings yet.', style: TextStyle(fontWeight: FontWeight.w700))),
                   )
-                : Column(
+                : DecoratedBox(
+                    decoration: PortalTableStyle.frame(context),
+                    child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: DataTable(
+                      PinnedActionsTable(
+                        table: DataTable(
                           showCheckboxColumn: false,
                           columns: const <DataColumn>[
                             DataColumn(label: Text('PNR')),
@@ -320,7 +364,7 @@ class _ClientBookingsScreenState extends ConsumerState<ClientBookingsScreen> {
                             DataColumn(label: Text('Route')),
                             DataColumn(label: Text('Departure')),
                             DataColumn(label: Text('Seats')),
-                            DataColumn(label: Text('Amount')),
+                            DataColumn(label: Text('Paid')),
                             DataColumn(label: Text('Status')),
                             DataColumn(label: Text('')),
                           ],
@@ -337,9 +381,20 @@ class _ClientBookingsScreenState extends ConsumerState<ClientBookingsScreen> {
                                   )),
                                   DataCell(Text(b.route)),
                                   DataCell(Text(dayTime(b.departureAt))),
-                                  DataCell(Text(b.seats)),
-                                  DataCell(Text(money(b.amountPaise))),
-                                  DataCell(PortalStatusChip(status: b.status, label: readable(b.status))),
+                                  DataCell(Text(b.seatsText)),
+                                  DataCell(
+                                    b.refundedPaise > 0
+                                        ? Column(
+                                            mainAxisAlignment: MainAxisAlignment.center,
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: <Widget>[
+                                              Text(money(b.amountPaise)),
+                                              Text('-${money(b.refundedPaise)} refunded', style: const TextStyle(fontSize: 12, color: AbraColors.danger)),
+                                            ],
+                                          )
+                                        : Text(money(b.amountPaise)),
+                                  ),
+                                  DataCell(PortalStatusChip(status: b.shownStatus, label: b.shownLabel)),
                                   DataCell(TextButton(onPressed: () => _open(b.id), child: const Text('View'))),
                                 ],
                               ),
@@ -364,10 +419,92 @@ class _ClientBookingsScreenState extends ConsumerState<ClientBookingsScreen> {
                       ),
                     ],
                   ),
+                  ),
           ),
         ],
       ),
     ));
+  }
+}
+
+extension on _ClientBookingsScreenState {
+  /// Search (PNR, name, phone), booking dates, status (all asked of the
+  /// server, so they cover every booking), ✕ Clear, then Export CSV with the
+  /// same filters.
+  Widget _filterBar(BuildContext context) {
+    return PortalFilterBar(
+      search: TextField(
+        controller: _search,
+        onSubmitted: (text) => _set(_query.copyWith(search: text, page: 1)),
+        decoration: portalSearchDecoration(hint: 'Search PNR, name, phone'),
+      ),
+      filters: <PortalFilter>[
+        ...portalDateRangeFilters(
+          context: context,
+          from: _day(_query.from),
+          to: _day(_query.to),
+          fromLabel: 'Booked from',
+          toLabel: 'Booked to',
+          onChanged: (range) => _set(_query.copyWith(from: _ymd(range.start), to: _ymd(range.end), page: 1)),
+        ),
+        PortalFilter(
+          width: 200,
+          child: DropdownButtonFormField<String>(
+            // Keyed by the value so ✕ Clear shows "All statuses" again.
+            key: ValueKey<String>('bookings-status-${_query.status}'),
+            initialValue: _query.status,
+            isExpanded: true,
+            decoration: portalFilterDecoration(label: 'Status'),
+            items: <DropdownMenuItem<String>>[
+              const DropdownMenuItem<String>(value: '', child: Text('All statuses')),
+              for (final s in _statuses.entries) DropdownMenuItem<String>(value: s.key, child: Text(s.value)),
+            ],
+            onChanged: (value) => _set(_query.copyWith(status: value ?? '', page: 1)),
+          ),
+        ),
+      ],
+      trailing: FilledButton.tonal(
+        style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+        onPressed: () => _set(_query.copyWith(search: _search.text, page: 1)),
+        child: const Text('Search'),
+      ),
+      onClear: () {
+        _search.clear();
+        _set(const BookingsQuery());
+      },
+      actions: <Widget>[
+        OutlinedButton.icon(
+          key: const Key('bookings-export'),
+          icon: const Icon(Icons.download, size: 16),
+          label: const Text('Export Excel'),
+          onPressed: () async {
+            final messenger = AbraToast.of(context);
+            try {
+              final query = <String, String>{
+                if (_query.search.trim().isNotEmpty) 'search': _query.search.trim(),
+                if (_query.status.isNotEmpty) 'status': _query.status,
+                if (_query.from.isNotEmpty) 'from': _query.from,
+                if (_query.to.isNotEmpty) 'to': _query.to,
+              };
+              final bytes = await ref.read(appDependenciesProvider).apiClient.getBytes('client/bookings/export?${Uri(queryParameters: query).query}');
+              final excelBytes = AbraExcel.fromCsv(utf8.decode(bytes), sheetName: 'Bookings');
+              downloadBytesFile(AbraExcel.fileName('bookings'), excelBytes, AbraExcel.mimeType);
+            } on Object {
+              messenger.error(
+                'The file could not be made.',
+                message: 'Try again.',
+              );
+            }
+          },
+        ),
+      ],
+      chips: <PortalFilterChipData>[
+        if (_query.search.trim().isNotEmpty) PortalFilterChipData('Search', _query.search.trim()),
+        if (_query.from.isNotEmpty) PortalFilterChipData('Booked from', PortalDateField.show(_day(_query.from)!)),
+        if (_query.to.isNotEmpty) PortalFilterChipData('Booked to', PortalDateField.show(_day(_query.to)!)),
+        if (_query.status.isNotEmpty) PortalFilterChipData('Status', _statuses[_query.status] ?? _query.status),
+      ],
+    );
   }
 }
 
@@ -405,12 +542,17 @@ class _BookingDialog extends ConsumerWidget {
                     if (p is Map) asJsonMap(p),
               ];
               int paise(String key) => (d[key] as num?)?.toInt() ?? 0;
+              final refunds = <JsonMap>[
+                if (d['refunds'] is List)
+                  for (final r in d['refunds'] as List<Object?>)
+                    if (r is Map && r['rejected'] != true) asJsonMap(r),
+              ];
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   _line('PNR', '${d['pnr']}'),
-                  _line('Status', readable('${d['status']}')),
+                  _line('Status', '${d['statusLabel'] ?? ''}'.isEmpty ? readable('${d['status']}') : '${d['statusLabel']}'),
                   _line('Route', '${d['route'] ?? ''}'),
                   _line('Departure', dayTime(d['departureAt'] as String?)),
                   _line('Boarding', '${d['boardingPoint'] ?? '-'}'),
@@ -421,11 +563,18 @@ class _BookingDialog extends ConsumerWidget {
                   for (final p in passengers)
                     _line('Seat ${p['seatId']}', '${p['name']}, ${p['age']}, ${readable('${p['gender']}')}  ${readable('${p['status']}')}'),
                   const Divider(height: 24),
-                  _line('Fare', money(paise('baseFarePaise'))),
-                  _line('GST', money(paise('gstPaise'))),
-                  _line('Platform fee', money(paise('convenienceFeePaise'))),
-                  _line('Discount', '-${money(paise('discountPaise'))}'),
-                  _line('Total paid', money(paise('amountPaise'))),
+                  _line('Seat fare', money(paise('baseFarePaise'))),
+                  if (paise('commissionPaise') > 0) _line('  Abra commission', money(paise('commissionPaise'))),
+                  if (paise('gstPaise') > 0) _line('GST', money(paise('gstPaise'))),
+                  if (paise('convenienceFeePaise') > 0) _line('Convenience fee', money(paise('convenienceFeePaise'))),
+                  if (paise('discountPaise') > 0) _line('Coupon discount', '-${money(paise('discountPaise'))}'),
+                  _line('Customer paid', money(paise('amountPaise'))),
+                  for (final r in refunds)
+                    _line(
+                      'Refund ${r['refundNo'] ?? ''}',
+                      '-${money((r['amountPaise'] as num?)?.toInt() ?? 0)} for seat ${(r['seatIds'] as List<Object?>?)?.join(', ') ?? ''}, ${readable('${r['status']}')}',
+                    ),
+                  if (refunds.isNotEmpty) _line('Customer paid, after refunds', money(paise('netPaidPaise'))),
                 ],
               );
             },
@@ -520,7 +669,7 @@ class _CancelBookingDialogState extends ConsumerState<CancelBookingDialog> {
       _error = null;
     });
     final navigator = Navigator.of(context);
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     try {
       final result = (await ref.read(appDependenciesProvider).apiClient.post(
         'client/bookings/${Uri.encodeComponent(widget.bookingId)}/cancel',
@@ -533,8 +682,9 @@ class _CancelBookingDialogState extends ConsumerState<CancelBookingDialog> {
         ..invalidate(clientBookingsProvider)
         ..invalidate(clientBookingSummaryProvider);
       navigator.pop();
-      messenger.showSnackBar(
-        SnackBar(content: Text('Booking cancelled. Refund of ${money(amount)} started; the customer is told.')),
+      messenger.success(
+        'Booking cancelled.',
+        message: 'Refund of ${money(amount)} started; the customer is told.',
       );
     } on AppException catch (e) {
       setState(() {

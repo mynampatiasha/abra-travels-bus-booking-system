@@ -74,6 +74,15 @@ export interface MetaInboundMessage {
   timestamp?: string;
   type?: string;
   text?: { body?: string };
+  /** A tap on a quick reply button of a template we sent (type `button`). */
+  button?: { payload?: string; text?: string };
+}
+
+/** Meta's report on a message we sent: sent, delivered, read or failed. */
+export interface MetaDeliveryStatus {
+  id?: string;
+  status?: string;
+  errors?: Array<{ code?: number }>;
 }
 
 export interface MetaWebhookBody {
@@ -85,6 +94,7 @@ export interface MetaWebhookBody {
         metadata?: { phone_number_id?: string };
         contacts?: Array<{ wa_id?: string; profile?: { name?: string } }>;
         messages?: MetaInboundMessage[];
+        statuses?: MetaDeliveryStatus[];
       };
     }>;
   }>;

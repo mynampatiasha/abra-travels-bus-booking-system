@@ -22,7 +22,14 @@ import {
   OFFER_REQUEST_STATUSES,
   OfferRequestsService,
 } from './offer_requests.service';
-import { type CouponCheck, type CouponUsage, type CouponView, CouponsService, type PublicOfferView } from './coupons.service';
+import {
+  type CouponCheck,
+  type CouponUsage,
+  type CouponView,
+  CouponsService,
+  type EligibleCouponView,
+  type PublicOfferView,
+} from './coupons.service';
 import { type WelcomeOfferPublicView, WelcomeOfferService } from './welcome_offer.service';
 
 class ValidateCouponDto extends createZodDto(
@@ -30,6 +37,13 @@ class ValidateCouponDto extends createZodDto(
     tripId: z.string().trim().min(1).max(40),
     code: z.string().trim().min(1).max(40),
     basePaise: z.number().int().min(0),
+  }),
+) {}
+
+class EligibleCouponsQueryDto extends createZodDto(
+  z.object({
+    tripId: z.string().trim().min(1).max(40),
+    basePaise: z.coerce.number().int().min(0).max(1_000_000_000),
   }),
 ) {}
 
@@ -137,6 +151,18 @@ export class CouponsCustomerController {
   })
   validate(@CurrentActor() actor: AuthenticatedUserActor, @Body() body: ValidateCouponDto): Promise<CouponCheck> {
     return this.coupons.check(new Types.ObjectId(actor.userId), body.tripId, body.code, body.basePaise);
+  }
+
+  @Get('eligible')
+  @ApiOperation({
+    summary: 'Codes this customer can use on this booking',
+    description:
+      'Customer. Read-only. Every active, in-date code is checked with the same rules as ' +
+      'POST /coupons/validate for this customer, trip and base fare; only the codes that pass are ' +
+      'listed, with the discount in paise and the conditions in words, best discount first.',
+  })
+  eligible(@CurrentActor() actor: AuthenticatedUserActor, @Query() query: EligibleCouponsQueryDto): Promise<EligibleCouponView[]> {
+    return this.coupons.eligible(new Types.ObjectId(actor.userId), query.tripId, query.basePaise);
   }
 
   @Get()

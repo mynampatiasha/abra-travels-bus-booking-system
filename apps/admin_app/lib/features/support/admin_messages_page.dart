@@ -60,12 +60,23 @@ class AdminMessagesPage extends ConsumerWidget {
     );
   }
 
-  static Widget _statusBadge(Object? status) {
+  /// What happened to a message. WhatsApp's delivery report, once it arrives, says more
+  /// than "sent".
+  static Widget _statusBadge(Object? status, [Object? delivery]) {
     final s = '${status ?? ''}'.toUpperCase();
-    final isFailed = s == 'FAILED';
+    final d = '${delivery ?? ''}'.toUpperCase();
+    final label = s == 'SENT' && (d == 'DELIVERED' || d == 'READ')
+        ? d
+        : s.isEmpty
+        ? 'SENT'
+        : s;
     return AbraStatusBadge(
-      label: isFailed ? 'FAILED' : 'SENT',
-      tone: isFailed ? AbraStatusTone.danger : AbraStatusTone.success,
+      label: label,
+      tone: switch (label) {
+        'FAILED' => AbraStatusTone.danger,
+        'SKIPPED' || 'QUEUED' => AbraStatusTone.warning,
+        _ => AbraStatusTone.success,
+      },
     );
   }
 
@@ -93,25 +104,7 @@ class AdminMessagesPage extends ConsumerWidget {
   }
 
   static Widget _kindCell(BuildContext context, JsonMap record, AbraLocalizations l10n) {
-    final kind = '${record['kind'] ?? ''}';
-    final label = switch (kind) {
-      'BOOKING_CONFIRMED' => l10n.text(AdminStrings.msgKindBookingConfirmed),
-      'BOOKING_CANCELLED' => l10n.text(AdminStrings.msgKindBookingCancelled),
-      'REFUND_PAID' => l10n.text(AdminStrings.msgKindRefundPaid),
-      'PAYMENT_FAILED' => l10n.text(AdminStrings.msgKindPaymentFailed),
-      'TRIP_DELAYED' => l10n.text(AdminStrings.msgKindTripDelayed),
-      'BOARDING_STARTED' => l10n.text(AdminStrings.msgKindBoardingStarted),
-      'TRAVEL_REMINDER' => l10n.text(AdminStrings.msgKindTravelReminder),
-      'TRIP_CANCELLED' => l10n.text(AdminStrings.msgKindTripCancelled),
-      'BUS_CHANGED' => l10n.text(AdminStrings.msgKindBusChanged),
-      'TRIP_FEEDBACK' => l10n.text(AdminStrings.msgKindTripFeedback),
-      'SUPPORT_REPLIED' => l10n.text(AdminStrings.msgKindSupportReplied),
-      'SOS_ALERT' => l10n.text(AdminStrings.msgKindSosAlert),
-      'TRIP_SHARED' => l10n.text(AdminStrings.msgKindTripShared),
-      'ANNOUNCEMENT' => l10n.text(AdminStrings.msgKindAnnouncement),
-      'GENERAL' => l10n.text(AdminStrings.msgKindGeneral),
-      _ => kind,
-    };
+    final label = _kindLabel('${record['kind'] ?? ''}', l10n);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
@@ -124,6 +117,30 @@ class AdminMessagesPage extends ConsumerWidget {
         style: const TextStyle(fontSize: 12),
       ),
     );
+  }
+
+  /// "BOOKING_CONFIRMED" as "Booking confirmed": the table and the details use the same words.
+  static String _kindLabel(String kind, AbraLocalizations l10n) {
+    return switch (kind) {
+      'BOOKING_CONFIRMED' => l10n.text(AdminStrings.msgKindBookingConfirmed),
+      'BOOKING_CANCELLED' => l10n.text(AdminStrings.msgKindBookingCancelled),
+      'REFUND_PAID' => l10n.text(AdminStrings.msgKindRefundPaid),
+      'PAYMENT_FAILED' => l10n.text(AdminStrings.msgKindPaymentFailed),
+      'TRIP_DELAYED' => l10n.text(AdminStrings.msgKindTripDelayed),
+      'BOARDING_STARTED' => l10n.text(AdminStrings.msgKindBoardingStarted),
+      'TRIP_STARTED' => l10n.text(AdminStrings.msgKindTripStarted),
+      'TRAVEL_REMINDER' => l10n.text(AdminStrings.msgKindTravelReminder),
+      'TRIP_CANCELLED' => l10n.text(AdminStrings.msgKindTripCancelled),
+      'BUS_CHANGED' => l10n.text(AdminStrings.msgKindBusChanged),
+      'TRIP_FEEDBACK' => l10n.text(AdminStrings.msgKindTripFeedback),
+      'SUPPORT_RECEIVED' => l10n.text(AdminStrings.msgKindSupportReceived),
+      'SUPPORT_REPLIED' => l10n.text(AdminStrings.msgKindSupportReplied),
+      'SOS_ALERT' => l10n.text(AdminStrings.msgKindSosAlert),
+      'TRIP_SHARED' => l10n.text(AdminStrings.msgKindTripShared),
+      'ANNOUNCEMENT' => l10n.text(AdminStrings.msgKindAnnouncement),
+      'GENERAL' => l10n.text(AdminStrings.msgKindGeneral),
+      _ => kind,
+    };
   }
 
   @override
@@ -182,10 +199,12 @@ class AdminMessagesPage extends ConsumerWidget {
             'PAYMENT_FAILED': AdminStrings.msgKindPaymentFailed,
             'TRIP_DELAYED': AdminStrings.msgKindTripDelayed,
             'BOARDING_STARTED': AdminStrings.msgKindBoardingStarted,
+            'TRIP_STARTED': AdminStrings.msgKindTripStarted,
             'TRAVEL_REMINDER': AdminStrings.msgKindTravelReminder,
             'TRIP_CANCELLED': AdminStrings.msgKindTripCancelled,
             'BUS_CHANGED': AdminStrings.msgKindBusChanged,
             'TRIP_FEEDBACK': AdminStrings.msgKindTripFeedback,
+            'SUPPORT_RECEIVED': AdminStrings.msgKindSupportReceived,
             'SUPPORT_REPLIED': AdminStrings.msgKindSupportReplied,
             'SOS_ALERT': AdminStrings.msgKindSosAlert,
             'TRIP_SHARED': AdminStrings.msgKindTripShared,
@@ -235,7 +254,7 @@ class AdminMessagesPage extends ConsumerWidget {
         ),
         ColumnSpec(
           AdminStrings.msgColStatus,
-          (_, r) => _statusBadge(r['status']),
+          (_, r) => _statusBadge(r['status'], r['deliveryStatus']),
           text: (r) => '${r['status'] ?? ''}',
         ),
       ],
@@ -283,8 +302,9 @@ class _MessageDetailsDialogState extends ConsumerState<_MessageDetailsDialog> {
     final kind = '${record['kind'] ?? ''}';
     final at = AdminMessagesPage._formatDateTime(record['at'] ?? record['sentAt']);
     final timeStr = AdminMessagesPage._formatTime(record['at'] ?? record['sentAt']);
-    final bookingId = record['bookingId'] as String?;
-    final isFailed = '${record['status'] ?? ''}'.toUpperCase() == 'FAILED';
+    // The PNR people know; never the booking's database id
+    final pnr = record['pnr'] as String?;
+    final detail = '${record['detail'] ?? ''}';
     final canResend = !isPush && ref.watch(accessProvider).can(PermissionKeys.messagesResend);
 
     return Dialog(
@@ -332,7 +352,7 @@ class _MessageDetailsDialogState extends ConsumerState<_MessageDetailsDialog> {
                     // Key-value list
                     _kvRow(l10n.text(AdminStrings.msgDetailChannel), isWhatsApp ? 'WhatsApp' : isPush ? 'Push' : 'Email'),
                     _kvRow(l10n.text(AdminStrings.msgDetailTo), '$name - $address'),
-                    _kvRow(l10n.text(AdminStrings.msgDetailType), kind),
+                    _kvRow(l10n.text(AdminStrings.msgDetailType), AdminMessagesPage._kindLabel(kind, l10n)),
                     _kvRow(l10n.text(AdminStrings.msgDetailSent), at),
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -345,14 +365,16 @@ class _MessageDetailsDialogState extends ConsumerState<_MessageDetailsDialog> {
                               style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
                             ),
                           ),
-                          AbraStatusBadge(
-                            label: isFailed ? 'FAILED' : 'SENT',
-                            tone: isFailed ? AbraStatusTone.danger : AbraStatusTone.success,
+                          AdminMessagesPage._statusBadge(
+                            record['status'],
+                            record['deliveryStatus'],
                           ),
                         ],
                       ),
                     ),
-                    _kvRow(l10n.text(AdminStrings.msgDetailBooking), bookingId ?? '-'),
+                    // Why it failed or was skipped
+                    if (detail.isNotEmpty) _kvRow('', detail),
+                    _kvRow(l10n.text(AdminStrings.msgDetailBooking), (pnr == null || pnr.isEmpty) ? '-' : pnr),
                     const SizedBox(height: AbraSpacing.lg),
                     Text(
                       l10n.text(AdminStrings.msgDetailReceived),
@@ -449,30 +471,30 @@ class _MessageDetailsDialogState extends ConsumerState<_MessageDetailsDialog> {
                         : () async {
                             setState(() => _busy = true);
                             try {
-                              await ref
+                              final result = await ref
                                   .read(catalogueRepositoryProvider)
                                   .post('admin/messages/$id/resend');
                               if (context.mounted) {
                                 Navigator.of(context).pop();
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      l10n.text(
-                                        AdminStrings.msgSentAgainToast,
-                                        <String, Object?>{'address': address},
-                                      ),
-                                    ),
-                                  ),
+                                // The server answers even when the channel refused
+                                // it, so say what really happened
+                                final sent = result['status'] == 'SENT';
+                                AbraToast.show(
+                                  context,
+                                  sent ? AbraToastKind.success : AbraToastKind.error,
+                                  sent
+                                      ? l10n.text(
+                                          AdminStrings.msgSentAgainToast,
+                                          <String, Object?>{
+                                            'address': address,
+                                          },
+                                        )
+                                      : '${result['status']}: ${result['detail'] ?? ''}',
                                 );
                               }
                             } on Object catch (e) {
                               if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(failureText(l10n, e)),
-                                    backgroundColor: AbraColors.danger,
-                                  ),
-                                );
+                                AbraToast.error(context, failureText(l10n, e));
                               }
                             } finally {
                               if (mounted) setState(() => _busy = false);

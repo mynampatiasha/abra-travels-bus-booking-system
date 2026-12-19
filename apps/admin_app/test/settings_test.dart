@@ -357,6 +357,47 @@ void main() {
     });
   });
 
+  group('settings: connections saved as values and secrets', () {
+    testWidgets('Razorpay sends the shape the server accepts', (tester) async {
+      final app = await openSettings(
+        tester,
+        Persona.superAdmin,
+        card: 'Razorpay',
+      );
+      await tester.enterText(field('Key ID'), 'rzp_test_abcdefgh123456');
+      await tester.enterText(field('Account name'), 'Abra Travels');
+      await tester.enterText(field('Key secret'), 'testSecretValue123456');
+      await tapOn(tester, button('Save'));
+
+      final body =
+          app.requestsTo('settings/integrations/razorpay', 'PUT').single.body
+              as Map;
+      expect(body, {
+        'enabled': true,
+        'values': {
+          'keyId': 'rzp_test_abcdefgh123456',
+          'accountName': 'Abra Travels',
+          'payoutAccountNumber': null,
+        },
+        'secrets': {'keySecret': 'testSecretValue123456'},
+        'reason': 'Updated in the management app',
+      });
+    });
+
+    testWidgets('Maps sends a provider the server knows', (tester) async {
+      final app = await openSettings(tester, Persona.superAdmin, card: 'Maps');
+      await tapOn(tester, button('Save'));
+
+      final body =
+          app.requestsTo('settings/integrations/maps', 'PUT').single.body as Map;
+      expect(body, {
+        'enabled': true,
+        'values': {'provider': 'google'},
+        'reason': 'Updated in the management app',
+      });
+    });
+  });
+
   group('settings: email', () {
     Future<TestAdmin> openEmail(WidgetTester tester) async {
       return openSettings(tester, Persona.superAdmin, card: 'Email (SMTP)');

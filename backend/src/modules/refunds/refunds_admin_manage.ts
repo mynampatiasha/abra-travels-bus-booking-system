@@ -71,7 +71,7 @@ class BulkApproveDto extends createZodDto(
 
 class MarkPaidDto extends createZodDto(z.object({ reference: z.string().trim().min(4).max(60) })) {}
 
-class AdminCancelDto extends createZodDto(
+export class AdminCancelDto extends createZodDto(
   z.object({
     reason: z.string().trim().min(3).max(500),
     /** Admin override of the slab; none: the slab that applies now. */
@@ -79,6 +79,11 @@ class AdminCancelDto extends createZodDto(
     /** Some seats only; none: the whole booking. */
     seatIds: z.array(z.string().trim().min(1).max(20)).max(6).optional(),
     proofFileIds: z.array(objectIdString).max(5).optional(),
+    /**
+     * Who pays the refund: PLATFORM (Abra) or OPERATOR (taken off the operator's next settlement,
+     * with the commission on those seats given back). None: PLATFORM, as before.
+     */
+    refundBearer: z.enum(REFUND_BEARERS).optional(),
   }),
 ) {}
 
@@ -251,8 +256,9 @@ export class BookingCancelAdminController {
   @ApiOperation({
     summary: 'Cancel and refund',
     description:
-      'Requires bookings.cancel. Frees the seats at once, records the refund (paid by the platform) waiting for approval, ' +
-      'messages the customer. refundPercent overrides the slab.',
+      'Requires bookings.cancel. Frees the seats at once, records the refund waiting for approval, ' +
+      'messages the customer. refundPercent overrides the slab. refundBearer says who pays: PLATFORM (Abra, the default) ' +
+      'or OPERATOR (taken off the operator\'s next settlement, commission on those seats given back).',
   })
   cancel(
     @CurrentActor() actor: AuthenticatedUserActor,

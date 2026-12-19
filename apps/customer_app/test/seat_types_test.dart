@@ -23,7 +23,7 @@ void main() {
     );
   }
 
-  testWidgets('seater and sleeper seats drawn with distinct shapes and dimensions', (tester) async {
+  testWidgets('seater, semi-sleeper and sleeper seats drawn with distinct shapes and heights', (tester) async {
     final mixedSeats = <Seat>[
       const Seat(
         id: '1A',
@@ -35,9 +35,18 @@ void main() {
         placeType: SeatPlaceType.seat,
       ),
       const Seat(
-        id: 'B1',
+        id: '2A',
         deck: SeatDeck.lower,
         row: 1,
+        column: 0,
+        status: SeatStatus.available,
+        farePaise: 95000,
+        placeType: SeatPlaceType.semiSleeper,
+      ),
+      const Seat(
+        id: 'B1',
+        deck: SeatDeck.lower,
+        row: 2,
         column: 0,
         status: SeatStatus.available,
         farePaise: 120000,
@@ -49,10 +58,11 @@ void main() {
 
     await tester.pumpWidget(
       wrap(
-        SeatGrid(
+        SeatMapPanels(
           map: seatMap,
           deck: SeatDeck.lower,
-          chosenIds: const [],
+          onDeck: (_) {},
+          chosenIds: const <String>[],
           currencyCode: 'INR',
           onSeatTap: (_) {},
         ),
@@ -61,20 +71,23 @@ void main() {
     await tester.pumpAndSettle();
 
     final tiles = tester.widgetList<SeatTile>(find.byType(SeatTile)).toList();
-    expect(tiles, hasLength(2));
+    expect(tiles, hasLength(3));
 
     final seaterTile = tiles.firstWhere((t) => t.id == '1A');
+    final semiSleeperTile = tiles.firstWhere((t) => t.id == '2A');
     final sleeperTile = tiles.firstWhere((t) => t.id == 'B1');
 
-    // Seater must have seat shape; sleeper must have berth shape
     expect(seaterTile.shape, SeatTileShape.seat);
+    expect(semiSleeperTile.shape, SeatTileShape.semiSleeper);
     expect(sleeperTile.shape, SeatTileShape.berth);
 
-    // Sleeper berth width must be larger than standard seater width
-    expect(sleeperTile.width, greaterThan(seaterTile.width));
+    // Each type has distinct length matching its real shape.
+    expect(semiSleeperTile.height, greaterThan(seaterTile.height));
+    expect(sleeperTile.height, greaterThan(semiSleeperTile.height));
+    expect(sleeperTile.height, greaterThan(sleeperTile.width));
   });
 
-  testWidgets('seat filter dims non-matching place types', (tester) async {
+  testWidgets('price filter dims non-matching fare seats', (tester) async {
     final mixedSeats = <Seat>[
       const Seat(
         id: '1A',
@@ -100,19 +113,22 @@ void main() {
 
     await tester.pumpWidget(
       wrap(
-        SeatGrid(
+        SeatMapPanels(
           map: seatMap,
           deck: SeatDeck.lower,
-          chosenIds: const [],
+          onDeck: (_) {},
+          chosenIds: const <String>[],
           currencyCode: 'INR',
           onSeatTap: (_) {},
-          filterPlaceType: SeatPlaceType.sleeper,
+          highlightFarePaise: 120000,
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    // Seater should be dimmed with Opacity
+    // Non-matching seat (₹800) should be dimmed with Opacity.
     expect(find.byType(Opacity), findsOneWidget);
+    final dimmed = tester.widget<Opacity>(find.byType(Opacity));
+    expect(dimmed.opacity, lessThan(1.0));
   });
 }

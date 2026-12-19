@@ -4,10 +4,12 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:shared_permissions/shared_permissions.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/browser_files.dart';
 import '../../routing/admin_routes.dart';
+import '../../shell/admin_refresh_provider.dart';
 import 'dashboard_detail_overlay.dart';
 import 'insights_api.dart';
 
@@ -61,15 +63,18 @@ class _AdminDashboardPageState extends ConsumerState<AdminDashboardPage> {
       downloadBytesFile('dashboard-$_range.csv', bytes, mimeType: 'text/csv');
     } on Object catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(problemText(error))));
+        AbraToast.error(context, problemText(error));
       }
     }
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AdminPageRefreshHook(
+    onRefresh: _refresh,
+    child: _refreshable(context),
+  );
+
+  Widget _refreshable(BuildContext context) {
     final tone = _Tone.of(context);
     final narrow = MediaQuery.sizeOf(context).width < 600;
     return Scaffold(
@@ -370,18 +375,18 @@ class _Body extends StatelessWidget {
                 ),
               ),
               _Panel(
-                title: 'Revenue and commission',
+                title: 'Sales after refunds and commission',
                 child: _BarChart(
                   points: data.byDay,
-                  value: (p) => p.grossPaise,
+                  value: (p) => p.netPaise,
                   inner: (p) => p.commissionPaise,
-                  topLabel: (p) => rupeesText(p.grossPaise),
+                  topLabel: (p) => rupeesText(p.netPaise),
                   tooltip: (p) =>
-                      '${p.day}: ${rupeesText(p.grossPaise)} revenue · ${rupeesText(p.commissionPaise)} commission',
+                      '${p.day}: ${rupeesText(p.netPaise)} after refunds (paid ${rupeesText(p.grossPaise)}, refunded ${rupeesText(p.refundedPaise)}) · ${rupeesText(p.commissionPaise)} commission',
                   color: _green,
                   innerColor: const Color(0xFF0D9488),
                   legend: const <(String, Color)>[
-                    ('Revenue', _green),
+                    ('Sales after refunds', _green),
                     ('Commission', Color(0xFF0D9488)),
                   ],
                 ),
@@ -398,7 +403,8 @@ class _Body extends StatelessWidget {
                       children: <Widget>[
                         for (final s in data.status)
                           _StatusPill(
-                            label: '${s['status']}',
+                            // The server's words ("Part cancelled"); an older server sent only the code
+                            label: '${s['label'] ?? s['status']}',
                             count: '${s['count']}',
                           ),
                       ],
@@ -1111,7 +1117,7 @@ class _RankedList extends StatelessWidget {
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    rupeesText(row['grossPaise'] as num? ?? 0),
+                    rupeesText(row['netPaise'] as num? ?? row['grossPaise'] as num? ?? 0),
                     style: TextStyle(
                       fontWeight: FontWeight.w800,
                       color: tone.title,

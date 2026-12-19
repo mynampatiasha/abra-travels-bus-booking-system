@@ -68,6 +68,8 @@ export interface InboxItemView {
   /** The trip or booking the message is about (the app opens it on a tap), or null. */
   tripId: string | null;
   bookingId: string | null;
+  /** The booking's PNR: the app puts it in the address in place of the booking id. */
+  pnr: string | null;
   read: boolean;
   createdAt: string;
 }
@@ -235,8 +237,8 @@ export class AssistantInboxService implements DomainEventHandler, OnModuleInit {
         staff.map((user) => user._id),
         `trip.no-driver:${trip._id.toHexString()}:${day}`,
         'TRIP_WITHOUT_DRIVER',
-        `Trip ${trip.tripCode ?? ''} (${trip.route ?? ''}, ${indiaDateTime(trip.departureAt) ?? ''}) has no driver yet.`,
-        'Trips without a driver',
+        `Trip ${trip.tripCode ?? ''} (${trip.route ?? ''}, ${indiaDateTime(trip.departureAt) ?? ''}) has no captain yet.`,
+        'Trips without a captain',
         { tripId: trip._id.toHexString() },
       );
     }
@@ -251,6 +253,17 @@ export class AssistantInboxService implements DomainEventHandler, OnModuleInit {
       this.items.find({ userId }).sort({ createdAt: -1 }).limit(20).lean<StoredItem[]>().exec(),
       this.items.countDocuments({ userId, readAt: { $exists: false } }),
     ]);
+    const bookingIds = rows.map((r) => r.bookingId).filter((id): id is Types.ObjectId => !!id);
+    const pnrs = new Map(
+      bookingIds.length
+        ? (
+            await this.connection
+              .collection<{ _id: Types.ObjectId; pnr?: string }>('bookings')
+              .find({ _id: { $in: bookingIds } }, { projection: { pnr: 1 } })
+              .toArray()
+          ).map((b) => [b._id.toHexString(), b.pnr ?? null] as const)
+        : [],
+    );
     return {
       unread,
       items: rows.map((row) => ({
@@ -260,6 +273,7 @@ export class AssistantInboxService implements DomainEventHandler, OnModuleInit {
         suggestion: row.suggestion ?? null,
         tripId: row.tripId ? row.tripId.toHexString() : null,
         bookingId: row.bookingId ? row.bookingId.toHexString() : null,
+        pnr: row.bookingId ? (pnrs.get(row.bookingId.toHexString()) ?? null) : null,
         read: Boolean(row.readAt),
         createdAt: (row.createdAt ?? new Date()).toISOString(),
       })),

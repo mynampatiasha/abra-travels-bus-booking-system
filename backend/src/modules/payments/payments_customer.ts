@@ -43,6 +43,19 @@ export class PaymentsCustomerController {
     return this.payments.createOrder(actor, body.bookingId);
   }
 
+  @Post('check-link')
+  @HttpCode(200)
+  @ZodApiBody(CreateOrderDto)
+  @ApiOperation({
+    summary: 'Has the shared link been paid?',
+    description:
+      'Customer. Asks the gateway about the link shared for this booking and confirms the booking when it was paid. ' +
+      'Answers 404 when no link was made.',
+  })
+  checkLink(@CurrentActor() actor: AuthenticatedUserActor, @Body() body: CreateOrderDto): Promise<PaymentResultView> {
+    return this.payments.checkShareLink(actor, body.bookingId);
+  }
+
   @Post(':paymentId/share-link')
   @HttpCode(200)
   @ApiOperation({

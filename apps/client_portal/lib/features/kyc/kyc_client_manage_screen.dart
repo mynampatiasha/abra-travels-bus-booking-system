@@ -217,14 +217,17 @@ class _ClientKycVerificationScreenState extends ConsumerState<ClientKycVerificat
             ),
           ),
           const SizedBox(height: AbraSpacing.xl),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              onPressed: () async {
-                await ref.read(accessProvider.notifier).refreshApproval();
-                if (context.mounted) context.go('/dashboard');
-              },
-              child: const Text('Open my account'),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: () async {
+                  await ref.read(accessProvider.notifier).refreshApproval();
+                  if (context.mounted) context.go('/dashboard');
+                },
+                child: const Text('Open my account'),
+              ),
             ),
           ),
         ],
@@ -232,7 +235,7 @@ class _ClientKycVerificationScreenState extends ConsumerState<ClientKycVerificat
     ),
     const SizedBox(height: AbraSpacing.lg),
     _SubmittedDocuments(submissionId: '${view['submissionId']}'),
-  ], maxWidth: 640);
+  ], maxWidth: double.infinity);
 
   Widget _welcome(BuildContext context) {
     final theme = Theme.of(context);
@@ -567,9 +570,7 @@ class _SubmittedDocuments extends ConsumerWidget {
       }
     } on Object catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(failureText(AbraLocalizations.of(context), e))),
-        );
+        AbraToast.error(context, failureText(AbraLocalizations.of(context), e));
       }
     }
   }
@@ -626,14 +627,31 @@ class _SubmittedDocuments extends ConsumerWidget {
                     color: AbraColors.textSecondary,
                   ),
                 ),
-              for (final document in documents) ...[
-                _SubmittedDocumentCard(
-                  document: document,
-                  onView: (file) => _open(context, ref, file, download: false),
-                  onDownload: (file) => _open(context, ref, file, download: true),
-                ),
-                const SizedBox(height: AbraSpacing.sm),
-              ],
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final columns = constraints.maxWidth >= 720 ? 2 : 1;
+                  final width =
+                      (constraints.maxWidth - AbraSpacing.sm * (columns - 1)) /
+                      columns;
+                  return Wrap(
+                    spacing: AbraSpacing.sm,
+                    runSpacing: AbraSpacing.sm,
+                    children: [
+                      for (final document in documents)
+                        SizedBox(
+                          width: width,
+                          child: _SubmittedDocumentCard(
+                            document: document,
+                            onView: (file) =>
+                                _open(context, ref, file, download: false),
+                            onDownload: (file) =>
+                                _open(context, ref, file, download: true),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
             ],
           ),
         );

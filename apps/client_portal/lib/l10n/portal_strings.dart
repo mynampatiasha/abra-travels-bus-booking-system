@@ -159,6 +159,13 @@ abstract final class PortalStrings {
   static const welcomeStatBookingsToday = 'welcomeStatBookingsToday';
   static const welcomeStatUpcomingTrips = 'welcomeStatUpcomingTrips';
   static const welcomeStatActiveBuses = 'welcomeStatActiveBuses';
+  static const welcomeRole = 'welcomeRole';
+  static const welcomeGreetMorning = 'welcomeGreetMorning';
+  static const welcomeGreetAfternoon = 'welcomeGreetAfternoon';
+  static const welcomeGreetEvening = 'welcomeGreetEvening';
+  static const welcomeNextTrip = 'welcomeNextTrip';
+  static const welcomeSeatsBooked = 'welcomeSeatsBooked';
+  static const welcomeGoToTrips = 'welcomeGoToTrips';
   static const navGroupOverview = 'navGroupOverview';
   static const navGroupCompany = 'navGroupCompany';
   static const navGroupFleet = 'navGroupFleet';
@@ -414,6 +421,13 @@ abstract final class PortalStrings {
     welcomeStatBookingsToday,
     welcomeStatUpcomingTrips,
     welcomeStatActiveBuses,
+    welcomeRole,
+    welcomeGreetMorning,
+    welcomeGreetAfternoon,
+    welcomeGreetEvening,
+    welcomeNextTrip,
+    welcomeSeatsBooked,
+    welcomeGoToTrips,
     navGroupOverview,
     navGroupCompany,
     navGroupFleet,

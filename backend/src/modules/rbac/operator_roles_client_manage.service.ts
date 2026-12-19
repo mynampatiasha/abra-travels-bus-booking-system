@@ -103,6 +103,12 @@ function customKey(name: string): string {
   return `OP_${slug || 'ROLE'}_${suffix}`;
 }
 
+/** The partner app calls a driver a captain. Permission keys and the admin's list stay. */
+const captainWords = (value: string) =>
+  value
+    .replace(/\bdriver (rules|reports)\b/g, 'captain $1')
+    .replace(/\bDriver (rules|reports)\b/g, 'Captain $1');
+
 @Injectable()
 export class OperatorRolesClientManageService {
   constructor(
@@ -284,7 +290,11 @@ export class OperatorRolesClientManageService {
         .sort()
         .map((key) => {
           const definition = PermissionRegistry.get(key);
-          return { key, name: definition?.name ?? key, description: definition?.description ?? '' };
+          return {
+            key,
+            name: captainWords(definition?.name ?? key),
+            description: captainWords(definition?.description ?? ''),
+          };
         }),
     };
   }

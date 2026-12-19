@@ -31,6 +31,7 @@ class PaymentState {
     this.failureCode,
     this.reference,
     this.bookingId,
+    this.sharedResult,
   });
 
   final PaymentMethod method;
@@ -49,6 +50,9 @@ class PaymentState {
   /// The booking created for this payment, kept so that a retry pays for
   /// the same booking instead of creating another.
   final String? bookingId;
+
+  /// Set when someone else paid the shared link.
+  final PaymentResult? sharedResult;
 
   /// The instrument for the chosen method, or null while it is not complete
   /// (the "Pay" button stays off).
@@ -86,6 +90,7 @@ class PaymentState {
     String? failureCode,
     String? reference,
     String? bookingId,
+    PaymentResult? sharedResult,
   }) => PaymentState(
     method: method ?? this.method,
     upiApp: upiApp == null ? this.upiApp : upiApp(),
@@ -100,6 +105,7 @@ class PaymentState {
     failureCode: failureCode ?? this.failureCode,
     reference: reference ?? this.reference,
     bookingId: bookingId ?? this.bookingId,
+    sharedResult: sharedResult ?? this.sharedResult,
   );
 }
 
@@ -113,8 +119,30 @@ class PaymentController extends Notifier<PaymentState> {
 
   final String tripId;
 
+  /// How often the app asks whether the shared link has been paid.
+  static const sharedCheckEvery = Duration(seconds: 5);
+
+  Timer? _sharedCheck;
+
   @override
-  PaymentState build() => const PaymentState();
+  PaymentState build() {
+    ref.onDispose(() => _sharedCheck?.cancel());
+    return const PaymentState();
+  }
+
+  void _watchSharedLink(String bookingId) {
+    _sharedCheck?.cancel();
+    _sharedCheck = Timer.periodic(sharedCheckEvery, (timer) async {
+      // The app's own payment is under way: it reports for itself
+      if (state.phase == PaymentPhase.processing) return;
+      final paid = await ref
+          .read(paymentRepositoryProvider)
+          .checkSharedPayment(bookingId: bookingId);
+      if (paid == null || !timer.isActive) return;
+      timer.cancel();
+      state = state.copyWith(sharedResult: paid);
+    });
+  }
 
   void selectMethod(PaymentMethod method) =>
       state = state.copyWith(method: method);
@@ -152,9 +180,11 @@ class PaymentController extends Notifier<PaymentState> {
       bookingId = created.bookingId;
       state = state.copyWith(bookingId: bookingId);
     }
-    return ref
+    final link = await ref
         .read(paymentRepositoryProvider)
         .createShareLink(bookingId: bookingId);
+    _watchSharedLink(bookingId);
+    return link;
   }
 
   /// Pays [amountPaise] with what is chosen. Returns the result so the
@@ -185,9 +215,11 @@ class PaymentController extends Notifier<PaymentState> {
         bookingId = created.bookingId;
         state = state.copyWith(bookingId: bookingId);
       }
-      result = await ref
-          .read(paymentRepositoryProvider)
-          .pay(
+      final payments = ref.read(paymentRepositoryProvider);
+      // Someone else may have paid the shared link already: never pay twice
+      result =
+          await payments.checkSharedPayment(bookingId: bookingId) ??
+          await payments.pay(
             bookingId: bookingId,
             amountPaise: amountPaise,
             instrument: instrument,

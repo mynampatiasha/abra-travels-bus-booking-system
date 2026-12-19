@@ -45,18 +45,25 @@ class ReviewsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AbraLocalizations.of(context);
-    final canExport = ref
-        .watch(accessProvider)
-        .can(PermissionKeys.documentsExport);
+    final access = ref.watch(accessProvider);
+    final canExport = access.can(PermissionKeys.documentsExport);
     return ResourcePage(
       scrollWholePage: true,
       path: 'onboarding/submissions',
       exportPath: canExport ? 'onboarding/submissions' : null,
       emptyTitle: 'No submissions waiting',
       emptyMessage: 'You are all caught up.',
-      filters: const <FilterSpec>[
-        ChoiceFilter('status', AdminStrings.fieldStatus, submissionStatuses),
-        ChoiceFilter(
+      filters: <FilterSpec>[
+        // Platform staff only: operator staff always see their own operator.
+        if (access.hasPlatformScope)
+          const RefFilter(
+            'operatorId',
+            AdminStrings.fieldOperator,
+            'operators',
+            operatorNameOf,
+          ),
+        const ChoiceFilter('status', AdminStrings.fieldStatus, submissionStatuses),
+        const ChoiceFilter(
           'subjectType',
           AdminStrings.revColSubject,
           <String, String>{
@@ -64,7 +71,7 @@ class ReviewsPage extends ConsumerWidget {
             'BUS': AdminStrings.revSubjectBus,
           },
         ),
-        DateRangeFilter('from', AdminStrings.revColSent, toParam: 'to'),
+        const DateRangeFilter('from', AdminStrings.revColSent, toParam: 'to'),
       ],
       columns: <ColumnSpec>[
         ColumnSpec(

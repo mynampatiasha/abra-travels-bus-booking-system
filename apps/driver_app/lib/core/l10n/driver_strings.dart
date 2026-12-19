@@ -174,6 +174,20 @@ abstract final class DriverStrings {
   static const tripEndFailed = 'driverTripEndFailed';
   static const passengerCheckedIn = 'driverPassengerCheckedIn';
   static const checkInFailed = 'driverCheckInFailed';
+  static const boardFirst = 'driverBoardFirst';
+  static const greetMorning = 'driverGreetMorning';
+  static const greetAfternoon = 'driverGreetAfternoon';
+  static const greetEvening = 'driverGreetEvening';
+  static const nextDeparture = 'driverNextDeparture';
+  static const goToMyTrip = 'driverGoToMyTrip';
+  static const sosAlertTitle = 'driverSosAlertTitle';
+  static const sosAlertSub = 'driverSosAlertSub';
+  static const sosAlertTime = 'driverSosAlertTime';
+  static const sosAlertWhatNow = 'driverSosWhatNow';
+  static const sosAlertStep1 = 'driverSosStep1';
+  static const sosAlertStep2 = 'driverSosStep2';
+  static const sosAlertStep3 = 'driverSosStep3';
+  static const sosAlertTeamAlerted = 'driverSosTeamAlerted';
   static const ticketVerified = 'driverTicketVerified';
   static const ticketInvalid = 'driverTicketInvalid';
   static const scanHelpNoCamera = 'driverScanHelpNoCamera';
@@ -280,6 +294,13 @@ abstract final class DriverStrings {
   static const sentWaitingCompany = 'driverSentWaitingCompany';
   static const addPhoto = 'driverAddPhoto';
   static const addProof = 'driverAddProof';
+  static const takePhoto = 'driverTakePhoto';
+  static const chooseFromFiles = 'driverChooseFromFiles';
+  static const retakePhoto = 'driverRetakePhoto';
+  static const usePhoto = 'driverUsePhoto';
+  static const photoPreviewTitle = 'driverPhotoPreviewTitle';
+  static const cameraDenied = 'driverCameraDenied';
+  static const cameraUnavailable = 'driverCameraUnavailable';
   static const odometer = 'driverOdometer';
   static const mustPass = 'driverMustPass';
   static const warningWord = 'driverWarningWord';
@@ -495,6 +516,20 @@ abstract final class DriverStrings {
     tripEndFailed,
     passengerCheckedIn,
     checkInFailed,
+    boardFirst,
+    greetMorning,
+    greetAfternoon,
+    greetEvening,
+    nextDeparture,
+    goToMyTrip,
+    sosAlertTitle,
+    sosAlertSub,
+    sosAlertTime,
+    sosAlertWhatNow,
+    sosAlertStep1,
+    sosAlertStep2,
+    sosAlertStep3,
+    sosAlertTeamAlerted,
     ticketVerified,
     ticketInvalid,
     scanHelpNoCamera,
@@ -600,6 +635,13 @@ abstract final class DriverStrings {
     sentWaitingCompany,
     addPhoto,
     addProof,
+    takePhoto,
+    chooseFromFiles,
+    retakePhoto,
+    usePhoto,
+    photoPreviewTitle,
+    cameraDenied,
+    cameraUnavailable,
     odometer,
     mustPass,
     warningWord,

@@ -123,11 +123,15 @@ final class CouponState {
     this.status = CouponStatus.none,
     this.code = '',
     this.discountPaise = 0,
+    this.message,
   });
 
   final CouponStatus status;
   final String code;
   final int discountPaise;
+
+  /// Why the code was refused, in the server's own words.
+  final String? message;
 
   bool get isApplied => status == CouponStatus.applied;
 }
@@ -136,13 +140,44 @@ final class CouponState {
 @immutable
 final class CouponResult {
   const CouponResult.valid({required this.code, required this.discountPaise})
-    : isValid = true;
+    : isValid = true,
+      reason = null;
 
-  const CouponResult.invalid(this.code) : isValid = false, discountPaise = 0;
+  const CouponResult.invalid(this.code, {this.reason})
+    : isValid = false,
+      discountPaise = 0;
 
   final String code;
   final bool isValid;
   final int discountPaise;
+
+  /// Why not, in the server's words (`reason`).
+  final String? reason;
+}
+
+/// A code the customer can use on this booking (`GET /coupons/eligible`):
+/// the server checked it with the same rules as "Apply".
+@immutable
+final class EligibleCoupon {
+  const EligibleCoupon({
+    required this.code,
+    required this.title,
+    required this.offer,
+    required this.discountPaise,
+    this.terms = const <String>[],
+  });
+
+  final String code;
+  final String title;
+
+  /// "10% off up to Rs 100".
+  final String offer;
+
+  /// What the code takes off this booking.
+  final int discountPaise;
+
+  /// The conditions in words.
+  final List<String> terms;
 }
 
 /// The amounts of a booking, all in paise.

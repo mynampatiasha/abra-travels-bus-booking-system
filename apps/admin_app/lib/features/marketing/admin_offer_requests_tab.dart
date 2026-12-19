@@ -4,6 +4,7 @@ import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/failure_text.dart';
@@ -82,7 +83,7 @@ class AdminOfferRequestsTab extends ConsumerWidget {
   final Color borderColor;
 
   Future<void> _decide(BuildContext context, WidgetRef ref, OfferRequestRecord request, {required bool approve}) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     final l10n = AbraLocalizations.of(context);
     final note = TextEditingController();
     final confirmed = await showDialog<bool>(
@@ -120,7 +121,7 @@ class AdminOfferRequestsTab extends ConsumerWidget {
     note.dispose();
     if (confirmed != true) return;
     if (!approve && text.length < 3) {
-      messenger.showSnackBar(const SnackBar(content: Text('Write a reason of at least 3 letters.')));
+      messenger.warning('Write a reason of at least 3 letters.');
       return;
     }
     try {
@@ -133,23 +134,26 @@ class AdminOfferRequestsTab extends ConsumerWidget {
           );
       ref.invalidate(adminOfferRequestsProvider);
       if (approve) ref.invalidate(adminCouponsProvider);
-      messenger.showSnackBar(SnackBar(content: Text(approve ? '${request.code} is now an offer.' : '${request.code} was rejected.')));
+      messenger.success(
+        approve ? '${request.code} is now an offer.' : '${request.code} was rejected.',
+      );
     } on Object catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(failureText(l10n, error))));
+      messenger.error(failureText(l10n, error));
     }
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return Container(
-      width: double.infinity,
-      constraints: const BoxConstraints(minHeight: 240),
-      decoration: BoxDecoration(color: surfaceColor, borderRadius: BorderRadius.circular(10), border: Border.all(color: borderColor)),
+    return AbraTableFrame(
       child: ref
           .watch(adminOfferRequestsProvider)
           .when(
-            loading: () => const Center(child: CircularProgressIndicator()),
-            error: (_, _) => Center(
+            loading: () => const Padding(
+              padding: EdgeInsets.all(48),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+            error: (_, _) => Padding(
+              padding: const EdgeInsets.all(32),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: <Widget>[
@@ -160,7 +164,8 @@ class AdminOfferRequestsTab extends ConsumerWidget {
             ),
             data: (all) {
               if (all.isEmpty) {
-                return const Center(
+                return const Padding(
+                  padding: EdgeInsets.all(AbraSpacing.xxl),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: <Widget>[
@@ -176,54 +181,59 @@ class AdminOfferRequestsTab extends ConsumerWidget {
                 ...all.where((r) => r.status == 'PENDING'),
                 ...all.where((r) => r.status != 'PENDING'),
               ];
-              return SingleChildScrollView(
-                child: SingleChildScrollView(
+              return LayoutBuilder(
+                builder: (context, box) => SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
-                  child: DataTable(
-                    columns: const <DataColumn>[
-                      DataColumn(label: Text('Operator', style: TextStyle(fontWeight: FontWeight.w700))),
-                      DataColumn(label: Text('Code', style: TextStyle(fontWeight: FontWeight.w700))),
-                      DataColumn(label: Text('Discount', style: TextStyle(fontWeight: FontWeight.w700))),
-                      DataColumn(label: Text('Uses', style: TextStyle(fontWeight: FontWeight.w700))),
-                      DataColumn(label: Text('Valid till', style: TextStyle(fontWeight: FontWeight.w700))),
-                      DataColumn(label: Text('Why', style: TextStyle(fontWeight: FontWeight.w700))),
-                      DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.w700))),
-                      DataColumn(label: Text('')),
-                    ],
-                    rows: <DataRow>[
-                      for (final r in rows)
-                        DataRow(
-                          cells: <DataCell>[
-                            DataCell(Text(r.operatorName)),
-                            DataCell(
-                              Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  Text(r.code, style: const TextStyle(fontWeight: FontWeight.w800)),
-                                  Text(r.title, style: const TextStyle(fontSize: 11)),
-                                ],
-                              ),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: box.maxWidth),
+                    child: AbraGridTable(
+                      table: DataTable(
+                        columns: const <DataColumn>[
+                          DataColumn(label: Text('Operator')),
+                          DataColumn(label: Text('Code')),
+                          DataColumn(label: Text('Discount')),
+                          DataColumn(label: Text('Uses')),
+                          DataColumn(label: Text('Valid till')),
+                          DataColumn(label: Text('Why')),
+                          DataColumn(label: Text('Status')),
+                          DataColumn(label: Text('')),
+                        ],
+                        rows: <DataRow>[
+                          for (final r in rows)
+                            DataRow(
+                              cells: <DataCell>[
+                                DataCell(Text(r.operatorName)),
+                                DataCell(
+                                  Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Text(r.code, style: const TextStyle(fontWeight: FontWeight.w800)),
+                                      Text(r.title, style: const TextStyle(fontSize: 11)),
+                                    ],
+                                  ),
+                                ),
+                                DataCell(Text(r.discountText)),
+                                DataCell(Text(r.usageLimit == 0 ? 'No limit' : '${r.usageLimit}')),
+                                DataCell(Text('${r.endsAt.day}/${r.endsAt.month}/${r.endsAt.year}')),
+                                DataCell(SizedBox(width: 220, child: Text(r.reason ?? '-', maxLines: 2, overflow: TextOverflow.ellipsis))),
+                                DataCell(Tooltip(message: r.decisionNote ?? '', child: Text(r.status[0] + r.status.substring(1).toLowerCase()))),
+                                DataCell(
+                                  r.status == 'PENDING'
+                                      ? Row(
+                                          children: <Widget>[
+                                            FilledButton(onPressed: () => _decide(context, ref, r, approve: true), child: const Text('Approve')),
+                                            const SizedBox(width: 8),
+                                            OutlinedButton(onPressed: () => _decide(context, ref, r, approve: false), child: const Text('Reject')),
+                                          ],
+                                        )
+                                      : const SizedBox.shrink(),
+                                ),
+                              ],
                             ),
-                            DataCell(Text(r.discountText)),
-                            DataCell(Text(r.usageLimit == 0 ? 'No limit' : '${r.usageLimit}')),
-                            DataCell(Text('${r.endsAt.day}/${r.endsAt.month}/${r.endsAt.year}')),
-                            DataCell(SizedBox(width: 220, child: Text(r.reason ?? '-', maxLines: 2, overflow: TextOverflow.ellipsis))),
-                            DataCell(Tooltip(message: r.decisionNote ?? '', child: Text(r.status[0] + r.status.substring(1).toLowerCase()))),
-                            DataCell(
-                              r.status == 'PENDING'
-                                  ? Row(
-                                      children: <Widget>[
-                                        FilledButton(onPressed: () => _decide(context, ref, r, approve: true), child: const Text('Approve')),
-                                        const SizedBox(width: 8),
-                                        OutlinedButton(onPressed: () => _decide(context, ref, r, approve: false), child: const Text('Reject')),
-                                      ],
-                                    )
-                                  : const SizedBox.shrink(),
-                            ),
-                          ],
-                        ),
-                    ],
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               );

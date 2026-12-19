@@ -15,6 +15,7 @@ import 'package:shared_core/shared_core.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_permissions/shared_permissions.dart';
+import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
 
 import 'support/test_admin.dart';
@@ -67,10 +68,9 @@ Future<void> signIn(
 }
 
 Future<void> choose(WidgetTester tester, String label, String option) async {
-  await tapOn(
-    tester,
-    find.widgetWithText(DropdownButtonFormField<String>, label).last,
-  );
+  final typed = find.widgetWithText(DropdownButtonFormField<String>, label);
+  final nullable = find.widgetWithText(DropdownButtonFormField<String?>, label);
+  await tapOn(tester, (typed.evaluate().isNotEmpty ? typed : nullable).last);
   await settle(tester);
   await tapOn(tester, find.text(option).last);
   await settle(tester);
@@ -437,7 +437,7 @@ void main() {
     });
 
     testWidgets('an account that must still set up two-step verification is '
-        'told so and gets no management screen', (tester) async {
+        'asked to do so and gets no management screen', (tester) async {
       final app = TestAdmin(
         seeded(Persona.superAdmin)..mfaEnrollmentRequired = true,
       );
@@ -660,6 +660,111 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('on desktop and laptop the sidebar is 250px wide, whatever the '
+        'screen width', (tester) async {
+      final app = TestAdmin.signedIn(seeded(Persona.superAdmin));
+      for (final size in const [
+        Size(1024, 768),
+        Size(1366, 768),
+        Size(1920, 1080),
+      ]) {
+        await app.pump(tester, size: size);
+        expect(
+          tester.getSize(find.byKey(const Key('admin-sidebar'))).width,
+          AdminShell.sidebarWidth,
+          reason: '$size',
+        );
+        expect(AdminShell.sidebarWidth, 250);
+        expect(navItem('Dashboard'), findsOneWidget, reason: '$size');
+        expect(tester.takeException(), isNull, reason: '$size');
+      }
+    });
+
+    testWidgets('on a tablet the sidebar is an icons-only rail whose groups '
+        'open in a flyout', (tester) async {
+      final app = TestAdmin.signedIn(seeded(Persona.superAdmin));
+      await app.pump(tester, size: const Size(800, 1000));
+      expect(
+        tester.getSize(find.byKey(const Key('admin-sidebar'))).width,
+        AdminShell.railWidth,
+      );
+      expect(AdminShell.railWidth, 72);
+      // Icons only: no labels, but every icon says what it is.
+      expect(navItem('Dashboard'), findsNothing);
+      expect(find.byTooltip('Dashboard'), findsOneWidget);
+      expect(find.byTooltip('Catalogue'), findsOneWidget);
+
+      await tapOn(tester, find.byKey(const Key('nav-rail-group-catalogue')));
+      await tapOn(
+        tester,
+        find.byKey(const Key('nav-rail-flyout-${AdminRoutes.places}')),
+      );
+      await settle(tester);
+      expect(locationOf(tester), AdminRoutes.places);
+
+      await tapOn(
+        tester,
+        find.byKey(const Key('nav-rail-item-${AdminRoutes.dashboard}')),
+      );
+      await settle(tester);
+      expect(locationOf(tester), AdminRoutes.dashboard);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('an open group is a shaded block whose pages hang off a '
+        'guide line', (tester) async {
+      final app = TestAdmin.signedIn(seeded(Persona.superAdmin));
+      await app.pump(tester);
+      expect(find.byKey(const Key('sidebar-open-group')), findsNothing);
+      await openNavGroup(tester, 'catalogue');
+      final block = find.byKey(const Key('sidebar-open-group'));
+      expect(block, findsOneWidget);
+      expect(
+        (tester.widget<Container>(
+                  find.descendant(of: block, matching: find.byType(Container)).first,
+                ).decoration!
+                as BoxDecoration)
+            .color,
+        AbraSidebar.openGroupColor,
+      );
+      final guide = find.byKey(const Key('sidebar-guide-line'));
+      expect(guide, findsOneWidget);
+      expect(
+        find.descendant(of: guide, matching: find.text('Cities and places')),
+        findsOneWidget,
+      );
+      // Pages inside are smaller and softer; the header stays white.
+      final page = tester.widget<Text>(navItem('Cities and places'));
+      expect(page.style!.fontSize, AbraSidebar.childFontSize);
+      expect(page.style!.color, AbraSidebar.childTextColor);
+      expect(
+        tester.getSize(find.ancestor(
+          of: navItem('Cities and places'),
+          matching: find.byType(InkWell),
+        ).first).height,
+        greaterThanOrEqualTo(40),
+      );
+      // Closing the group removes the block.
+      await openNavGroup(tester, 'catalogue');
+      expect(find.byKey(const Key('sidebar-open-group')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('on a phone the drawer leaves part of the page visible', (
+      tester,
+    ) async {
+      final app = TestAdmin.signedIn(seeded(Persona.superAdmin));
+      await app.pump(tester, size: const Size(390, 844));
+      expect(find.byKey(const Key('admin-sidebar')), findsNothing);
+      await tapOn(tester, find.byTooltip('Open navigation menu'));
+      await settle(tester);
+      final drawer = tester.getSize(find.byType(Drawer)).width;
+      expect(drawer, lessThanOrEqualTo(390 * 0.85));
+      expect(drawer, lessThanOrEqualTo(AdminShell.drawerMaxWidth));
+      expect(navItem('Dashboard'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('row actions stay on screen at laptop width', (tester) async {
       final app = TestAdmin.signedIn(seeded(Persona.superAdmin));
       for (final size in const [Size(1366, 768), Size(1024, 768)]) {
@@ -751,6 +856,41 @@ void main() {
       // Without a remembered section: the first one, as before.
       expect(
         AdminRouteGuard.redirect(access: access, path: AdminRoutes.splash),
+        AdminRoutes.dashboard,
+      );
+    });
+
+    testWidgets('a View Details link survives sign-in', (tester) async {
+      final app = TestAdmin.signedIn(seeded(Persona.superAdmin));
+      await app.pump(tester);
+      final access = containerOf(tester).read(accessProvider);
+      const id = '0123456789abcdef01234567';
+      for (final link in <(String, String?, String)>[
+        ('/reviews/$id', null, '/reviews/$id'),
+        ('/sos/$id', null, '/sos/$id'),
+        ('/operators/$id', 'payout', '/operators/$id?tab=payout'),
+      ]) {
+        final signIn = AdminRouteGuard.redirect(
+          access: const AccessState(AccessLevel.signedOut),
+          path: link.$1,
+          tab: link.$2,
+        );
+        expect(
+          AdminRouteGuard.redirect(
+            access: access,
+            path: AdminRoutes.signIn,
+            from: Uri.parse(signIn!).queryParameters['from'],
+          ),
+          link.$3,
+        );
+      }
+      // A made-up address is still not remembered.
+      expect(
+        AdminRouteGuard.redirect(
+          access: access,
+          path: AdminRoutes.splash,
+          from: '//evil.example/$id',
+        ),
         AdminRoutes.dashboard,
       );
     });
@@ -937,7 +1077,7 @@ void main() {
 
     testWidgets('a city is created with validated input', (tester) async {
       final app = await openCities(tester);
-      await tapOn(tester, find.widgetWithText(AbraButton, 'Add'));
+      await tapOn(tester, find.widgetWithText(AbraBarButton, 'Add'));
       await settle(tester);
       expect(find.text('Add city'), findsOneWidget);
 
@@ -979,7 +1119,7 @@ void main() {
       final app = TestAdmin.signedIn(backend);
       await app.pump(tester);
       await open(tester, AdminRoutes.cities);
-      await tapOn(tester, find.widgetWithText(AbraButton, 'Add'));
+      await tapOn(tester, find.widgetWithText(AbraBarButton, 'Add'));
       await settle(tester);
       await tester.enterText(formField('Name'), 'Bengaluru');
       await tester.enterText(formField('State'), 'Karnataka');
@@ -1389,7 +1529,7 @@ void main() {
       final app = TestAdmin.signedIn(seeded(Persona.operatorAdmin));
       await app.pump(tester);
       await open(tester, AdminRoutes.buses);
-      await tapOn(tester, find.widgetWithText(AbraButton, 'Add'));
+      await tapOn(tester, find.widgetWithText(AbraBarButton, 'Add'));
       await settle(tester);
 
       expect(
@@ -1436,7 +1576,7 @@ void main() {
       );
       expect(find.text('Alpha Express'), findsNothing);
 
-      await tapOn(tester, find.widgetWithText(AbraButton, 'Add'));
+      await tapOn(tester, find.widgetWithText(AbraBarButton, 'Add'));
       await settle(tester);
       expect(
         find.widgetWithText(DropdownButtonFormField<String>, 'Operator'),
@@ -1509,7 +1649,7 @@ void main() {
       });
       await app.pump(tester);
       await open(tester, AdminRoutes.routes);
-      await tapOn(tester, find.widgetWithText(AbraButton, 'Add'));
+      await tapOn(tester, find.widgetWithText(AbraBarButton, 'Add'));
       await settle(tester);
 
       await choose(tester, 'Operator', 'Alpha');
@@ -1573,7 +1713,7 @@ void main() {
     testWidgets('a draft is created; the fare is entered in rupees and sent in '
         'paise', (tester) async {
       final app = await openTrips(tester);
-      await tapOn(tester, find.widgetWithText(AbraButton, 'Add'));
+      await tapOn(tester, find.widgetWithText(AbraBarButton, 'Add'));
       await settle(tester);
       expect(find.text('Create draft trip'), findsOneWidget);
 
@@ -1583,11 +1723,51 @@ void main() {
 
       await choose(tester, 'Bus', 'Alpha Express (KA01AB1234)');
       await choose(tester, 'Route', 'Bengaluru to Tirupati');
-      await tester.enterText(
-        formField('Travel date (YYYY-MM-DD)'),
-        '2099-02-01',
+      await tapOn(
+        tester,
+        find
+            .ancestor(
+              of: find.text('Travel date (YYYY-MM-DD)'),
+              matching: find.byType(InkWell),
+            )
+            .first,
       );
-      await tester.enterText(formField('Departure time (HH:mm)'), '21:30');
+      await settle(tester);
+      await tapOn(
+        tester,
+        find.descendant(
+          of: find.byType(DatePickerDialog),
+          matching: find.byIcon(Icons.edit_outlined),
+        ),
+      );
+      await settle(tester);
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(DatePickerDialog),
+          matching: find.byType(TextFormField),
+        ),
+        '02/01/2027',
+      );
+      await tapOn(tester, find.text('OK'));
+      await settle(tester);
+
+      await tapOn(
+        tester,
+        find
+            .ancestor(
+              of: find.text('Departure time (HH:mm)'),
+              matching: find.byType(InkWell),
+            )
+            .first,
+      );
+      await settle(tester);
+      await tapOn(tester, find.byIcon(Icons.keyboard_outlined));
+      await settle(tester);
+      final timeInputs = find.byType(TextFormField);
+      await tester.enterText(timeInputs.at(timeInputs.evaluate().length - 2), '21');
+      await tester.enterText(timeInputs.last, '30');
+      await tapOn(tester, find.text('OK'));
+      await settle(tester);
       await tester.enterText(formField('Lowest fare (rupees)'), '850.50');
       await tapOn(tester, find.textContaining('Add: Boarding points'));
       await tester.pump();
@@ -1609,7 +1789,7 @@ void main() {
       expect(body, {
         'busId': app.backend.of('buses').first['id'],
         'routeId': app.backend.of('routes').first['id'],
-        'travelDate': '2099-02-01',
+        'travelDate': '2027-02-01',
         'departureTime': '21:30',
         'startingFarePaise': 85050,
         'boardingPoints': [
@@ -1779,7 +1959,23 @@ void main() {
       await settle(tester);
       expect(find.text('Edit draft trip'), findsOneWidget);
       expect(textIn(tester, 'Lowest fare (rupees)'), '850');
-      await tester.enterText(formField('Departure time (HH:mm)'), '22:15');
+      await tapOn(
+        tester,
+        find
+            .ancestor(
+              of: find.text('Departure time (HH:mm)'),
+              matching: find.byType(InkWell),
+            )
+            .first,
+      );
+      await settle(tester);
+      await tapOn(tester, find.byIcon(Icons.keyboard_outlined));
+      await settle(tester);
+      final timeInputs = find.byType(TextFormField);
+      await tester.enterText(timeInputs.at(timeInputs.evaluate().length - 2), '22');
+      await tester.enterText(timeInputs.last, '15');
+      await tapOn(tester, find.text('OK'));
+      await settle(tester);
       await save(tester);
 
       final body =
@@ -1800,7 +1996,7 @@ void main() {
       await openTrips(tester, Persona.superAdmin);
       expect(find.text('1–3 of 3'), findsOneWidget);
       expect(
-        find.widgetWithText(DropdownButtonFormField<String>, 'Operator'),
+        find.widgetWithText(DropdownButtonFormField<String?>, 'Operator'),
         findsOneWidget,
       );
     });

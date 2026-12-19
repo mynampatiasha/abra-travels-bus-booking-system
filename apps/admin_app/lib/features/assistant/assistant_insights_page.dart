@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
 
 import '../../app/providers.dart';
@@ -61,6 +63,26 @@ class _Insights extends StatelessWidget {
 
   int _int(String key) => (data[key] as num?)?.toInt() ?? 0;
 
+  /// 84703 as "84,703" (Indian grouping: 1,23,456).
+  static final NumberFormat _count = NumberFormat.decimalPattern('en_IN');
+
+  /// The server's app names ("customer", "client portal") as people know them.
+  static String _appName(Object? app) => switch ('$app') {
+    'admin' => 'Admin app',
+    'client portal' => 'Operator app',
+    'customer' => 'Booking app',
+    'driver' => 'Driver app',
+    final other => other.isEmpty ? '-' : '${other[0].toUpperCase()}${other.substring(1)}',
+  };
+
+  /// A tool's code name ("search_trips") as words ("Search trips").
+  static String _toolName(Object? tool) {
+    final words = '$tool'.replaceAll('_', ' ').trim();
+    return words.isEmpty ? '-' : '${words[0].toUpperCase()}${words.substring(1)}';
+  }
+
+  static String _number(Object? value) => value is num ? _count.format(value) : '${value ?? 0}';
+
   List<Map<Object?, Object?>> _list(String key) =>
       (data[key] is List ? data[key] as List : const <Object?>[]).whereType<Map<Object?, Object?>>().toList();
 
@@ -68,12 +90,12 @@ class _Insights extends StatelessWidget {
   Widget build(BuildContext context) {
     final thumbs = data['thumbsUpPercent'];
     final cards = <(String, String)>[
-      ('Questions', '${_int('questions')}'),
-      ('Failed', '${_int('failed')} (${_int('errorRatePercent')}%)'),
+      ('Questions', _count.format(_int('questions'))),
+      ('Failed', '${_count.format(_int('failed'))} (${_int('errorRatePercent')}%)'),
       ('Average answer time', '${(_int('averageMs') / 1000).toStringAsFixed(1)} s'),
-      ('Thumbs up', thumbs == null ? 'No ratings yet' : '$thumbs% of ${_int('thumbsUp') + _int('thumbsDown')}'),
-      ('Tokens', '${_int('promptTokens') + _int('completionTokens')}'),
-      ('Streamed answers', '${_int('streamed')}'),
+      ('Thumbs up', thumbs == null ? 'No ratings yet' : '$thumbs% of ${_count.format(_int('thumbsUp') + _int('thumbsDown'))}'),
+      ('Tokens', _count.format(_int('promptTokens') + _int('completionTokens'))),
+      ('Streamed answers', _count.format(_int('streamed'))),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -107,18 +129,18 @@ class _Insights extends StatelessWidget {
         for (final row in _list('perApp'))
           ListTile(
             dense: true,
-            title: Text('${row['app']}'),
-            trailing: Text('${row['questions']} questions, ${row['failed']} failed'),
+            title: Text(_appName(row['app'])),
+            trailing: Text('${_number(row['questions'])} questions, ${_number(row['failed'])} failed'),
           ),
         const SizedBox(height: AbraSpacing.lg),
         Text('Tools used most', style: Theme.of(context).textTheme.titleMedium),
         for (final row in _list('topTools'))
-          ListTile(dense: true, title: Text('${row['tool']}'), trailing: Text('${row['uses']}')),
+          ListTile(dense: true, title: Text(_toolName(row['tool'])), trailing: Text(_number(row['uses']))),
         const SizedBox(height: AbraSpacing.lg),
         Text('Latest failures', style: Theme.of(context).textTheme.titleMedium),
         if (_list('latestFailures').isEmpty) const Text('No failures in this period.'),
         for (final row in _list('latestFailures'))
-          ListTile(dense: true, title: Text('${row['error']}'), subtitle: Text('${row['app']} · ${row['at']}')),
+          ListTile(dense: true, title: Text('${row['error']}'), subtitle: Text('${_appName(row['app'])} · ${formatIndiaDayTime(row['at'])}')),
       ],
     );
   }

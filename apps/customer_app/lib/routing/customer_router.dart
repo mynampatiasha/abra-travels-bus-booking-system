@@ -38,6 +38,7 @@ import '../features/tracking/women_safety_screen.dart';
 import '../features/unavailable/page_not_found_screen.dart';
 import '../l10n/customer_strings.dart';
 import '../shell/app_shell.dart';
+import 'booking_reference.dart';
 import 'app_routes.dart';
 import 'route_guard.dart';
 
@@ -77,6 +78,10 @@ final customerRouterProvider = Provider<GoRouter>((ref) {
       _page(AppRoutes.login, (_) => const LoginScreen()),
       // Kept so that old links still resolve; the guard sends it to /login.
       _page(AppRoutes.otp, (_) => const LoginScreen()),
+      // Old links that showed "Not found": trips and trip safety live under My trips
+      // (each trip has its own /my-trips/<PNR>/safety page).
+      GoRoute(path: '/trips', redirect: (_, _) => AppRoutes.myTrips),
+      GoRoute(path: AppRoutes.womenSafety, redirect: (_, _) => AppRoutes.myTrips),
       _page(AppRoutes.terms, (_) => const InfoPage(kind: InfoPageKind.terms)),
       _page(
         AppRoutes.privacy,
@@ -201,57 +206,58 @@ final customerRouterProvider = Provider<GoRouter>((ref) {
       _page(
         AppRoutes.myTripPattern,
         (state) =>
-            BookingDetailsScreen(bookingId: state.pathParameters['id'] ?? ''),
+            BookingReferencePage(reference: state.pathParameters['id'] ?? '', builder: (id) => BookingDetailsScreen(bookingId: id)),
         titleKey: CustomerStrings.routeMyTripDetailTitle,
         routes: <RouteBase>[
           _page(
             'cancel',
-            (state) => CancelBookingScreen(
-              bookingId: state.pathParameters['id'] ?? '',
+            (state) => BookingReferencePage(
+              reference: state.pathParameters['id'] ?? '',
+              builder: (id) => CancelBookingScreen(bookingId: id),
             ),
             titleKey: CustomerStrings.cancelTitle,
           ),
           _page(
             'track',
             (state) =>
-                LiveTrackingScreen(bookingId: state.pathParameters['id'] ?? ''),
+                BookingReferencePage(reference: state.pathParameters['id'] ?? '', builder: (id) => LiveTrackingScreen(bookingId: id)),
             titleKey: CustomerStrings.trackTitle,
           ),
           _page(
             'safety',
             (state) =>
-                WomenSafetyScreen(bookingId: state.pathParameters['id'] ?? ''),
+                BookingReferencePage(reference: state.pathParameters['id'] ?? '', builder: (id) => WomenSafetyScreen(bookingId: id)),
             titleKey: CustomerStrings.sosTitle,
           ),
           _page(
             'share',
             (state) =>
-                TripSharingScreen(bookingId: state.pathParameters['id'] ?? ''),
+                BookingReferencePage(reference: state.pathParameters['id'] ?? '', builder: (id) => TripSharingScreen(bookingId: id)),
             titleKey: CustomerStrings.shareTitle,
           ),
           _page(
             'refund',
             (state) =>
-                RefundStatusScreen(bookingId: state.pathParameters['id'] ?? ''),
+                BookingReferencePage(reference: state.pathParameters['id'] ?? '', builder: (id) => RefundStatusScreen(bookingId: id)),
             titleKey: CustomerStrings.refundTitle,
           ),
           _page(
             'rate',
             (state) =>
-                RatingFormScreen(bookingId: state.pathParameters['id'] ?? ''),
+                BookingReferencePage(reference: state.pathParameters['id'] ?? '', builder: (id) => RatingFormScreen(bookingId: id)),
             titleKey: CustomerStrings.ratingTitle,
           ),
         ],
       ),
       _page(
         AppRoutes.ticketPattern,
-        (state) => TicketScreen(bookingId: state.pathParameters['id'] ?? ''),
+        (state) => BookingReferencePage(reference: state.pathParameters['id'] ?? '', builder: (id) => TicketScreen(bookingId: id)),
         titleKey: CustomerStrings.routeTicketTitle,
       ),
       _page(
         AppRoutes.bookingConfirmedPattern,
         (state) =>
-            BookingConfirmedScreen(bookingId: state.pathParameters['id'] ?? ''),
+            BookingReferencePage(reference: state.pathParameters['id'] ?? '', builder: (id) => BookingConfirmedScreen(bookingId: id)),
         titleKey: CustomerStrings.ticketConfirmedTitle,
       ),
       _page(AppRoutes.notifications, (_) => const NotificationsScreen()),

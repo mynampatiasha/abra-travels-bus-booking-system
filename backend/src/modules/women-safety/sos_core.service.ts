@@ -4,9 +4,11 @@ import { type Model, Types } from 'mongoose';
 import { ApiException } from '../../common/errors/api-exception';
 import { type ClientRequestInfo } from '../../common/http/client-request-info';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
+import { ApproverDirectory } from '../approvers/approver_directory.service';
 import { BOOKING_MODEL, type BookingRow } from '../bookings/bookings_customer.service';
 import { ProofFilesService } from '../files/files_core.service';
 import { EventRouter } from '../notifications/event_router_core.service';
+import { driverFactsOfTrip } from '../partner-webhooks/trip_webhook_events';
 import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
 import { LivePublisher } from '../realtime/live_updates_channel.service';
 import { TRIP_MODEL, type Trip } from '../trips/schemas/trip.schema';
@@ -52,6 +54,21 @@ export interface EmergencyContactInput {
   isPrimary?: boolean;
 }
 
+/** Used only when no safety settings are saved (the same as the settings' own defaults). */
+const DEFAULT_ACKNOWLEDGE_MINUTES = 2;
+const DEFAULT_ESCALATE_MINUTES = 5;
+
+/**
+ * When the later approver levels are told: L2 when nobody acknowledged within the
+ * acknowledge time, L3 at the escalate time. Both come from Safety settings.
+ */
+export function sosLaterLevels(acknowledgeMinutes: number, escalateMinutes: number) {
+  return [
+    { level: 2, kind: 'sosL2', minutes: acknowledgeMinutes },
+    { level: 3, kind: 'sosL3', minutes: escalateMinutes },
+  ] as const;
+}
+
 @Injectable()
 export class SosCoreService {
   private readonly logger = new Logger(SosCoreService.name);
@@ -66,6 +83,7 @@ export class SosCoreService {
     private readonly livePublisher: LivePublisher,
     @Optional() private readonly eventRouter?: EventRouter,
     @Optional() @InjectModel(SAFETY_SETTINGS_MODEL) private readonly safetySettings?: Model<SafetySettings>,
+    @Optional() private readonly approvers?: ApproverDirectory,
   ) {}
 
   /**
@@ -223,7 +241,11 @@ export class SosCoreService {
     const allContacts: EmergencyContact[] = findContacts?.lean
       ? await findContacts.lean<EmergencyContact[]>().exec()
       : ((await findContacts) ?? []);
-    const raised = { ...(await this.eventDetails(alert)), customerId: actor.userId };
+    const raised = {
+      ...(await this.eventDetails(alert)),
+      customerId: actor.userId,
+      ...(await this.startLevels(alert._id)),
+    };
     (allContacts.length > 0 ? allContacts : [undefined]).forEach((contact, index) => {
       this.routeDomainEvent('sos.raised', {
         ...raised,
@@ -231,6 +253,8 @@ export class SosCoreService {
         ...(index > 0 ? { extraContact: true } : {}),
       });
     });
+
+    await this.tellSafetyTeam(raised);
 
     if (this.auditedChanges) {
       void this.auditedChanges
@@ -309,7 +333,12 @@ export class SosCoreService {
       this.livePublisher.toOperator(trip.operatorId.toHexString(), 'sos.triggered', payload);
     }
 
-    this.routeDomainEvent('sos.raised', await this.eventDetails(alert));
+    const driverRaised = {
+      ...(await this.eventDetails(alert)),
+      ...(await this.startLevels(alert._id)),
+    };
+    this.routeDomainEvent('sos.raised', driverRaised);
+    await this.tellSafetyTeam(driverRaised);
 
     if (this.auditedChanges) {
       void this.auditedChanges
@@ -402,6 +431,10 @@ export class SosCoreService {
     const existing = await this.getSosById(sosId);
 
     const now = new Date();
+    // An alert that was escalated before anyone saw it can still be acknowledged; it stays
+    // escalated, and the next levels are no longer told
+    const unseen = existing.status === 'ESCALATED' && !existing.acknowledgedAt;
+    const status: SosStatus = unseen ? 'ESCALATED' : 'ACKNOWLEDGED';
     const updated = await this.auditedChanges.run<SosAlert & { _id: Types.ObjectId }>({
       actor,
       client: client ?? { ip: '127.0.0.1', userAgent: '' },
@@ -409,13 +442,15 @@ export class SosCoreService {
       entityType: 'sos_alert',
       operatorIdOf: (r) => existing.operatorId,
       before: { status: existing.status },
-      describe: () => ({ status: 'ACKNOWLEDGED', acknowledgedAt: now.toISOString() }),
+      describe: () => ({ status, acknowledgedAt: now.toISOString() }),
       apply: async (session) => {
         const doc = await this.sosAlerts.findOneAndUpdate(
-          { _id: id, status: 'TRIGGERED' },
+          unseen
+            ? { _id: id, status: 'ESCALATED', acknowledgedAt: { $exists: false } }
+            : { _id: id, status: 'TRIGGERED' },
           {
             $set: {
-              status: 'ACKNOWLEDGED',
+              status,
               acknowledgedAt: now,
               acknowledgedBy: new Types.ObjectId(actor.userId),
               acknowledgedByName: 'Staff Member',
@@ -432,7 +467,7 @@ export class SosCoreService {
 
     this.livePublisher.toStaff('sos.updated', {
       alertId: sosId,
-      status: 'ACKNOWLEDGED',
+      status,
       acknowledgedAt: now.toISOString(),
     });
 
@@ -722,22 +757,107 @@ export class SosCoreService {
     return alert as any;
   }
 
+  // ===== APPROVER LEVELS L1, L2, L3 =====
+
+  /**
+   * Marks a new alert as following the levels and says who L1 is. Returns nothing when no levels
+   * are set up, or L1 is empty, so that everybody who can see SOS is told, as without levels.
+   * Never fails: an SOS is told even when the choice cannot be read.
+   */
+  private async startLevels(alertId: Types.ObjectId): Promise<{ sosStaffIds?: string[] }> {
+    if (!this.approvers) return {};
+    try {
+      const [first, second, third] = await Promise.all([
+        this.approvers.chosen('sosL1'),
+        this.approvers.chosen('sosL2'),
+        this.approvers.chosen('sosL3'),
+      ]);
+      if (first.length + second.length + third.length === 0) return {};
+      await this.sosAlerts.updateOne({ _id: alertId }, { $addToSet: { notifiedLevels: 1 } });
+      return first.length > 0 ? { sosStaffIds: first.map((p) => p._id.toHexString()) } : {};
+    } catch (error) {
+      this.logger.warn(`SOS levels could not be read: ${error instanceof Error ? error.message : 'error'}`);
+      return {};
+    }
+  }
+
+  /** Tells L2 and then L3 about alerts that still nobody acknowledged. Each level once. */
+  async tellNextLevels(
+    now = new Date(),
+    minutes?: { acknowledgeMinutes: number; escalateMinutes: number },
+  ): Promise<number> {
+    if (!this.approvers) return 0;
+    const timing = minutes ?? (await this.levelMinutes());
+    const unanswered = {
+      // An alert nobody acknowledged is also moved to ESCALATED by the check below
+      status: { $in: ['TRIGGERED', 'ESCALATED'] as SosStatus[] },
+      acknowledgedAt: { $exists: false },
+    };
+    let told = 0;
+    for (const { level, kind, minutes } of sosLaterLevels(timing.acknowledgeMinutes, timing.escalateMinutes)) {
+      const due = await this.sosAlerts
+        .find({
+          ...unanswered,
+          notifiedLevels: { $eq: 1, $ne: level },
+          createdAt: { $lte: new Date(now.getTime() - minutes * 60_000) },
+        })
+        .exec();
+      for (const alert of due) {
+        // Claimed first, so two workers never tell the same level twice
+        const claimed = await this.sosAlerts.findOneAndUpdate(
+          { _id: alert._id, ...unanswered, notifiedLevels: { $ne: level } },
+          { $addToSet: { notifiedLevels: level } },
+          { new: true },
+        ).exec();
+        if (!claimed) continue;
+        const people = await this.approvers.chosen(kind);
+        if (people.length === 0) continue;
+        this.routeDomainEvent('sos.level-alert', {
+          ...(await this.eventDetails(claimed)),
+          level,
+          minutes,
+          sosStaffIds: people.map((p) => p._id.toHexString()),
+        });
+        told += 1;
+      }
+    }
+    return told;
+  }
+
+  /** The acknowledge and escalate times from Safety settings, or the defaults. */
+  private async levelMinutes(): Promise<{ acknowledgeMinutes: number; escalateMinutes: number }> {
+    const doc = this.safetySettings
+      ? await this.safetySettings.findOne({ key: 'global_safety_settings' }).lean<SafetySettings>().exec()
+      : null;
+    return {
+      acknowledgeMinutes: doc?.acknowledgeWithinMinutes ?? DEFAULT_ACKNOWLEDGE_MINUTES,
+      escalateMinutes: doc?.escalateAfterMinutes ?? DEFAULT_ESCALATE_MINUTES,
+    };
+  }
+
   // ===== BACKGROUND OVERDUE & ESCALATION WORKER CHECK (Item 19) =====
 
   async escalateOverdueSos(now = new Date()): Promise<{ checked: number; overdue: number; escalated: number }> {
-    let acknowledgeMinutes = 2;
-    let escalateMinutes = 5;
+    let acknowledgeMinutes = DEFAULT_ACKNOWLEDGE_MINUTES;
+    let escalateMinutes = DEFAULT_ESCALATE_MINUTES;
     let policeNum = '112';
     let safetyTeamContacts: string[] = [];
 
     if (this.safetySettings) {
       const doc = await this.safetySettings.findOne({ key: 'global_safety_settings' }).lean<SafetySettings>().exec();
       if (doc) {
-        acknowledgeMinutes = doc.acknowledgeWithinMinutes ?? 2;
-        escalateMinutes = doc.escalateAfterMinutes ?? 5;
+        acknowledgeMinutes = doc.acknowledgeWithinMinutes ?? DEFAULT_ACKNOWLEDGE_MINUTES;
+        escalateMinutes = doc.escalateAfterMinutes ?? DEFAULT_ESCALATE_MINUTES;
         policeNum = doc.policeNumber ?? '112';
         safetyTeamContacts = (doc.safetyTeam ?? []).filter((m) => m.active).map((m) => m.phone);
       }
+    }
+
+    try {
+      await this.tellNextLevels(now, { acknowledgeMinutes, escalateMinutes });
+    } catch (error) {
+      // The escalation below still runs
+      this.logger.error(`SOS levels check failed: ${error instanceof Error ? error.message : 'error'}`);
     }
 
     const ackDeadline = new Date(now.getTime() - acknowledgeMinutes * 60 * 1000);
@@ -765,7 +885,9 @@ export class SosCoreService {
           safetyTeamContacts,
         };
         this.livePublisher.toStaff('sos.updated', payload);
-        this.routeDomainEvent('sos.escalated', { ...(await this.eventDetails(alert)), ...payload });
+        const escalated = { ...(await this.eventDetails(alert)), ...payload };
+        this.routeDomainEvent('sos.escalated', escalated);
+        await this.tellSafetyTeam(escalated);
       }
     }
 
@@ -877,11 +999,12 @@ export class SosCoreService {
   /** What the notification rules read. Never fails: an SOS is told even with parts missing. */
   private async eventDetails(alert: SosAlert & { _id?: Types.ObjectId }): Promise<Record<string, unknown>> {
     let route = '';
-    let driverId: string | undefined;
+    // The driver's sign-in account (the trip holds the crew record's id), name and phone
+    let driver: Record<string, string> = {};
     try {
       const trip = alert.tripId ? await this.trips.findById(alert.tripId).lean<Trip>().exec() : null;
       route = trip?.route ?? '';
-      driverId = trip?.driverId?.toString();
+      driver = await driverFactsOfTrip(this.trips.db, trip);
     } catch (error) {
       this.logger.warn(`Could not read the SOS trip: ${error instanceof Error ? error.message : 'error'}`);
     }
@@ -897,7 +1020,7 @@ export class SosCoreService {
       contactName: alert.raisedByName,
       contactPhone: alert.contactPhone,
       operatorId: alert.operatorId?.toString(),
-      driverId,
+      ...driver,
       tripId: alert.tripId?.toString(),
       route,
       busRegistration: alert.busRegistration ?? '',
@@ -907,6 +1030,31 @@ export class SosCoreService {
         ? `https://maps.google.com/?q=${alert.latitude},${alert.longitude}`
         : 'not available',
     };
+  }
+
+  /**
+   * The safety team's own phones (and emails) get the alert, one event per member so each is sent
+   * and retried on its own. Never fails: an SOS is told even when the settings cannot be read.
+   */
+  private async tellSafetyTeam(details: Record<string, unknown>): Promise<void> {
+    if (!this.safetySettings) return;
+    try {
+      const doc = await this.safetySettings
+        .findOne({ key: 'global_safety_settings' })
+        .lean<SafetySettings>()
+        .exec();
+      for (const member of (doc?.safetyTeam ?? []).filter((m) => m.active && m.phone)) {
+        const digits = member.phone.replace(/\D/g, '');
+        this.routeDomainEvent('sos.team-alert', {
+          ...details,
+          safetyMemberName: member.name,
+          safetyMemberPhone: member.phone.trim().startsWith('+') ? member.phone.trim() : `+91${digits}`,
+          ...(member.email ? { safetyMemberEmail: member.email } : {}),
+        });
+      }
+    } catch (error) {
+      this.logger.warn(`The safety team could not be told: ${error instanceof Error ? error.message : 'error'}`);
+    }
   }
 
   private async tellRaiser(alert: SosAlert & { _id?: Types.ObjectId }, status: SosStatus): Promise<void> {
@@ -923,26 +1071,39 @@ export class SosCoreService {
     });
   }
 
+  /**
+   * Hands the event to the router. An SOS is not on the outbox, so a failed delivery is tried again
+   * here (after 15 seconds and 2 minutes) with the same event id: what already went out is not sent
+   * twice.
+   */
   private routeDomainEvent(eventType: string, payload: Record<string, unknown>) {
     if (!this.eventRouter) {
       this.logger.error(`No event router: nobody was told about ${eventType}`);
       return;
     }
-    const failed = (err: unknown) =>
-      this.logger.warn(`Failed to dispatch router event ${eventType}: ${String(err)}`);
-    try {
-      void Promise.resolve(
-        this.eventRouter.handle({
-          eventId: new Types.ObjectId().toHexString(),
-          type: eventType,
-          occurredAt: new Date(),
-          payload,
-          aggregateType: 'sos',
-          aggregateId: (payload.sosId as string) ?? '',
-        } as any),
-      ).catch(failed);
-    } catch (err) {
-      failed(err);
-    }
+    const router = this.eventRouter;
+    const message = {
+      eventId: new Types.ObjectId().toHexString(),
+      type: eventType,
+      occurredAt: new Date().toISOString(),
+      payload,
+      aggregateType: 'sos',
+      aggregateId: (payload.sosId as string) ?? '',
+    };
+    const delays = [15_000, 120_000];
+    const attempt = (number: number): void => {
+      const failed = (err: unknown) => {
+        this.logger.warn(`Failed to dispatch router event ${eventType} (try ${number + 1}): ${String(err)}`);
+        const delay = delays[number];
+        if (delay === undefined) return;
+        setTimeout(() => attempt(number + 1), delay).unref();
+      };
+      try {
+        void Promise.resolve(router.handle(message)).catch(failed);
+      } catch (err) {
+        failed(err);
+      }
+    };
+    attempt(0);
   }
 }

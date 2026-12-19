@@ -1,6 +1,7 @@
 import {
   WhatsAppDeliveryError,
   type WhatsAppProvider,
+  type WhatsAppSendResult,
   type WhatsAppTemplateMessage,
   type WhatsAppTextMessage,
 } from './whatsapp-provider.interface';
@@ -46,7 +47,7 @@ export class MetaCloudWhatsAppProvider implements WhatsAppProvider {
     private readonly fetchFn: FetchFunction = fetch,
   ) {}
 
-  async sendTemplate(message: WhatsAppTemplateMessage): Promise<void> {
+  async sendTemplate(message: WhatsAppTemplateMessage): Promise<WhatsAppSendResult> {
     const settings =
       typeof this.settingsSource === 'function' ? await this.settingsSource() : this.settingsSource;
     const components: Array<Record<string, unknown>> = [
@@ -67,16 +68,24 @@ export class MetaCloudWhatsAppProvider implements WhatsAppProvider {
         ],
       });
     }
+    (message.quickReplyPayloads ?? []).forEach((payload, index) => {
+      components.push({
+        type: 'button',
+        sub_type: 'quick_reply',
+        index: String(index),
+        parameters: [{ type: 'payload', payload }],
+      });
+    });
     if (message.urlButtonParameter !== undefined) {
       components.push({
         type: 'button',
         sub_type: 'url',
-        index: '0',
+        index: String(message.urlButtonIndex ?? 0),
         parameters: [{ type: 'text', text: message.urlButtonParameter }],
       });
     }
 
-    await this.postMessage(settings, {
+    return this.postMessage(settings, {
       type: 'template',
       to: message.to,
       template: {
@@ -88,10 +97,10 @@ export class MetaCloudWhatsAppProvider implements WhatsAppProvider {
   }
 
   /** A free-text reply; only valid inside the 24-hour customer-care window (checked by the caller). */
-  async sendText(message: WhatsAppTextMessage): Promise<void> {
+  async sendText(message: WhatsAppTextMessage): Promise<WhatsAppSendResult> {
     const settings =
       typeof this.settingsSource === 'function' ? await this.settingsSource() : this.settingsSource;
-    await this.postMessage(settings, {
+    return this.postMessage(settings, {
       type: 'text',
       to: message.to,
       text: { body: message.text.slice(0, 4096), preview_url: false },
@@ -101,7 +110,7 @@ export class MetaCloudWhatsAppProvider implements WhatsAppProvider {
   private async postMessage(
     settings: MetaCloudWhatsAppSettings,
     content: { type: 'template' | 'text'; to: string } & Record<string, unknown>,
-  ): Promise<void> {
+  ): Promise<WhatsAppSendResult> {
     const { to, ...rest } = content;
     let response: Response;
     try {
@@ -142,6 +151,7 @@ export class MetaCloudWhatsAppProvider implements WhatsAppProvider {
     if (typeof messageId !== 'string' || messageId.length === 0) {
       throw new WhatsAppDeliveryError('WhatsApp did not confirm the message');
     }
+    return { providerMessageId: messageId };
   }
 
   /** Uploads the file to WhatsApp and returns the media id the message refers to. */

@@ -35,6 +35,7 @@ final class HomeBanner {
     this.linkValue = '',
     this.imageUrl,
     this.desktopImageUrl,
+    this.plain = false,
   });
 
   /// Reads one banner. [imageBase] resolves a relative `imageUrl`; an image
@@ -56,6 +57,7 @@ final class HomeBanner {
       linkValue: text('linkValue') ?? '',
       imageUrl: _resolveImageUrl(text('imageUrl'), imageBase),
       desktopImageUrl: _resolveImageUrl(text('desktopImageUrl'), imageBase),
+      plain: text('colourStyle') == 'NONE',
     );
   }
 
@@ -74,6 +76,9 @@ final class HomeBanner {
 
   /// The wide picture for tablets and desktops, or null to use [imageUrl].
   final Uri? desktopImageUrl;
+
+  /// No colour is laid over the picture.
+  final bool plain;
 
   /// The picture for a wide or a narrow layout.
   Uri? imageFor({required bool isWide}) =>

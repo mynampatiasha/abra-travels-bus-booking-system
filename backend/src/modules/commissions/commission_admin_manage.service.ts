@@ -383,6 +383,8 @@ export interface CommissionHistoryView {
   action: HistoryAction;
   /** "CR-1: Edited to v2", as the timeline reads. */
   label: string;
+  /** What the rule was about and its terms, e.g. "Asha · 10%" or "Asha · 10% → 15%". */
+  details: string;
   who: string;
   at: string;
 }
@@ -567,6 +569,15 @@ export class CommissionService {
         .exec(),
       this.history.estimatedDocumentCount().exec(),
     ]);
+    // The rules these rows are about (deleted ones too), so each row can say what the rule was
+    const ruleIds = [...new Set(items.map((row) => row.ruleId).filter((id) => id !== 'Default'))];
+    const rules = ruleIds.length
+      ? await this.rules
+          .find({ shortId: { $in: ruleIds } }, { shortId: 1, targetName: 1, mode: 1, value: 1 })
+          .lean<Array<Pick<StoredCommissionRule, 'shortId' | 'targetName' | 'mode' | 'value'>>>()
+          .exec()
+      : [];
+    const ruleById = new Map(rules.map((rule) => [rule.shortId, rule]));
     return new PaginatedResult(
       items.map((row) => ({
         id: row._id.toHexString(),
@@ -576,6 +587,7 @@ export class CommissionService {
         label: `${row.ruleId}: ${row.action}${
           row.action === 'Edited' && row.version ? ` to v${row.version}` : ''
         }`,
+        details: historyDetails(row, ruleById.get(row.ruleId)),
         who: row.whoName,
         at: row.at.toISOString(),
       })),
@@ -1168,6 +1180,33 @@ export class CommissionService {
       ...this.snapshot(rule),
     };
   }
+}
+
+/** The terms kept in a history snapshot ("10%", "Rs 50 per seat"), or null when there are none. */
+function termsOf(snapshot: Record<string, unknown> | null | undefined): string | null {
+  if (!snapshot) return null;
+  const { mode, value } = snapshot;
+  if ((mode !== 'PERCENT' && mode !== 'FLAT') || typeof value !== 'number') return null;
+  return formatCommission(mode, value);
+}
+
+/**
+ * What a history row was about, for people reading the timeline: the operator, route or bus
+ * type and the terms ("Asha · 10%", "Asha · 10% → 15%", "All bookings · 10%"). Rows made
+ * before the terms were kept fall back to the rule's latest terms.
+ */
+export function historyDetails(
+  row: Pick<CommissionHistory, 'ruleId' | 'before' | 'after'>,
+  rule?: Pick<CommissionRule, 'targetName' | 'mode' | 'value'> | null,
+): string {
+  const before = termsOf(row.before);
+  const after = termsOf(row.after);
+  const terms =
+    before && after && before !== after
+      ? `${before} → ${after}`
+      : (after ?? before ?? (rule ? formatCommission(rule.mode, rule.value) : null));
+  const subject = row.ruleId === 'Default' ? 'All bookings (default)' : rule?.targetName || null;
+  return [subject, terms].filter((part): part is string => Boolean(part)).join(' · ');
 }
 
 function nameOf(scope: CommissionScope, record: Record<string, unknown>): string {

@@ -6,6 +6,8 @@ abstract final class AdminRoutes {
   static const welcome = '/welcome';
   static const signIn = '/sign-in';
   static const staffInvitation = '/staff-invitation';
+  /// After sign-in, for an admin who may open both Abra Travels and Corporate travels.
+  static const chooseSystem = '/choose-system';
   static const home = '/';
 
   // 1. Overview
@@ -68,6 +70,7 @@ abstract final class AdminRoutes {
 
   // 11. System
   static const settings = '/settings';
+  static const approvers = '/approvers';
   static const staff = '/staff';
   static const featureFlags = '/feature-flags';
   static const audit = '/audit';
@@ -146,6 +149,7 @@ abstract final class AdminRoutes {
     reports: PermissionKeys.reportsRead,
     assistantInsights: PermissionKeys.settingsRead,
     settings: PermissionKeys.settingsRead,
+    approvers: PermissionKeys.settingsRead,
     staff: PermissionKeys.usersPermissionsRead,
     featureFlags: PermissionKeys.settingsRead,
     audit: PermissionKeys.auditRead,
@@ -194,6 +198,7 @@ abstract final class AdminRoutes {
     reports,
     assistantInsights,
     settings,
+    approvers,
     staff,
     featureFlags,
     audit,

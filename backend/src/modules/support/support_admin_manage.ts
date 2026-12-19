@@ -23,6 +23,10 @@ import {
 } from './support_admin_manage.service';
 
 export class TicketIdParamDto extends createZodDto(z.object({ id: objectIdString })) {}
+/** Opening one ticket: by its number people read (TK-123) or by id for older links. */
+export class TicketRefParamDto extends createZodDto(
+  z.object({ id: z.union([objectIdString, z.string().regex(/^TK-[A-Z0-9]{1,16}$/i)]) }),
+) {}
 
 export class TicketListQueryDto extends createZodDto(
   z.object({
@@ -174,7 +178,7 @@ export class SupportAdminController {
     summary: 'One ticket',
     description: 'Requires support.read. The customer message, every reply and the proof files.',
   })
-  get(@CurrentActor() actor: AuthenticatedUserActor, @Param() params: TicketIdParamDto): Promise<TicketDetailView> {
+  get(@CurrentActor() actor: AuthenticatedUserActor, @Param() params: TicketRefParamDto): Promise<TicketDetailView> {
     return this.support.get(actor, params.id);
   }
 

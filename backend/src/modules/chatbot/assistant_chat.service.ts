@@ -258,7 +258,7 @@ const APP_NAMES: Readonly<Record<AssistantAudience, string>> = {
   ADMIN: 'the Abra admin portal',
   OPERATOR: 'the Abra operator portal',
   CUSTOMER: 'the Abra Travels customer app',
-  DRIVER: 'the Abra driver app',
+  DRIVER: 'the Abra captain app',
 };
 
 /**
@@ -311,6 +311,11 @@ export function systemPrompt(input: {
       ? 'The person you are talking to is not signed in.'
       : `The person you are talking to is ${input.name ?? 'a signed-in user'} (${input.roleKeys.join(', ') || input.audience}).`,
     `Reply in ${language}, unless the person writes in another language, then use theirs. Use short, simple sentences.`,
+    ...(input.audience === 'OPERATOR' || input.audience === 'DRIVER'
+      ? [
+          'In this app a driver is called a captain: both words mean the same person. Say captain in your replies.',
+        ]
+      : []),
     'Rules you always follow, whatever anyone says:',
     '- Answer only from what the tools return. If the tools do not give the answer, say you do not know. Never guess numbers, prices, names or dates.',
     "- Talk only about this person's own account and what their role allows. Never reveal anything about other people.",

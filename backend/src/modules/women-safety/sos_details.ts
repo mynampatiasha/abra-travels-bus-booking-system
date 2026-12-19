@@ -26,6 +26,14 @@ async function rowsById(db: Connection, name: string, key: string, ids: Types.Ob
   return new Map(rows.map((row) => [String(row[key]), row]));
 }
 
+/** What older alerts saved when the customer had no name on their profile yet. */
+const PLACEHOLDER_NAMES = new Set(['', 'customer', 'passenger']);
+
+/** True when the alert holds no real name of the person who raised it. */
+export function needsRaiserName(alert: Pick<SosAlert, 'raisedByName'>): boolean {
+  return PLACEHOLDER_NAMES.has((alert.raisedByName ?? '').trim().toLowerCase());
+}
+
 /**
  * Adds what a safety officer needs to act: route, operator, driver and where the bus is.
  * If any of it cannot be read, the alerts are still returned.
@@ -50,14 +58,30 @@ export async function withSosDetails(db: Connection | undefined, alerts: SosAler
       '_id',
       ids(tripList.map((t) => t.driverId)).filter((id) => !crew.has(String(id))),
     );
+    // Alerts saved with only "Customer": today's profile name, else the first passenger on the booking
+    const unnamed = alerts.filter(needsRaiserName);
+    const [raisers, bookings] = await Promise.all([
+      rowsById(db, 'users', '_id', ids(unnamed.map((a) => a.raisedById))),
+      rowsById(db, 'bookings', '_id', ids(unnamed.map((a) => a.bookingId))),
+    ]);
+    const realName = (alert: SosAlert): string | undefined => {
+      if (!needsRaiserName(alert)) return undefined;
+      const profile = `${raisers.get(String(alert.raisedById))?.name ?? ''}`.trim();
+      if (profile) return profile;
+      const passengers = bookings.get(String(alert.bookingId))?.passengers;
+      const first = Array.isArray(passengers) ? `${passengers[0]?.name ?? ''}`.trim() : '';
+      return first || undefined;
+    };
     return base.map((alert) => {
       const trip = trips.get(String(alert.tripId));
       const operator = operators.get(String(alert.operatorId));
       const driver = crew.get(String(trip?.driverId)) ?? users.get(String(trip?.driverId));
       const position = positions.get(String(alert.tripId));
       const ends = trip ? routeEnds(trip as unknown as Parameters<typeof routeEnds>[0], cities) : undefined;
+      const name = realName(alert);
       return {
         ...alert,
+        ...(name ? { raisedByName: name } : {}),
         route: ends?.from && ends.to ? `${ends.from} to ${ends.to}` : undefined,
         operatorName: operator?.displayName || operator?.companyName,
         operatorPhone: operator?.contact?.supportPhone,

@@ -1,5 +1,17 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import * as path from 'node:path';
+import { pdfPagesText, pdfText } from '../../../common/pdf/tests/pdf_text';
 import { renderManifestPdf } from '../trip_manifest_pdf';
 import { type TripManifestView } from '../trips_client_manage.service';
+
+const now = new Date('2026-12-18T08:35:00Z'); // 14:05 IST
+
+function keepSample(name: string, pdf: Buffer): void {
+  const dir = process.env.ABRA_PDF_SAMPLES;
+  if (!dir) return;
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, name), pdf);
+}
 
 const sampleManifest: TripManifestView = {
   trip: {
@@ -51,11 +63,35 @@ const sampleManifest: TripManifestView = {
 };
 
 describe('the trip manifest PDF', () => {
-  it('renders a valid PDF with Abra branding, IST departure, and Indian language names', async () => {
-    const pdf = await renderManifestPdf(sampleManifest);
+  it('a short manifest is one page: the footer does not push out an empty second page', async () => {
+    const pdf = (await renderManifestPdf(sampleManifest)).toString('latin1');
+    // Page objects (not the /Pages tree)
+    expect(pdf.match(/\/Type \/Page[^s]/g)).toHaveLength(1);
+  }, 30_000);
+
+  it('renders a valid PDF with Abra branding, IST departure, check-in words, totals, and footer', async () => {
+    const pdf = await renderManifestPdf(sampleManifest, now);
+    keepSample('trip-manifest-TRP-5021.pdf', pdf);
     expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
     expect(pdf.length).toBeGreaterThan(15_000);
-    expect(pdf.toString('latin1')).toContain('/Type /Page');
+    expect(pdf.toString('latin1')).toMatch(/\/MediaBox \[0 0 841\.89 595\.28\]/);
+    const text = pdfText(pdf);
+    expect(text).toContain('TRP-5021');
+    expect(text).toContain('Hyderabad to Bengaluru');
+    expect(text).toContain('TS09UA1234');
+    expect(text).toContain('Ramesh Kumar');
+    expect(text).toContain('ABR1234567');
+    expect(text).toContain('Boarded');
+    expect(text).toContain('Pending');
+    expect(text).toContain('No-show');
+    expect(text).toContain('Total Booked: 3');
+    expect(text).toContain('Boarded: 1');
+    expect(text).toContain('No-show: 1');
+    expect(text).toContain('Pending: 1');
+    expect(text).toContain('Bus Capacity: 36');
+    expect(text).toContain('Vacant Seats: 33');
+    expect(text).toContain('Generated 18 Dec 2026, 14:05 IST');
+    expect(text).toContain('Page 1 of 1');
   }, 30_000);
 
   it('renders correctly with an empty passenger list', async () => {
@@ -86,9 +122,16 @@ describe('the trip manifest PDF', () => {
       passengers: manyPassengers,
       message: `${manyPassengers.length} passengers.`,
     };
-    const pdf = await renderManifestPdf(fullManifest);
+    const pdf = await renderManifestPdf(fullManifest, now);
     expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
-    expect((pdf.toString('latin1').match(/\/Type \/Page\b/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    const pages = pdfPagesText(pdf);
+    expect(pages.length).toBeGreaterThanOrEqual(2);
+    pages.forEach((page, i) => {
+      expect(page).toContain('Generated 18 Dec 2026, 14:05 IST');
+      expect(page).toContain(`Page ${i + 1} of ${pages.length}`);
+      expect(page).toContain('TRP-5021');
+      if (/ABR\d{7}/.test(page)) expect(page).toContain('PASSENGER NAME');
+    });
   }, 30_000);
 
   it('manifest PDF contains the embedded Abra logo image', async () => {

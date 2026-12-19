@@ -16,6 +16,7 @@ class AssistantInboxItem {
     this.suggestion,
     this.tripId,
     this.bookingId,
+    this.pnr,
     this.createdAt,
   });
 
@@ -34,6 +35,7 @@ class AssistantInboxItem {
       suggestion: text('suggestion'),
       tripId: text('tripId'),
       bookingId: text('bookingId'),
+      pnr: text('pnr'),
       createdAt: DateTime.tryParse(text('createdAt') ?? ''),
     );
   }
@@ -51,6 +53,9 @@ class AssistantInboxItem {
   /// What a tap opens: the trip or the booking the message is about.
   final String? tripId;
   final String? bookingId;
+
+  /// The booking's PNR; apps put it in the address in place of [bookingId].
+  final String? pnr;
   final DateTime? createdAt;
 
   AssistantInboxItem markedRead() => AssistantInboxItem(
@@ -61,6 +66,7 @@ class AssistantInboxItem {
     suggestion: suggestion,
     tripId: tripId,
     bookingId: bookingId,
+    pnr: pnr,
     createdAt: createdAt,
   );
 }

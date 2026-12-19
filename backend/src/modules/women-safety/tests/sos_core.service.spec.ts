@@ -194,6 +194,28 @@ describe('SosCoreService', () => {
     });
   });
 
+  describe('acknowledging an escalated alert nobody had seen', () => {
+    it('records who saw it and keeps it escalated', async () => {
+      const alertId = new Types.ObjectId();
+      const alert: any = { _id: alertId, status: 'ESCALATED', operatorId: new Types.ObjectId() };
+      mockSosAlertsModel.findById.mockReturnValue({
+        lean: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(alert) }),
+        exec: jest.fn().mockResolvedValue(alert),
+      });
+      mockSosAlertsModel.findOneAndUpdate.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ ...alert }),
+      });
+
+      await service.acknowledgeSos(alertId.toHexString(), actor, requestInfo);
+
+      expect(mockSosAlertsModel.findOneAndUpdate).toHaveBeenCalledWith(
+        { _id: alertId, status: 'ESCALATED', acknowledgedAt: { $exists: false } },
+        { $set: expect.objectContaining({ status: 'ESCALATED', acknowledgedAt: expect.any(Date) }) },
+        expect.anything(),
+      );
+    });
+  });
+
   describe('resolveSos', () => {
     it('resolves alert with reason and attaches proofs', async () => {
       const alertId = new Types.ObjectId();

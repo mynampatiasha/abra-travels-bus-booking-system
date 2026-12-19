@@ -29,6 +29,14 @@ abstract final class AdminStrings {
   static const accessNotStaffMessage = 'accessNotStaffMessage';
   static const accessMfaSetupTitle = 'accessMfaSetupTitle';
   static const accessMfaSetupMessage = 'accessMfaSetupMessage';
+  static const mfaSetupManualKey = 'mfaSetupManualKey';
+  static const mfaSetupCopyKey = 'mfaSetupCopyKey';
+  static const mfaSetupTurnOn = 'mfaSetupTurnOn';
+  static const mfaSetupRecoveryTitle = 'mfaSetupRecoveryTitle';
+  static const mfaSetupRecoveryMessage = 'mfaSetupRecoveryMessage';
+  static const mfaSetupCopyCodes = 'mfaSetupCopyCodes';
+  static const mfaSetupCopied = 'mfaSetupCopied';
+  static const mfaSetupContinue = 'mfaSetupContinue';
   static const accessNoSectionsTitle = 'accessNoSectionsTitle';
   static const accessNoSectionsMessage = 'accessNoSectionsMessage';
   static const accessPermissionsFailedTitle = 'accessPermissionsFailedTitle';
@@ -603,6 +611,7 @@ abstract final class AdminStrings {
   static const bnColourNavyBlue = 'bnColourNavyBlue';
   static const bnColourBlueSky = 'bnColourBlueSky';
   static const bnColourGreenNavy = 'bnColourGreenNavy';
+  static const bnColourNone = 'bnColourNone';
   static const bnFieldOpens = 'bnFieldOpens';
   static const bnOptOffer = 'bnOptOffer';
   static const bnOptRoute = 'bnOptRoute';
@@ -1062,6 +1071,8 @@ abstract final class AdminStrings {
   static const msgKindBusChanged = 'msgKindBusChanged';
   static const msgKindTripFeedback = 'msgKindTripFeedback';
   static const msgKindSupportReplied = 'msgKindSupportReplied';
+  static const msgKindSupportReceived = 'msgKindSupportReceived';
+  static const msgKindTripStarted = 'msgKindTripStarted';
   static const msgKindSosAlert = 'msgKindSosAlert';
   static const msgKindTripShared = 'msgKindTripShared';
   static const msgKindAnnouncement = 'msgKindAnnouncement';
@@ -1129,6 +1140,16 @@ abstract final class AdminStrings {
   static const welcomeStatBookingsToday = 'welcomeStatBookingsToday';
   static const welcomeStatKyc = 'welcomeStatKyc';
   static const welcomeStatSos = 'welcomeStatSos';
+  static const welcomeRole = 'welcomeRole';
+  static const welcomeGreetMorning = 'welcomeGreetMorning';
+  static const welcomeGreetAfternoon = 'welcomeGreetAfternoon';
+  static const welcomeGreetEvening = 'welcomeGreetEvening';
+  static const welcomeNeedsAttention = 'welcomeNeedsAttention';
+  static const welcomeSosHint = 'welcomeSosHint';
+  static const welcomeKycHint = 'welcomeKycHint';
+  static const welcomeAllClear = 'welcomeAllClear';
+  static const welcomeAllClearHint = 'welcomeAllClearHint';
+  static const welcomeOpenDashboard = 'welcomeOpenDashboard';
   static const navOverview = 'navOverview';
   static const navCommercial = 'navCommercial';
   static const navOperations = 'navOperations';
@@ -1266,6 +1287,14 @@ abstract final class AdminStrings {
     accessNotStaffMessage,
     accessMfaSetupTitle,
     accessMfaSetupMessage,
+    mfaSetupManualKey,
+    mfaSetupCopyKey,
+    mfaSetupTurnOn,
+    mfaSetupRecoveryTitle,
+    mfaSetupRecoveryMessage,
+    mfaSetupCopyCodes,
+    mfaSetupCopied,
+    mfaSetupContinue,
     accessNoSectionsTitle,
     accessNoSectionsMessage,
     accessPermissionsFailedTitle,
@@ -1840,6 +1869,7 @@ abstract final class AdminStrings {
     bnColourNavyBlue,
     bnColourBlueSky,
     bnColourGreenNavy,
+    bnColourNone,
     bnFieldOpens,
     bnOptOffer,
     bnOptRoute,
@@ -2297,6 +2327,8 @@ abstract final class AdminStrings {
     msgKindBusChanged,
     msgKindTripFeedback,
     msgKindSupportReplied,
+    msgKindSupportReceived,
+    msgKindTripStarted,
     msgKindSosAlert,
     msgKindTripShared,
     msgKindAnnouncement,
@@ -2364,6 +2396,16 @@ abstract final class AdminStrings {
     welcomeStatBookingsToday,
     welcomeStatKyc,
     welcomeStatSos,
+    welcomeRole,
+    welcomeGreetMorning,
+    welcomeGreetAfternoon,
+    welcomeGreetEvening,
+    welcomeNeedsAttention,
+    welcomeSosHint,
+    welcomeKycHint,
+    welcomeAllClear,
+    welcomeAllClearHint,
+    welcomeOpenDashboard,
     navOverview,
     navCommercial,
     navOperations,

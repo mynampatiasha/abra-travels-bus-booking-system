@@ -49,9 +49,12 @@
     "codeCopied": "Coupon code copied!",
     "shareFallback": "WhatsApp could not open. The message is copied: paste it into a chat.",
     "validTill": "Valid till {date}",
+    "viewAll": "View all offers",
+    "ended": "This offer has ended.",
     "none": "No active offers right now. Check back soon!"
   },
   "app": {
+    "comingSoon": "Coming soon",
     "title": "Get the Abra Travels app",
     "subtitle": "Book in a few taps, get your ticket on WhatsApp and track your bus live."
   },

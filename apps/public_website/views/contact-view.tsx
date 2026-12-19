@@ -1,14 +1,18 @@
 'use client';
 
-import { useState } from 'react';
+import { textFor } from '../lib/text';
+import { Fragment, useState } from 'react';
+import { COMPANY, companyContact } from '../lib/company';
 import { getPublicApiClient } from '../lib/abra-public-api-client';
 import type { ContactView } from '../lib/types';
 
 interface ContactViewProps {
   contactInfo: ContactView;
+  locale?: string;
 }
 
-export function ContactView({ contactInfo }: ContactViewProps) {
+export function ContactView({ contactInfo, locale = 'en' }: ContactViewProps) {
+  const tx = textFor(locale);
   const [name, setName] = useState('');
   const [mobile, setMobile] = useState('');
   const [pnr, setPnr] = useState('');
@@ -25,15 +29,15 @@ export function ContactView({ contactInfo }: ContactViewProps) {
     const cleanMessage = message.trim();
 
     if (cleanName.length < 2) {
-      setFeedback({ type: 'error', text: 'Enter your name' });
+      setFeedback({ type: 'error', text: tx('Enter your name') });
       return;
     }
     if (cleanMobile.length < 10) {
-      setFeedback({ type: 'error', text: 'Enter a 10-digit mobile number' });
+      setFeedback({ type: 'error', text: tx('Enter a 10-digit mobile number') });
       return;
     }
     if (cleanMessage.length < 10) {
-      setFeedback({ type: 'error', text: 'Write a few words about your question' });
+      setFeedback({ type: 'error', text: tx('Write a few words about your question') });
       return;
     }
 
@@ -65,59 +69,66 @@ export function ContactView({ contactInfo }: ContactViewProps) {
     }
   };
 
+  const company = companyContact(contactInfo);
+  const details = (
+    [
+      ['Phone', company.phone],
+      ['WhatsApp', company.whatsapp],
+      ['Email', company.emails.join(', ')],
+      ['Hours', contactInfo.hours],
+      ['Safety desk', contactInfo.emergency],
+      ['Address', company.address],
+      ['Website', COMPANY.website],
+    ] as const
+  ).filter(([, value]) => value);
+
   return (
     <section>
       <div className="w g2">
         <div>
-          <h2>Contact us</h2>
-          <p className="lead">We usually reply within a few hours.</p>
+          <h2>{tx('Contact us')}</h2>
+          <p className="lead">{tx('We usually reply within a few hours.')}</p>
 
-          <dl className="kv">
-            <dt>Phone</dt>
-            <dd>{contactInfo.phone}</dd>
-            <dt>WhatsApp</dt>
-            <dd>{contactInfo.whatsapp}</dd>
-            <dt>Email</dt>
-            <dd>{contactInfo.email}</dd>
-            <dt>Hours</dt>
-            <dd>{contactInfo.hours}</dd>
-            <dt>Safety desk (24 h)</dt>
-            <dd>{contactInfo.emergency}</dd>
-            <dt>Address</dt>
-            <dd>{contactInfo.address}</dd>
-          </dl>
+          <dl className="kv" style={{ overflowWrap: 'anywhere' }}>
+              {details.map(([label, value]) => (
+                <Fragment key={label}>
+                  <dt>{tx(label)}</dt>
+                  <dd>{value}</dd>
+                </Fragment>
+              ))}
+            </dl>
         </div>
 
         <div className="c col">
-          <h3>Send a message</h3>
+          <h3>{tx('Send a message')}</h3>
 
           <form onSubmit={handleSubmit} className="col" noValidate>
             <div className="form-group">
-              <label htmlFor="contact-name">Your name</label>
+              <label htmlFor="contact-name">{tx('Your name')}</label>
               <input
                 id="contact-name"
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Enter your name"
+                placeholder={tx('Enter your name')}
                 required
               />
             </div>
 
             <div className="form-group">
-              <label htmlFor="contact-mobile">Mobile number</label>
+              <label htmlFor="contact-mobile">{tx('Mobile number')}</label>
               <input
                 id="contact-mobile"
                 type="tel"
                 value={mobile}
                 onChange={(e) => setMobile(e.target.value)}
-                placeholder="10-digit mobile number"
+                placeholder={tx('10-digit mobile number')}
                 required
               />
             </div>
 
             <div className="form-group">
-              <label htmlFor="contact-pnr">PNR (if about a booking)</label>
+              <label htmlFor="contact-pnr">{tx('PNR (if about a booking)')}</label>
               <input
                 id="contact-pnr"
                 type="text"
@@ -128,19 +139,19 @@ export function ContactView({ contactInfo }: ContactViewProps) {
             </div>
 
             <div className="form-group">
-              <label htmlFor="contact-message">Message</label>
+              <label htmlFor="contact-message">{tx('Message')}</label>
               <textarea
                 id="contact-message"
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                placeholder="How can our support team help you?"
+                placeholder={tx('How can our support team help you?')}
                 rows={4}
                 required
               />
             </div>
 
             <button type="submit" className="cta" disabled={submitting}>
-              {submitting ? 'Sending...' : 'Send'}
+              {submitting ? tx('Sending...') : tx('Send')}
             </button>
 
             {feedback && (

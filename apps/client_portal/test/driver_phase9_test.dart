@@ -3,6 +3,7 @@ import 'package:client_portal/routing/portal_routes.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_network/shared_network.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import 'support/test_portal.dart';
 
@@ -64,7 +65,7 @@ Map<String, Object?> _report(String id, String status, {String driver = 'Ravi'})
 FakeBackend _backend(Persona persona) {
   final backend = FakeBackend(persona);
   backend.overrides['GET client/driver-rules'] = (_) => FakeResponse.ok(_rules());
-  backend.overrides['GET client/driver-rules/export'] = (_) => FakeResponse.ok('csv');
+  backend.overrides['GET client/driver-rules/export'] = (_) => const FakeResponse(200, 'Rule,Level\nTyres checked,BLOCK');
   backend.overrides['GET client/driver-reports'] = (req) {
     final status = req.options.queryParameters['status'];
     final all = [_report('r1', 'SUBMITTED'), _report('r2', 'RETURNED', driver: 'Sita')];
@@ -103,7 +104,7 @@ void main() {
       expect(reset, isTrue);
     });
 
-    testWidgets('Add and Remove an item, Export CSV downloads', (tester) async {
+    testWidgets('Add and Remove an item, Export Excel downloads', (tester) async {
       final backend = _backend(_owner);
       Object? added;
       var removed = false;
@@ -133,7 +134,11 @@ void main() {
 
       await tester.tap(find.byKey(const Key('export-csv')));
       await settle(tester);
-      expect(files.lastDownloadBytesName, 'driver-rules.csv');
+      expect(files.lastDownloadBytesName, AbraExcel.fileName('driver-rules'));
+      expect(AbraExcel.read(files.lastDownloadBytes!), <List<Object?>>[
+        <Object?>['Rule', 'Level'],
+        <Object?>['Tyres checked', 'BLOCK'],
+      ]);
     });
 
     testWidgets('a view-only role sees the list but no buttons', (tester) async {
@@ -194,7 +199,7 @@ void main() {
       expect(body, {'comment': 'Add the fuel bill'});
     });
 
-    testWidgets('number cards, filters, Remind the driver and Export CSV', (tester) async {
+    testWidgets('number cards, filters, Remind the driver and Export Excel', (tester) async {
       final backend = _backend(_owner);
       Object? reminder;
       backend.overrides['POST client/driver-reports/remind'] = (req) {
@@ -202,7 +207,7 @@ void main() {
         return FakeResponse.ok(<String, Object?>{'sent': true});
       };
       // the export follows the filters on screen (the Sent back card set status=RETURNED)
-      backend.overrides['GET client/driver-reports/export?status=RETURNED'] = (_) => FakeResponse.ok('csv');
+      backend.overrides['GET client/driver-reports/export?status=RETURNED'] = (_) => const FakeResponse(200, 'Captain,Status\nSita,RETURNED');
       final app = TestPortal.signedIn(backend);
       await app.pump(tester, size: const Size(1600, 1200));
       await open(tester, PortalRoutes.driverReports);
@@ -223,9 +228,16 @@ void main() {
       await settle(tester);
       expect(reminder, {'driverId': 'd9', 'driverName': 'Kiran', 'reportType': 'Daily report', 'period': '2026-11-10'});
 
+      // The message card sits over this button: close it first, as a person would
+      AbraToast.dismissAll(tester.element(find.byType(Scaffold).first));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('export-csv')));
       await settle(tester);
-      expect(files.lastDownloadBytesName, 'driver-reports.csv');
+      expect(files.lastDownloadBytesName, AbraExcel.fileName('driver-reports'));
+      expect(AbraExcel.read(files.lastDownloadBytes!), <List<Object?>>[
+        <Object?>['Captain', 'Status'],
+        <Object?>['Sita', 'RETURNED'],
+      ]);
     });
 
     testWidgets('a view-only role cannot approve, remind or export', (tester) async {

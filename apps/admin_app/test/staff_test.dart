@@ -56,7 +56,9 @@ Map<String, Object?> staffRecord({
   bool mfa = false,
   int overrides = 0,
   String? lastSeen,
+  String? phone,
 }) => <String, Object?>{
+  'phone': ?phone,
   'id': id,
   'name': name,
   'email': email,
@@ -89,6 +91,7 @@ FakeBackend withStaff(Persona persona) {
       roleName: 'Support',
       status: 'ACTIVE',
       mfa: false,
+      phone: '+919812345678',
     ),
     staffRecord(
       id: 'staff-3',
@@ -160,6 +163,22 @@ FakeBackend withStaff(Persona persona) {
     staffList.add(newMember);
     return FakeResponse.ok(newMember);
   };
+
+  backend.overrides['PATCH admin/staff/staff-2'] = (request) {
+    final body = (request.body as Map?) ?? const {};
+    final target = staffList.firstWhere((s) => s['id'] == 'staff-2');
+    if (body['name'] is String) target['name'] = body['name'];
+    return FakeResponse.ok(target);
+  };
+
+  // As the server: no password in the answer
+  backend.overrides['POST admin/staff/staff-2/password'] = (request) =>
+      FakeResponse.ok(<String, Object?>{
+        'id': 'staff-2',
+        'email': 'devan@abratravels.com',
+        'mustChangePassword': ((request.body as Map?) ?? const {})['mustChangePassword'],
+        'sessionsSignedOut': 2,
+      });
 
   backend.overrides['POST admin/staff/staff-3/resend'] = (request) {
     return FakeResponse.ok(<String, Object?>{'success': true});
@@ -235,7 +254,7 @@ void main() {
       final backend = withStaff(Persona.superAdmin);
       await openStaff(tester, backend);
 
-      final searchField = find.widgetWithText(TextField, 'Name or email');
+      final searchField = find.widgetWithText(TextField, 'Search name or email…');
       expect(searchField, findsOneWidget);
 
       await tester.enterText(searchField, 'Devan');
@@ -309,16 +328,17 @@ void main() {
       expect(find.text('Staff created'), findsNothing);
     });
 
-    testWidgets('exports staff CSV list', (tester) async {
+    testWidgets('exports staff Excel list', (tester) async {
       final backend = withStaff(Persona.superAdmin);
       await openStaff(tester, backend);
 
-      final exportBtn = find.text('Export CSV');
+      final exportBtn = find.text('Export Excel');
       expect(exportBtn, findsOneWidget);
       await tapOn(tester, exportBtn);
 
-      expect(browser.lastDownloadName, 'staff.csv');
-      expect(find.text('Staff list downloaded (CSV)'), findsOneWidget);
+      expect(browser.lastDownloadName, startsWith('staff-'));
+      expect(browser.lastDownloadName, endsWith('.xlsx'));
+      expect(find.text('Staff list downloaded (Excel)'), findsOneWidget);
     });
 
     testWidgets('handles resend invitation and deactivation', (tester) async {
@@ -332,8 +352,8 @@ void main() {
 
       expect(find.text('Invitation resent to farah@abratravels.com'), findsOneWidget);
 
-      // Dismiss prior snackbar so new one can render cleanly
-      ScaffoldMessenger.of(tester.element(find.byType(Scaffold).first)).clearSnackBars();
+      // Dismiss prior message so the new one can render cleanly
+      AbraToast.dismissAll(tester.element(find.byType(Scaffold).first));
       await tester.pump();
 
       // Deactivate Devan (second active member)
@@ -490,6 +510,210 @@ void main() {
       expect(find.text(link), findsOneWidget);
       await tapOn(tester, find.byKey(const Key('invite-whatsapp')));
       expect(opened.single.toString(), startsWith('https://wa.me/?text=Hello%20Farah'));
+    });
+  });
+
+  group('Edit staff → Set new password', () {
+    late List<Uri> opened;
+    setUp(() {
+      opened = <Uri>[];
+      AbraShare.opener = (uri) async {
+        opened.add(uri);
+        return true;
+      };
+    });
+
+    Future<TestAdmin> openEditDevan(WidgetTester tester, FakeBackend backend) async {
+      final app = await openStaff(tester, backend);
+      await tapOn(tester, find.byTooltip('Edit').at(1));
+      expect(find.text('Edit staff'), findsOneWidget);
+      return app;
+    }
+
+    String editPasswordText(WidgetTester tester) => tester
+        .widget<EditableText>(
+          find.descendant(
+            of: find.byKey(const Key('edit-staff-password')),
+            matching: find.byType(EditableText),
+          ),
+        )
+        .controller
+        .text;
+
+    testWidgets('the section is optional: Save without a password works as before', (
+      tester,
+    ) async {
+      final app = await openEditDevan(tester, withStaff(Persona.superAdmin));
+      expect(find.text('Set new password'), findsOneWidget);
+      expect(find.text('Phone / WhatsApp (locked)'), findsOneWidget);
+      final mustChange = tester.widget<CheckboxListTile>(
+        find.byKey(const Key('edit-staff-must-change')),
+      );
+      expect(mustChange.value, isTrue);
+
+      await tester.enterText(find.byKey(const Key('edit-staff-name')), 'Devan S');
+      await tapOn(tester, find.byKey(const Key('edit-staff-save')));
+
+      expect(app.requestsTo('admin/staff/staff-2', 'PATCH').single.body, <String, Object?>{
+        'name': 'Devan S',
+        'role': 'SUPPORT',
+      });
+      expect(app.requestsTo('admin/staff/staff-2/password', 'POST'), isEmpty);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Staff member updated'), findsOneWidget);
+    });
+
+    testWidgets('Generate fills a 12-character password; show/hide and copy work', (
+      tester,
+    ) async {
+      await openEditDevan(tester, withStaff(Persona.superAdmin));
+      await tapOn(tester, find.byKey(const Key('edit-staff-generate')));
+      final password = editPasswordText(tester);
+      expect(password, hasLength(12));
+      bool obscured() => tester
+          .widget<EditableText>(
+            find.descendant(
+              of: find.byKey(const Key('edit-staff-password')),
+              matching: find.byType(EditableText),
+            ),
+          )
+          .obscureText;
+      // Generate shows it; the eye hides it again
+      expect(obscured(), isFalse);
+      await tapOn(tester, find.byKey(const Key('edit-staff-password-visibility')));
+      expect(obscured(), isTrue);
+
+      String? clipboard;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            clipboard = (call.arguments as Map<Object?, Object?>)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tapOn(tester, find.byKey(const Key('edit-staff-password-copy')));
+      expect(clipboard, password);
+    });
+
+    testWidgets('a short password is refused inline before anything is sent', (tester) async {
+      final app = await openEditDevan(tester, withStaff(Persona.superAdmin));
+      await tester.enterText(find.byKey(const Key('edit-staff-password')), 'short');
+      await tapOn(tester, find.byKey(const Key('edit-staff-save')));
+      expect(find.text('Use at least 10 characters'), findsOneWidget);
+      expect(app.requestsTo('admin/staff/staff-2', 'PATCH'), isEmpty);
+      expect(app.requestsTo('admin/staff/staff-2/password', 'POST'), isEmpty);
+    });
+
+    testWidgets('the server password rule is shown inline like Add staff', (tester) async {
+      final backend = withStaff(Persona.superAdmin);
+      backend.overrides['POST admin/staff/staff-2/password'] = (_) => FakeResponse.error(
+        400,
+        'VALIDATION_FAILED',
+        message: 'Request validation failed',
+        details: <String, Object?>{
+          'location': 'body',
+          'issues': <Object?>[
+            <String, Object?>{
+              'path': 'password',
+              'code': 'custom',
+              'message': 'must not contain your email address or phone number',
+            },
+          ],
+        },
+      );
+      await openEditDevan(tester, backend);
+      await tester.enterText(find.byKey(const Key('edit-staff-password')), 'devan@abratravels.com1');
+      await tapOn(tester, find.byKey(const Key('edit-staff-save')));
+
+      expect(find.byKey(const Key('edit-staff-error')), findsOneWidget);
+      expect(find.textContaining('must not contain your email address or phone number'), findsOneWidget);
+      expect(find.text('Password changed'), findsNothing);
+      expect(find.text('Edit staff'), findsOneWidget);
+    });
+
+    testWidgets('Save with a password sets it, then shows the summary with WhatsApp to their number', (
+      tester,
+    ) async {
+      final app = await openEditDevan(tester, withStaff(Persona.superAdmin));
+      await tester.enterText(find.byKey(const Key('edit-staff-password')), 'Kx7#mQ2!vR9p');
+      await tapOn(tester, find.byKey(const Key('edit-staff-save')));
+
+      expect(app.requestsTo('admin/staff/staff-2', 'PATCH'), hasLength(1));
+      expect(app.requestsTo('admin/staff/staff-2/password', 'POST').single.body, <String, Object?>{
+        'password': 'Kx7#mQ2!vR9p',
+        'mustChangePassword': true,
+      });
+
+      // The same summary as Add staff; the password is masked until shown
+      expect(find.text('Password changed'), findsOneWidget);
+      expect(inDialog(find.text('Devan Support')), findsOneWidget);
+      expect(inDialog(find.text('devan@abratravels.com')), findsOneWidget);
+      expect(find.text('Kx7#mQ2!vR9p'), findsNothing);
+      expect(find.text('•' * 12), findsOneWidget);
+      expect(find.byKey(const Key('add-staff-share')), findsOneWidget);
+      expect(find.byKey(const Key('add-staff-copy')), findsOneWidget);
+
+      await tapOn(tester, find.byKey(const Key('add-staff-whatsapp')));
+      const message =
+          'Hi Devan, your Abra Travels password has been reset.\n'
+          'Please sign in with these details.\n\n'
+          'Email: devan@abratravels.com\n'
+          'Password: Kx7#mQ2!vR9p\n'
+          'Role: Support\n\n'
+          'You will be asked to choose a new password when you sign in.';
+      expect(
+        opened.single.toString(),
+        'https://wa.me/919812345678?text=${Uri.encodeComponent(message)}',
+      );
+
+      await tapOn(tester, find.byKey(const Key('add-staff-done')));
+      expect(find.byType(AlertDialog), findsNothing);
+    });
+
+    testWidgets('unticking "Ask to change password" sends false', (tester) async {
+      final app = await openEditDevan(tester, withStaff(Persona.superAdmin));
+      await tester.enterText(find.byKey(const Key('edit-staff-password')), 'Kx7#mQ2!vR9p');
+      await tapOn(tester, find.byKey(const Key('edit-staff-must-change')));
+      await tapOn(tester, find.byKey(const Key('edit-staff-save')));
+      expect(
+        (app.requestsTo('admin/staff/staff-2/password', 'POST').single.body as Map)['mustChangePassword'],
+        isFalse,
+      );
+    });
+
+    testWidgets('your own account has no new-password box (use your profile)', (tester) async {
+      final backend = withStaff(Persona.superAdmin);
+      final list = backend.overrides['GET admin/staff']!;
+      backend.overrides['GET admin/staff'] = (request) {
+        final response = list(request);
+        final items = (response.body as Map)['data'] as List;
+        (items.first as Map)['id'] = 'user-SUPER_ADMIN';
+        return response;
+      };
+      await openStaff(tester, backend);
+      await tapOn(tester, find.byTooltip('Edit').first);
+      expect(find.byKey(const Key('edit-staff-password-self')), findsOneWidget);
+      expect(find.byKey(const Key('edit-staff-password')), findsNothing);
+    });
+
+    test('the reset message has no link and leaves out the last line when no change is asked', () {
+      final message = staffWelcomeMessage(
+        name: 'Devan Support',
+        email: 'd@abra.test',
+        password: 'pw',
+        role: 'Support',
+        askToChangePassword: false,
+        kind: StaffCredentialsKind.passwordReset,
+      );
+      expect(message, startsWith('Hi Devan, your Abra Travels password has been reset.'));
+      expect(message, isNot(contains('choose a new password')));
+      expect(message, isNot(contains('http')));
     });
   });
 }

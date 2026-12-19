@@ -61,6 +61,44 @@ abstract final class PortalRoutes {
     kycVerification,
   ];
 
+  /// Every page without an id in its address. A reload, a sign-in or a tapped
+  /// notification comes back to these.
+  static const List<String> pages = <String>[
+    ...sections,
+    buses,
+    seatLayouts,
+    crew,
+    driverReports,
+    driverRules,
+    routes,
+    fares,
+    schedules,
+    trips,
+    bookings,
+    offers,
+    campaigns,
+    ratings,
+    earnings,
+    commission,
+    liveTracking,
+    notifications,
+    staffRoles,
+    '/kyc',
+  ];
+
+  /// The portal page for an address the server puts in a notification that is
+  /// not a page here, or null when [path] needs no change.
+  static String? aliasOf(String path) {
+    if (path == '/live') return liveTracking;
+    if (path.startsWith('$trips/')) return trips;
+    if (path == '/settlements' || path.startsWith('/settlements/')) {
+      return earnings;
+    }
+    // Announcements have no page of their own: the text is in the list.
+    if (path == '/announcements') return notifications;
+    return null;
+  }
+
   static String sectionOf(String path) =>
       path.startsWith(onboardingPrefix) || path.startsWith(busKycPrefix)
           ? dashboard

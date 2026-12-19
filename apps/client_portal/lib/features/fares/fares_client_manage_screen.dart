@@ -4,14 +4,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 import '../../app/providers.dart';
 import '../../core/browser_files.dart';
 import '../../core/failure_text.dart';
-import '../../core/widgets/portal_section_title.dart';
+import '../../core/widgets/pinned_actions_table.dart';
+import '../../core/list_filter_options.dart';
+import '../../core/widgets/portal_filter_bar.dart';
+import '../../core/widgets/portal_table_style.dart';
 import '../../core/widgets/portal_status_chip.dart';
 import '../routes/routes_client_manage_screen.dart';
 
-String formatRs(int paise) => '₹${(paise / 100).toStringAsFixed(0)}';
+String formatRs(int paise) => paise % 100 == 0
+    ? '₹${paise ~/ 100}'
+    : '₹${(paise / 100).toStringAsFixed(2)}';
 
 // ===== 1. MODELS =====
 
@@ -41,12 +47,57 @@ class CustomerPaysBreakdownData {
   }
 }
 
-CustomerPaysBreakdownData calcCustomerPays(int fare) {
-  final cm = (fare * 0.08).round();
-  final gst = ((fare + cm) * 0.05).round();
-  const fee = 500;
-  final total = fare + cm + gst + fee;
-  return CustomerPaysBreakdownData(fare: fare, cm: cm, gst: gst, fee: fee, total: total);
+/// Real commission, GST and convenience fee rates from `GET client/fares/pricing`.
+class FarePricingRates {
+  const FarePricingRates({
+    required this.commissionMode,
+    required this.commissionValue,
+    required this.commissionLabel,
+    required this.gstPct,
+    required this.convenienceFeePaise,
+  });
+
+  final String commissionMode;
+  final int commissionValue;
+  final String? commissionLabel;
+  final num gstPct;
+  final int convenienceFeePaise;
+
+  factory FarePricingRates.fromJson(Map<String, dynamic> json) {
+    final label = json['commissionLabel'];
+    return FarePricingRates(
+      commissionMode: (json['commissionMode'] as String?) ?? 'PERCENT',
+      commissionValue: (json['commissionValue'] as num?)?.toInt() ?? 0,
+      commissionLabel: label is String && label.trim().isNotEmpty ? label.trim() : null,
+      gstPct: (json['gstPct'] as num?) ?? 0,
+      convenienceFeePaise: (json['convenienceFeePaise'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  String get gstDisplay {
+    if (gstPct % 1 == 0) return gstPct.toInt().toString();
+    return gstPct.toStringAsFixed(2).replaceFirst(RegExp(r'0+$'), '');
+  }
+
+  String get commissionHeading =>
+      commissionLabel == null ? 'Abra commission:' : 'Abra commission ($commissionLabel):';
+
+  /// Matches the backend `computePrice()` formula in integer paise.
+  CustomerPaysBreakdownData compute(int fareInPaise) {
+    final cm = commissionMode == 'PERCENT'
+        ? ((fareInPaise * commissionValue) / 10000).round()
+        : commissionValue;
+    final fareShown = fareInPaise + cm;
+    final gst = ((fareShown * gstPct) / 100).round();
+    final fee = convenienceFeePaise;
+    return CustomerPaysBreakdownData(
+      fare: fareInPaise,
+      cm: cm,
+      gst: gst,
+      fee: fee,
+      total: fareShown + gst + fee,
+    );
+  }
 }
 
 class ClientFareItem {
@@ -93,19 +144,28 @@ class ClientFareItem {
       status: json['status'] as String? ?? 'ACTIVE',
       customerPaysWeekday: json['customerPaysWeekday'] is Map<String, dynamic>
           ? CustomerPaysBreakdownData.fromJson(json['customerPaysWeekday'] as Map<String, dynamic>)
-          : calcCustomerPays((json['weekday'] as num?)?.toInt() ?? 0),
+          : CustomerPaysBreakdownData(
+              fare: (json['weekday'] as num?)?.toInt() ?? 0,
+              cm: 0,
+              gst: 0,
+              fee: 0,
+              total: (json['weekday'] as num?)?.toInt() ?? 0,
+            ),
     );
   }
 }
 
 // ===== 2. PROVIDERS =====
 
+/// Status, search, and the route id (sent to the server, so it covers every
+/// fare).
 final clientFaresProvider = FutureProvider.autoDispose
-    .family<List<ClientFareItem>, (String, String)>((ref, args) async {
-  final (statusFilter, search) = args;
+    .family<List<ClientFareItem>, (String, String, {String? routeId})>((ref, args) async {
+  final (statusFilter, search, :routeId) = args;
   try {
     final client = ref.watch(appDependenciesProvider).apiClient;
     final query = <String, dynamic>{'pageSize': 100};
+    if (routeId != null) query['routeId'] = routeId;
     if (statusFilter != 'ALL') {
       query['status'] = statusFilter;
     }
@@ -144,6 +204,7 @@ class ClientFaresScreen extends ConsumerStatefulWidget {
 
 class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
   String _statusFilter = 'ALL';
+  String? _routeId;
   final _searchCtrl = TextEditingController();
 
   @override
@@ -157,40 +218,111 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
   }
 
   void _exportCsv(List<ClientFareItem> fares) {
-    final buffer = StringBuffer();
-    buffer.writeln('Route,Seat Type,Weekday (Rs),Weekend (Rs),Festival (Rs),Customer Pays Weekday (Rs),Status,Valid From');
-    for (final f in fares) {
-      final route = f.route.replaceAll('"', '""');
-      final seat = f.seatType.replaceAll('"', '""');
-      final wk = f.weekday / 100.0;
-      final we = f.weekend / 100.0;
-      final fest = f.festival / 100.0;
-      final cp = f.customerPaysWeekday.total / 100.0;
-      buffer.writeln('"$route","$seat",$wk,$we,$fest,$cp,"${f.status}","${f.from}"');
-    }
-    final stamp = DateTime.now().toIso8601String().substring(0, 10);
-    downloadTextFile('fares_$stamp.csv', buffer.toString());
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('The file is ready.')),
+    final bytes = AbraExcel.build(
+      sheetName: 'Fares',
+      header: const <String>[
+        'Route',
+        'Seat Type',
+        'Weekday (Rs)',
+        'Weekend (Rs)',
+        'Festival (Rs)',
+        'Customer Pays Weekday (Rs)',
+        'Status',
+        'Valid From',
+      ],
+      types: const <int, AbraExcelType>{
+        2: AbraExcelType.money,
+        3: AbraExcelType.money,
+        4: AbraExcelType.money,
+        5: AbraExcelType.money,
+        7: AbraExcelType.date,
+      },
+      rows: <List<Object?>>[
+        for (final f in fares)
+          <Object?>[
+            f.route,
+            f.seatType,
+            f.weekday / 100.0,
+            f.weekend / 100.0,
+            f.festival / 100.0,
+            f.customerPaysWeekday.total / 100.0,
+            f.status,
+            f.from,
+          ],
+      ],
     );
+    downloadBytesFile(AbraExcel.fileName('fares'), bytes, AbraExcel.mimeType);
+    AbraToast.success(context, 'The file is ready.');
   }
 
   @override
   Widget build(BuildContext context) {
-    final isNarrow = MediaQuery.of(context).size.width < 768;
     final search = _searchCtrl.text.trim();
-    final asyncFares = ref.watch(clientFaresProvider((_statusFilter, search)));
+    final asyncFares = ref.watch(clientFaresProvider((_statusFilter, search, routeId: _routeId)));
+    final routes = ref.watch(portalRouteOptionsProvider).value ?? const <FilterOption>[];
+    const statusLabels = <String, String>{'ACTIVE': 'Active', 'INACTIVE': 'Inactive'};
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(AbraSpacing.xxl),
+      padding: PortalListLayout.padding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          PortalSectionTitle(
-            title: 'Fares',
-            subtitle: 'Your fare per seat. Customers pay your fare plus Abra commission, GST and a convenience fee.',
-            breadcrumbs: const ['Sales setup', 'Fares'],
+          // Search, route and status (all asked of the server), ✕ Clear,
+          // then Export CSV and New fare.
+          PortalFilterBar(
+            search: TextField(
+              controller: _searchCtrl,
+              decoration: portalSearchDecoration(hint: 'Search route or seat type'),
+              onSubmitted: (_) => setState(() {}),
+            ),
+            filters: [
+              PortalFilter(
+                width: 220,
+                child: DropdownButtonFormField<String?>(
+                  key: ValueKey('fares-route-${routes.length}-$_routeId'),
+                  isExpanded: true,
+                  initialValue: _routeId,
+                  decoration: portalFilterDecoration(label: 'Route'),
+                  items: [
+                    const DropdownMenuItem<String?>(value: null, child: Text('All routes')),
+                    for (final r in routes)
+                      DropdownMenuItem<String?>(value: r.id, child: Text(r.label, overflow: TextOverflow.ellipsis)),
+                  ],
+                  onChanged: (val) => setState(() => _routeId = val),
+                ),
+              ),
+              PortalFilter(
+                width: 150,
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey('fares-status-$_statusFilter'),
+                  isExpanded: true,
+                  initialValue: _statusFilter,
+                  decoration: portalFilterDecoration(label: 'Status'),
+                  items: const [
+                    DropdownMenuItem(value: 'ALL', child: Text('All')),
+                    DropdownMenuItem(value: 'ACTIVE', child: Text('Active')),
+                    DropdownMenuItem(value: 'INACTIVE', child: Text('Inactive')),
+                  ],
+                  onChanged: (val) => setState(() => _statusFilter = val ?? 'ALL'),
+                ),
+              ),
+            ],
+            onClear: () {
+              setState(() {
+                _searchCtrl.clear();
+                _statusFilter = 'ALL';
+                _routeId = null;
+              });
+            },
             actions: [
+              asyncFares.maybeWhen(
+                data: (fares) => OutlinedButton.icon(
+                  icon: const Icon(Icons.download, size: 16),
+                  label: const Text('Export Excel'),
+                  onPressed: () => _exportCsv(fares),
+                ),
+                orElse: () => const SizedBox.shrink(),
+              ),
               FilledButton.icon(
                 icon: const Icon(Icons.add, size: 16),
                 label: const Text('New fare'),
@@ -198,85 +330,15 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
                 onPressed: () => unawaited(_showFareDialog(context)),
               ),
             ],
+            chips: [
+              if (search.isNotEmpty) PortalFilterChipData('Search', search),
+              if (_routeId != null) PortalFilterChipData('Route', filterOptionLabel(routes, _routeId!)),
+              if (_statusFilter != 'ALL') PortalFilterChipData('Status', statusLabels[_statusFilter] ?? _statusFilter),
+            ],
           ),
-          const SizedBox(height: AbraSpacing.xl),
-          // Filter toolbar
+          const SizedBox(height: PortalListLayout.gap),
           Container(
-            padding: const EdgeInsets.all(AbraSpacing.md),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(AbraRadius.lg),
-              border: Border.all(color: AbraColors.border),
-              boxShadow: AbraShadows.soft,
-            ),
-            child: Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                SizedBox(
-                  width: isNarrow ? double.infinity : 220,
-                  child: TextField(
-                    controller: _searchCtrl,
-                    decoration: InputDecoration(
-                      labelText: 'Search',
-                      hintText: 'Search route or seat type',
-                      prefixIcon: const Icon(Icons.search, size: 18),
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                    onSubmitted: (_) => setState(() {}),
-                  ),
-                ),
-                SizedBox(
-                  width: isNarrow ? double.infinity : 150,
-                  child: DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    initialValue: _statusFilter,
-                    decoration: InputDecoration(
-                      labelText: 'Status',
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'ALL', child: Text('All')),
-                      DropdownMenuItem(value: 'ACTIVE', child: Text('Active')),
-                      DropdownMenuItem(value: 'INACTIVE', child: Text('Inactive')),
-                    ],
-                    onChanged: (val) => setState(() => _statusFilter = val ?? 'ALL'),
-                  ),
-                ),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.close, size: 16),
-                  label: const Text('Clear'),
-                  onPressed: () {
-                    setState(() {
-                      _searchCtrl.clear();
-                      _statusFilter = 'ALL';
-                    });
-                  },
-                ),
-                asyncFares.maybeWhen(
-                  data: (fares) => OutlinedButton.icon(
-                    icon: const Icon(Icons.download, size: 16),
-                    label: const Text('Export CSV'),
-                    onPressed: () => _exportCsv(fares),
-                  ),
-                  orElse: () => const SizedBox.shrink(),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: AbraSpacing.lg),
-          Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(AbraRadius.lg),
-              border: Border.all(color: AbraColors.border),
-              boxShadow: AbraShadows.soft,
-            ),
+            decoration: PortalTableStyle.frame(context),
             child: asyncFares.when(
               loading: () => const Center(child: Padding(padding: EdgeInsets.all(48), child: CircularProgressIndicator())),
               error: (err, _) => Padding(
@@ -317,9 +379,8 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
                     )
                   : SizedBox(
                       width: double.infinity,
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: DataTable(
+                      child: PinnedActionsTable(
+                        table: DataTable(
                           headingTextStyle: const TextStyle(fontWeight: FontWeight.w700, color: AbraColors.textPrimary, fontSize: 13),
                           dataTextStyle: const TextStyle(color: AbraColors.textPrimary, fontSize: 13),
                           columns: const [
@@ -390,24 +451,39 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
     ];
   }
 
+  /// Real commission rule, GST and convenience fee rates for the preview box.
+  Future<FarePricingRates> _loadPricingRates({String? routeId, String? seatType}) async {
+    final query = <String, dynamic>{
+      if (routeId != null && routeId.trim().isNotEmpty) 'routeId': routeId,
+      if (seatType != null && seatType.trim().isNotEmpty) 'seatType': seatType,
+    };
+    final response = await ref
+        .read(appDependenciesProvider)
+        .apiClient
+        .get('client/fares/pricing', query: query);
+    final data = response.data;
+    if (data is! Map) {
+      throw const FormatException('Unexpected pricing response');
+    }
+    return FarePricingRates.fromJson(Map<String, dynamic>.from(data));
+  }
+
   Future<void> _showFareDialog(BuildContext context, {ClientFareItem? existingFare}) async {
     final isEdit = existingFare != null;
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = AbraToast.of(context);
     final l10n = AbraLocalizations.of(context);
     final List<String> seatTypes;
     try {
       seatTypes = await _loadSeatTypes();
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Could not load bus types: ${failureText(l10n, e)}')));
+      messenger.error('Could not load bus types: ${failureText(l10n, e)}');
       return;
     }
     if (!context.mounted) return;
     if (seatTypes.isEmpty) {
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Abra has not added any bus types yet. A fare needs a bus type, so please contact Abra support.'),
-          backgroundColor: AbraColors.danger,
-        ),
+      messenger.error(
+        'Abra has not added any bus types yet.',
+        message: 'A fare needs a bus type, so please contact Abra support.',
       );
       return;
     }
@@ -434,11 +510,53 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
     final weekendCtrl = TextEditingController(text: '${weekend ~/ 100}');
     final festivalCtrl = TextEditingController(text: '${festival ~/ 100}');
 
+    FarePricingRates? pricingRates;
+    bool pricingLoading = true;
+    bool pricingFailed = false;
+    bool pricingStarted = false;
+    int pricingSeq = 0;
+
+    Future<void> refreshRates(
+      StateSetter setDState, {
+      required String? routeId,
+      required String seatTypeName,
+    }) async {
+      final seq = ++pricingSeq;
+      setDState(() {
+        pricingLoading = true;
+        pricingFailed = false;
+      });
+      try {
+        final loaded = await _loadPricingRates(routeId: routeId, seatType: seatTypeName);
+        if (seq != pricingSeq || !context.mounted) return;
+        setDState(() {
+          pricingRates = loaded;
+          pricingLoading = false;
+        });
+      } catch (_) {
+        if (seq != pricingSeq || !context.mounted) return;
+        setDState(() {
+          pricingRates = null;
+          pricingLoading = false;
+          pricingFailed = true;
+        });
+      }
+    }
+
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDState) {
-          final calc = calcCustomerPays(weekday);
+          if (!pricingStarted) {
+            pricingStarted = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (ctx.mounted) {
+                unawaited(refreshRates(setDState, routeId: selectedRouteId, seatTypeName: seatType));
+              }
+            });
+          }
+          final rates = pricingRates;
+          final calc = rates?.compute(weekday);
 
           return AlertDialog(
             title: Text(isEdit ? 'Edit fare' : 'New fare'),
@@ -459,7 +577,12 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
                             child: Text(r.name),
                           );
                         }).toList(),
-                        onChanged: isEdit ? null : (v) => setDState(() => selectedRouteId = v),
+                        onChanged: isEdit
+                            ? null
+                            : (v) {
+                                setDState(() => selectedRouteId = v);
+                                unawaited(refreshRates(setDState, routeId: v, seatTypeName: seatType));
+                              },
                       )
                     else
                       TextFormField(
@@ -474,7 +597,11 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
                       items: [
                         for (final name in seatChoices) DropdownMenuItem(value: name, child: Text(name)),
                       ],
-                      onChanged: (v) => setDState(() => seatType = v ?? seatType),
+                      onChanged: (v) {
+                        final next = v ?? seatType;
+                        setDState(() => seatType = next);
+                        unawaited(refreshRates(setDState, routeId: selectedRouteId, seatTypeName: next));
+                      },
                     ),
                     const SizedBox(height: 12),
                     TextField(
@@ -520,7 +647,7 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
                       onChanged: (v) => setDState(() => status = v ?? status),
                     ),
                     const SizedBox(height: 16),
-                    // Customer pays calculation breakdown
+                    // Customer pays calculation breakdown (live rates from Admin settings)
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(color: AbraColors.lightBlue, borderRadius: BorderRadius.circular(8)),
@@ -529,42 +656,66 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
                         children: [
                           const Text('What the customer pays on a weekday', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: AbraColors.deepBlue)),
                           const SizedBox(height: 6),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text('Your fare:', style: TextStyle(fontSize: 11)),
-                              Text(formatRs(calc.fare), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
-                            ],
-                          ),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text('Abra commission (8%):', style: TextStyle(fontSize: 11)),
-                              Text(formatRs(calc.cm), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
-                            ],
-                          ),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text('GST (5%):', style: TextStyle(fontSize: 11)),
-                              Text(formatRs(calc.gst), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
-                            ],
-                          ),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text('Convenience fee:', style: TextStyle(fontSize: 11)),
-                              Text(formatRs(calc.fee), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
-                            ],
-                          ),
-                          const Divider(height: 10),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text('Customer pays:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
-                              Text(formatRs(calc.total), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: AbraColors.tealDark)),
-                            ],
-                          ),
+                          if (pricingLoading && calc == null)
+                            const Row(
+                              children: [
+                                SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                ),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Loading current commission and tax rates…',
+                                    style: TextStyle(fontSize: 11, color: AbraColors.textSecondary),
+                                  ),
+                                ),
+                              ],
+                            )
+                          else if (pricingFailed || rates == null || calc == null)
+                            const Text(
+                              'Could not load current commission and tax rates. Saving still uses Abra\'s live rates.',
+                              style: TextStyle(fontSize: 11, color: AbraColors.textSecondary),
+                            )
+                          else ...[
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('Your fare:', style: TextStyle(fontSize: 11)),
+                                Text(formatRs(calc.fare), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                              ],
+                            ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(rates.commissionHeading, style: const TextStyle(fontSize: 11)),
+                                Text(formatRs(calc.cm), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                              ],
+                            ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text('GST (${rates.gstDisplay}%):', style: const TextStyle(fontSize: 11)),
+                                Text(formatRs(calc.gst), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                              ],
+                            ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('Convenience fee:', style: TextStyle(fontSize: 11)),
+                                Text(formatRs(calc.fee), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                              ],
+                            ),
+                            const Divider(height: 10),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('Customer pays:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                                Text(formatRs(calc.total), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: AbraColors.tealDark)),
+                              ],
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -577,20 +728,23 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
               FilledButton(
                 onPressed: () async {
                   if (weekday < 10000) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Weekday fare must be at least Rs 100'), backgroundColor: AbraColors.danger),
+                    AbraToast.error(
+                      context,
+                      'Weekday fare must be at least Rs 100',
                     );
                     return;
                   }
                   if (weekend < (weekday * 0.5)) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Weekend fare cannot be less than 50% of weekday fare'), backgroundColor: AbraColors.danger),
+                    AbraToast.error(
+                      context,
+                      'Weekend fare cannot be less than 50% of weekday fare',
                     );
                     return;
                   }
                   if (festival < 10000) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Festival fare must be at least Rs 100'), backgroundColor: AbraColors.danger),
+                    AbraToast.error(
+                      context,
+                      'Festival fare must be at least Rs 100',
                     );
                     return;
                   }
@@ -620,17 +774,13 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
                     if (context.mounted) {
                       Navigator.pop(ctx);
                       _refresh();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Fare saved successfully')),
-                      );
+                      AbraToast.success(context, 'Fare saved successfully');
                     }
                   } catch (err) {
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(failureText(AbraLocalizations.of(context), err)),
-                          backgroundColor: AbraColors.danger,
-                        ),
+                      AbraToast.error(
+                        context,
+                        failureText(AbraLocalizations.of(context), err),
                       );
                     }
                   }
@@ -661,25 +811,23 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
                 if (context.mounted) {
                   Navigator.pop(ctx);
                   _refresh();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Deleted fare for ${fare.route}'),
-                      action: SnackBarAction(
-                        label: 'Undo',
-                        onPressed: () async {
-                          await client.post('client/fares/${fare.id}/restore');
-                          _refresh();
-                        },
-                      ),
+                  AbraToast.success(
+                    context,
+                    'Deleted fare for ${fare.route}',
+                    action: AbraToastAction(
+                      label: 'Undo',
+                      onPressed: () async {
+                        await client.post('client/fares/${fare.id}/restore');
+                        _refresh();
+                      },
                     ),
+                    duration: const Duration(seconds: 8),
                   );
                 }
               } catch (err) {
                 if (context.mounted) {
                   Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Failed to delete fare: $err'), backgroundColor: AbraColors.danger),
-                  );
+                  AbraToast.error(context, 'Failed to delete fare: $err');
                 }
               }
             },

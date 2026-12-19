@@ -86,10 +86,8 @@ void main() {
         ),
         hasLength(1),
       );
-      expect(
-        find.text('Approved. The bus type is now on the list.'),
-        findsOneWidget,
-      );
+      expect(find.text('Approved.'), findsOneWidget);
+      expect(find.text('The bus type is now on the list.'), findsOneWidget);
     });
 
     testWidgets('Reject asks for the reason the operator reads', (

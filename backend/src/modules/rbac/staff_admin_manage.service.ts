@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, type Model, Schema, Types } from 'mongoose';
+import { LIVE_ADDRESSES } from '../../config/live-addresses';
 import { ApiException } from '../../common/errors/api-exception';
 import { type ClientRequestInfo } from '../../common/http/client-request-info';
 import { PaginatedResult } from '../../common/interceptors/response-envelope.interceptor';
@@ -114,6 +115,20 @@ export interface CreateStaffInput {
   mustChangePassword: boolean;
 }
 
+export interface SetStaffPasswordInput {
+  /** Plain text only in memory: hashed before it is stored, never logged, audited or returned. */
+  password: string;
+  mustChangePassword: boolean;
+}
+
+export interface SetStaffPasswordResult {
+  id: string;
+  email: string;
+  mustChangePassword: boolean;
+  /** Devices signed out because the old password no longer works. */
+  sessionsSignedOut: number;
+}
+
 export interface UpdateStaffInput {
   name?: string;
   role?: string;
@@ -150,7 +165,7 @@ export class StaffAdminManageService {
   ) {}
 
   private get adminBaseUrl(): string {
-    return process.env.ADMIN_PORTAL_URL || 'http://localhost:4200';
+    return (process.env.ADMIN_PORTAL_URL || LIVE_ADDRESSES.adminApp).replace(/\/+$/, '');
   }
 
   async roles(): Promise<Array<{ key: string; name: string }>> {
@@ -480,6 +495,89 @@ export class StaffAdminManageService {
     return this.get(updated._id.toHexString());
   }
 
+  /**
+   * An admin gives a staff member a new password (they forgot it, or never had one). Only the hash
+   * is stored: the old password cannot be read back, and neither can this one. Every device of the
+   * person is signed out (sessions and their refresh tokens) in the same transaction as the change
+   * and its audit entry. Your own password is changed with POST me/password instead, which asks
+   * for the current one.
+   */
+  async setPassword(
+    actor: AuthenticatedUserActor,
+    id: string,
+    input: SetStaffPasswordInput,
+    client: ClientRequestInfo,
+  ): Promise<SetStaffPasswordResult> {
+    if (actor.userId === id) {
+      throw new ApiException(
+        'PERMISSION_DENIED',
+        'Change your own password from your profile (it asks for your current password).',
+      );
+    }
+    if (!isValidObjectId(id)) {
+      throw new ApiException('RESOURCE_NOT_FOUND', 'Staff member not found.');
+    }
+    const user = await this.userModel.findOne({ _id: id, userType: 'STAFF' }).exec();
+    if (!user) {
+      throw new ApiException('RESOURCE_NOT_FOUND', 'Staff member not found.');
+    }
+
+    assertPasswordAcceptable(input.password, {
+      name: user.name ?? null,
+      email: user.email ?? null,
+      phone: user.phone ?? null,
+    });
+    const passwordHash = await this.hasher.hash(input.password);
+    const userId = user._id.toHexString();
+
+    let sessionsSignedOut = 0;
+    const updated = await this.auditedChanges.run<User & { _id: Types.ObjectId }>({
+      actor,
+      client,
+      action: 'staff.password-reset',
+      entityType: 'staff',
+      before: { mustChangePassword: user.mustChangePassword === true },
+      // Never the password or its hash
+      describe: (record) => ({
+        passwordChanged: true,
+        mustChangePassword: record.mustChangePassword === true,
+        sessionsSignedOut,
+      }),
+      apply: async (session) => {
+        const res = await this.userModel
+          .findByIdAndUpdate(
+            user._id,
+            {
+              $set: {
+                passwordHash,
+                passwordChangedAt: new Date(),
+                mustChangePassword: input.mustChangePassword,
+              },
+            },
+            { new: true, session },
+          )
+          .exec();
+        if (!res) throw new ApiException('RESOURCE_NOT_FOUND', 'Staff member not found.');
+        // Anyone still signed in with the old password is signed out, refresh tokens included
+        sessionsSignedOut = await this.sessionsService.revokeAllForUser(
+          userId,
+          'PASSWORD_CHANGED',
+          {
+            dbSession: session,
+          },
+        );
+        return res;
+      },
+    });
+
+    return {
+      id: userId,
+      email: updated.email ?? '',
+      mustChangePassword: updated.mustChangePassword === true,
+      sessionsSignedOut,
+    };
+  }
+
   async resend(
     actor: AuthenticatedUserActor,
     id: string,
@@ -532,7 +630,7 @@ export class StaffAdminManageService {
       );
     });
 
-    const inviteUrl = `${this.adminBaseUrl}/staff-invitation?token=${token}`;
+    const inviteUrl = `${this.adminBaseUrl}/#/staff-invitation?token=${token}`;
 
     try {
       await this.messageSender.send({

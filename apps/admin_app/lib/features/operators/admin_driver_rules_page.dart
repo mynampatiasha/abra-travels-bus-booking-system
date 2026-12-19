@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import '../../shell/admin_refresh_provider.dart';
@@ -6,11 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_core/shared_core.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_permissions/shared_permissions.dart';
-import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
-import '../../l10n/admin_strings.dart';
 import '../../core/browser_files.dart';
 
 /// Driver rules (Abra admin side): the checklists drivers answer and the reports they send.
@@ -74,6 +73,12 @@ class AdminDriverRulesPage extends ConsumerStatefulWidget {
 
 class _State extends ConsumerState<AdminDriverRulesPage> with SingleTickerProviderStateMixin {
   late final TabController _tabs = TabController(length: 3, vsync: this);
+  final _searchController = TextEditingController();
+  String _search = '';
+  String _typeFilter = '';
+  String _effectFilter = '';
+  String _lockFilter = '';
+  String _activeFilter = '';
   Map<String, dynamic>? _rules;
   String? _loadError;
   bool _busy = false;
@@ -89,8 +94,25 @@ class _State extends ConsumerState<AdminDriverRulesPage> with SingleTickerProvid
   @override
   void dispose() {
     _tabs.dispose();
+    _searchController.dispose();
     super.dispose();
   }
+
+  bool get _hasFilters =>
+      _search.trim().isNotEmpty ||
+      _typeFilter.isNotEmpty ||
+      _effectFilter.isNotEmpty ||
+      _lockFilter.isNotEmpty ||
+      _activeFilter.isNotEmpty;
+
+  void _clearFilters() => setState(() {
+    _searchController.clear();
+    _search = '';
+    _typeFilter = '';
+    _effectFilter = '';
+    _lockFilter = '';
+    _activeFilter = '';
+  });
 
   Future<void> _load() async {
     setState(() => _loadError = null);
@@ -102,16 +124,17 @@ class _State extends ConsumerState<AdminDriverRulesPage> with SingleTickerProvid
     }
   }
 
-  void _say(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _say(String text, {required AbraToastKind kind}) =>
+      AbraToast.show(context, kind, text);
 
   Future<void> _run(Future<Map<String, dynamic>> Function() call, String done) async {
     setState(() => _busy = true);
     try {
       final rules = await call();
       if (mounted) setState(() => _rules = rules);
-      _say(done);
+      _say(done, kind: AbraToastKind.success);
     } catch (e) {
-      _say(_failure(e));
+      _say(_failure(e), kind: AbraToastKind.error);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -123,10 +146,14 @@ class _State extends ConsumerState<AdminDriverRulesPage> with SingleTickerProvid
   Future<void> _export() async {
     try {
       final bytes = await _api.export();
-      downloadBytesFile('driver-rules.csv', Uint8List.fromList(bytes), mimeType: 'text/csv');
-      _say('Export downloaded.');
+      downloadBytesFile(
+        AbraExcel.fileName('driver-rules'),
+        AbraExcel.fromCsv(utf8.decode(bytes, allowMalformed: true)),
+        mimeType: AbraExcel.mimeType,
+      );
+      _say('Export downloaded.', kind: AbraToastKind.success);
     } catch (e) {
-      _say(_failure(e));
+      _say(_failure(e), kind: AbraToastKind.error);
     }
   }
 
@@ -148,9 +175,12 @@ class _State extends ConsumerState<AdminDriverRulesPage> with SingleTickerProvid
     try {
       await _api.bulkAction();
       await _load();
-      _say('The minimum was pushed to every operator.');
+      _say(
+        'The minimum was pushed to every operator.',
+        kind: AbraToastKind.success,
+      );
     } catch (e) {
-      _say(_failure(e));
+      _say(_failure(e), kind: AbraToastKind.error);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -312,109 +342,162 @@ class _State extends ConsumerState<AdminDriverRulesPage> with SingleTickerProvid
   Widget _itemRow(String kind, Map<String, dynamic> item, bool canManage) {
     final locked = item['locked'] == true;
     final id = '${item['id']}';
+    final info = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Flexible(child: Text('${item['label']}', style: const TextStyle(fontWeight: FontWeight.w700))),
+        if (locked) const Padding(padding: EdgeInsets.only(left: 8), child: Tooltip(message: 'Abra minimum: cannot be turned off or removed', child: Icon(Icons.lock, size: 16, color: AbraColors.textSecondary))),
+      ]),
+      const SizedBox(height: 2),
+      Text('${_typeWords['${item['type']}'] ?? item['type']} · ${_scopeWords['${item['scope']}'] ?? item['scope']}${item['photo'] == true ? ' · photo' : ''}', style: const TextStyle(color: AbraColors.textSecondary, fontSize: 12)),
+    ]);
+    final controls = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: 170,
+          child: DropdownButtonFormField<String>(
+            key: Key('level-$kind-$id'),
+            initialValue: '${item['level']}',
+            isExpanded: true,
+            isDense: true,
+            decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+            items: [for (final e in _levelWords.entries) DropdownMenuItem(value: e.key, child: Text(e.value, style: const TextStyle(fontSize: 13)))],
+            onChanged: (canManage && !_busy && !locked)
+                ? (v) {
+                    if (v != null && v != item['level']) _run(() => _api.saveItem(kind, id, <String, Object?>{'level': v}), 'Saved.');
+                  }
+                : null,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Switch(
+          key: Key('active-$kind-$id'),
+          value: item['active'] == true,
+          onChanged: (canManage && !_busy && !locked) ? (v) => _run(() => _api.saveItem(kind, id, <String, Object?>{'active': v}), 'Saved.') : null,
+        ),
+        if (canManage)
+          IconButton(
+            key: Key('remove-$kind-$id'),
+            tooltip: locked ? 'Abra minimum cannot be removed' : 'Remove',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: (locked || _busy) ? null : () => _run(() => _api.removeItem(kind, id), 'Removed.'),
+          ),
+      ],
+    );
     return Card(
       key: Key('item-$kind-$id'),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Row(children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Flexible(child: Text('${item['label']}', style: const TextStyle(fontWeight: FontWeight.w700))),
-                if (locked) const Padding(padding: EdgeInsets.only(left: 8), child: Tooltip(message: 'Abra minimum: cannot be turned off or removed', child: Icon(Icons.lock, size: 16, color: AbraColors.textSecondary))),
-              ]),
-              const SizedBox(height: 2),
-              Text('${_typeWords['${item['type']}'] ?? item['type']} · ${_scopeWords['${item['scope']}'] ?? item['scope']}${item['photo'] == true ? ' · photo' : ''}', style: const TextStyle(color: AbraColors.textSecondary, fontSize: 12)),
-            ]),
-          ),
-          SizedBox(
-            width: 200,
-            child: DropdownButtonFormField<String>(
-              key: Key('level-$kind-$id'),
-              initialValue: '${item['level']}',
-              isExpanded: true,
-              isDense: true,
-              decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
-              items: [for (final e in _levelWords.entries) DropdownMenuItem(value: e.key, child: Text(e.value, style: const TextStyle(fontSize: 13)))],
-              onChanged: (canManage && !_busy && !locked)
-                  ? (v) {
-                      if (v != null && v != item['level']) _run(() => _api.saveItem(kind, id, <String, Object?>{'level': v}), 'Saved.');
-                    }
-                  : null,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Switch(
-            key: Key('active-$kind-$id'),
-            value: item['active'] == true,
-            onChanged: (canManage && !_busy && !locked) ? (v) => _run(() => _api.saveItem(kind, id, <String, Object?>{'active': v}), 'Saved.') : null,
-          ),
-          if (canManage)
-            IconButton(
-              key: Key('remove-$kind-$id'),
-              tooltip: locked ? 'Abra minimum cannot be removed' : 'Remove',
-              icon: const Icon(Icons.delete_outline),
-              onPressed: (locked || _busy) ? null : () => _run(() => _api.removeItem(kind, id), 'Removed.'),
-            ),
-        ]),
+        child: LayoutBuilder(
+          builder: (context, constraints) => constraints.maxWidth < 560
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    info,
+                    const SizedBox(height: 10),
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [controls],
+                    ),
+                  ],
+                )
+              : Row(children: [Expanded(child: info), const SizedBox(width: 12), controls]),
+        ),
       ),
     );
   }
 
+  List<Map<String, dynamic>> _filteredItems(String kind) {
+    final needle = _search.trim().toLowerCase();
+    return _items(kind).where((item) {
+      if (needle.isNotEmpty) {
+        final label = '${item['label'] ?? ''}'.toLowerCase();
+        final type = (_typeWords['${item['type']}'] ?? '${item['type'] ?? ''}').toLowerCase();
+        if (!label.contains(needle) && !type.contains(needle)) return false;
+      }
+      if (_typeFilter.isNotEmpty && '${item['type']}' != _typeFilter) return false;
+      if (_effectFilter.isNotEmpty && '${item['level']}' != _effectFilter) return false;
+      if (_lockFilter == 'LOCKED' && item['locked'] != true) return false;
+      if (_lockFilter == 'EDITABLE' && item['locked'] == true) return false;
+      if (_activeFilter == 'ON' && item['active'] != true) return false;
+      if (_activeFilter == 'OFF' && item['active'] == true) return false;
+      return true;
+    }).toList();
+  }
+
   Widget _checklist(String kind, bool canManage) {
-    final items = _items(kind);
-    return Padding(padding: const EdgeInsets.all(16), child: Column(children: [
-      if (canManage)
-        Align(
-          alignment: Alignment.centerRight,
-          child: FilledButton.icon(key: Key('add-$kind'), icon: const Icon(Icons.add), label: const Text('Add an item'), onPressed: _busy ? null : () => _addItem(kind)),
-        ),
-      for (final item in items) _itemRow(kind, item, canManage),
-      if (items.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('No questions yet.')),
-    ]));
+    final items = _filteredItems(kind);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final item in items) _itemRow(kind, item, canManage),
+          if (items.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Center(child: Text('No questions match these filters.')),
+            ),
+        ],
+      ),
+    );
   }
 
   Widget _reports(bool canManage) {
-    final reports = _items('reports');
-    return Padding(padding: const EdgeInsets.all(16), child: Column(children: [
-      if (canManage)
-        Align(
-          alignment: Alignment.centerRight,
-          child: FilledButton.icon(key: const Key('add-report'), icon: const Icon(Icons.add), label: const Text('Add a report'), onPressed: _busy ? null : _addReport),
-        ),
-      for (final r in reports)
-        Card(
-          key: Key('report-type-${r['id']}'),
-          child: ExpansionTile(
-            title: Text('${r['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: Text(r['freq'] == 'DAILY' ? 'Every day' : r['freq'] == 'WEEKLY' ? 'Every week' : 'When it happens'),
-            children: [
-              for (final q in ((r['fields'] as List?) ?? const <Object?>[]).whereType<Map<dynamic, dynamic>>().map((m) => m.cast<String, dynamic>()))
-                ListTile(
-                  dense: true,
-                  title: Text('${q['label']}${q['required'] == true ? ' *' : ''}'),
-                  subtitle: Text(q['type'] == 'auto' ? 'Filled in by the system' : '${_questionTypes['${q['type']}'] ?? q['type']}'),
-                  trailing: (canManage && q['type'] != 'auto')
-                      ? IconButton(
-                          key: Key('remove-question-${r['id']}-${q['id']}'),
-                          icon: const Icon(Icons.delete_outline, size: 18),
-                          onPressed: _busy ? null : () => _run(() => _api.removeQuestion('${r['id']}', '${q['id']}'), 'Removed.'),
-                        )
-                      : null,
-                ),
-              if (canManage)
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Row(children: [
-                    OutlinedButton(key: Key('add-question-${r['id']}'), onPressed: _busy ? null : () => _addQuestion('${r['id']}'), child: const Text('Add this question')),
-                    const SizedBox(width: 8),
-                    TextButton(key: Key('remove-report-${r['id']}'), onPressed: _busy ? null : () => _run(() => _api.removeReport('${r['id']}'), 'Report removed.'), child: const Text('Remove this report')),
-                  ]),
-                ),
-            ],
-          ),
-        ),
-    ]));
+    final needle = _search.trim().toLowerCase();
+    final reports = _items('reports').where((r) {
+      if (needle.isEmpty) return true;
+      final name = '${r['name'] ?? ''}'.toLowerCase();
+      return name.contains(needle);
+    }).toList();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final r in reports)
+            Card(
+              key: Key('report-type-${r['id']}'),
+              child: ExpansionTile(
+                title: Text('${r['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(r['freq'] == 'DAILY' ? 'Every day' : r['freq'] == 'WEEKLY' ? 'Every week' : 'When it happens'),
+                children: [
+                  for (final q in ((r['fields'] as List?) ?? const <Object?>[]).whereType<Map<dynamic, dynamic>>().map((m) => m.cast<String, dynamic>()))
+                    ListTile(
+                      dense: true,
+                      title: Text('${q['label']}${q['required'] == true ? ' *' : ''}'),
+                      subtitle: Text(q['type'] == 'auto' ? 'Filled in by the system' : '${_questionTypes['${q['type']}'] ?? q['type']}'),
+                      trailing: (canManage && q['type'] != 'auto')
+                          ? IconButton(
+                              key: Key('remove-question-${r['id']}-${q['id']}'),
+                              icon: const Icon(Icons.delete_outline, size: 18),
+                              onPressed: _busy ? null : () => _run(() => _api.removeQuestion('${r['id']}', '${q['id']}'), 'Removed.'),
+                            )
+                          : null,
+                    ),
+                  if (canManage)
+                    Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Row(children: [
+                        OutlinedButton(key: Key('add-question-${r['id']}'), onPressed: _busy ? null : () => _addQuestion('${r['id']}'), child: const Text('Add this question')),
+                        const SizedBox(width: 8),
+                        TextButton(key: Key('remove-report-${r['id']}'), onPressed: _busy ? null : () => _run(() => _api.removeReport('${r['id']}'), 'Report removed.'), child: const Text('Remove this report')),
+                      ]),
+                    ),
+                ],
+              ),
+            ),
+          if (reports.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Center(child: Text('No reports match these filters.')),
+            ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -425,45 +508,128 @@ class _State extends ConsumerState<AdminDriverRulesPage> with SingleTickerProvid
     return AdminPageRefreshHook(
       onRefresh: _load,
       child: SingleChildScrollView(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
-          child: Row(children: [
-            Expanded(
-              child: Text(
-                AbraLocalizations.of(context).text(AdminStrings.drvRulesPageSubtitle),
-                style: const TextStyle(color: AbraColors.textSecondary),
-              ),
-            ),
-            if (canExport) OutlinedButton.icon(key: const Key('export-csv'), icon: const Icon(Icons.download, size: 18), label: const Text('Export CSV'), onPressed: _export),
-            if (canManage) ...[
-              const SizedBox(width: 8),
-              FilledButton(key: const Key('bulk-action'), onPressed: _busy ? null : _bulk, child: const Text('Push the minimum to every operator')),
-            ],
-          ]),
+        child: ListenableBuilder(
+          listenable: _tabs,
+          builder: (context, _) {
+            final tab = _tabs.index;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
+                  child: AbraFilterBar(
+                    filters: [
+                      AbraFilterSearch(
+                        controller: _searchController,
+                        hint: tab == 2 ? 'Search reports…' : 'Search questions…',
+                        onChanged: (v) => setState(() => _search = v),
+                      ),
+                      if (tab != 2) ...[
+                        AbraFilterDropdown<String>(
+                          label: 'Check type',
+                          value: _typeFilter,
+                          width: 170,
+                          items: <String?, String>{'': 'All types', ..._typeWords},
+                          onChanged: (v) => setState(() => _typeFilter = v ?? ''),
+                        ),
+                        AbraFilterDropdown<String>(
+                          label: 'Effect',
+                          value: _effectFilter,
+                          width: 170,
+                          items: <String?, String>{'': 'All effects', ..._levelWords},
+                          onChanged: (v) => setState(() => _effectFilter = v ?? ''),
+                        ),
+                        AbraFilterDropdown<String>(
+                          label: 'Locked',
+                          value: _lockFilter,
+                          width: 150,
+                          items: const <String?, String>{
+                            '': 'All',
+                            'LOCKED': 'Locked',
+                            'EDITABLE': 'Editable',
+                          },
+                          onChanged: (v) => setState(() => _lockFilter = v ?? ''),
+                        ),
+                        AbraFilterDropdown<String>(
+                          label: 'State',
+                          value: _activeFilter,
+                          width: 140,
+                          items: const <String?, String>{
+                            '': 'All',
+                            'ON': 'On',
+                            'OFF': 'Off',
+                          },
+                          onChanged: (v) => setState(() => _activeFilter = v ?? ''),
+                        ),
+                      ],
+                    ],
+                    onClear: _hasFilters ? _clearFilters : null,
+                    actions: [
+                      if (canExport)
+                        AbraBarButton.export(
+                          key: const Key('export-csv'),
+                          onPressed: _export,
+                        ),
+                      if (canManage)
+                        AbraBarButton(
+                          key: const Key('bulk-action'),
+                          label: 'Push the minimum to every operator',
+                          icon: Icons.send_outlined,
+                          onPressed: _busy ? null : _bulk,
+                        ),
+                      if (canManage && tab == 0)
+                        AbraBarButton.create(
+                          key: const Key('add-pre'),
+                          label: 'Add an item',
+                          onPressed: _busy ? null : () => _addItem('pre'),
+                        ),
+                      if (canManage && tab == 1)
+                        AbraBarButton.create(
+                          key: const Key('add-end'),
+                          label: 'Add an item',
+                          onPressed: _busy ? null : () => _addItem('end'),
+                        ),
+                      if (canManage && tab == 2)
+                        AbraBarButton.create(
+                          key: const Key('add-report'),
+                          label: 'Add a report',
+                          onPressed: _busy ? null : _addReport,
+                        ),
+                    ],
+                    chips: AbraFilterChips(
+                      chips: [
+                        if (_search.trim().isNotEmpty) AbraFilterChipData('Search', _search.trim()),
+                        if (_typeFilter.isNotEmpty) AbraFilterChipData('Check type', _typeWords[_typeFilter] ?? _typeFilter),
+                        if (_effectFilter.isNotEmpty) AbraFilterChipData('Effect', _levelWords[_effectFilter] ?? _effectFilter),
+                        if (_lockFilter.isNotEmpty) AbraFilterChipData('Locked', _lockFilter == 'LOCKED' ? 'Locked' : 'Editable'),
+                        if (_activeFilter.isNotEmpty) AbraFilterChipData('State', _activeFilter == 'ON' ? 'On' : 'Off'),
+                      ],
+                    ),
+                  ),
+                ),
+                TabBar(
+                  controller: _tabs,
+                  labelColor: AbraColors.navy,
+                  tabs: const [Tab(text: 'Before the trip'), Tab(text: 'After the trip'), Tab(text: 'Reports')],
+                ),
+                if (_loadError != null)
+                  Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Row(children: [Expanded(child: Text(_loadError!)), TextButton(onPressed: _load, child: const Text('Try again'))]),
+                  )
+                else if (_rules == null)
+                  const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
+                else
+                  switch (tab) {
+                    0 => _checklist('pre', canManage),
+                    1 => _checklist('end', canManage),
+                    _ => _reports(canManage),
+                  },
+              ],
+            );
+          },
         ),
-        TabBar(
-          controller: _tabs,
-          labelColor: AbraColors.navy,
-          tabs: const [Tab(text: 'Before the trip'), Tab(text: 'After the trip'), Tab(text: 'Reports')],
-        ),
-        if (_loadError != null)
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: Row(children: [Expanded(child: Text(_loadError!)), TextButton(onPressed: _load, child: const Text('Try again'))]),
-          )
-        else if (_rules == null)
-          const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
-        else
-          ListenableBuilder(
-            listenable: _tabs,
-            builder: (context, _) => switch (_tabs.index) {
-              0 => _checklist('pre', canManage),
-              1 => _checklist('end', canManage),
-              _ => _reports(canManage),
-            },
-          ),
-      ]),
-    ));
+      ),
+    );
   }
 }

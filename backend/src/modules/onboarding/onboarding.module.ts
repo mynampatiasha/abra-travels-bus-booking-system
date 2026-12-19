@@ -87,5 +87,6 @@ import { AssistantRegistryModule } from '../chatbot/assistant_registry';
     InvitationsService,
     InvitationsManageService,
   ],
+  exports: [InvitationsService, SubmissionReviewService],
 })
 export class OnboardingModule {}

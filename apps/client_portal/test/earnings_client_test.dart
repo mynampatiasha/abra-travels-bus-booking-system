@@ -81,7 +81,7 @@ void main() {
       expect(find.text('Gross sales, 30 days'), findsOneWidget);
       expect(find.text('Abra commission'), findsOneWidget);
       expect(find.text('Refunds you bore'), findsOneWidget);
-      expect(find.text('Your net, 30 days'), findsOneWidget);
+      expect(find.text('Approved net, 30 days'), findsOneWidget);
       expect(find.text('₹34,453.35'), findsOneWidget);
       expect(find.text('₹28,265.04'), findsOneWidget);
       expect(find.text('ST-6001'), findsOneWidget);
@@ -143,7 +143,7 @@ void main() {
       await open(tester, PortalRoutes.earnings);
 
       expect(find.text('ST-6001'), findsOneWidget);
-      expect(find.text('Export CSV'), findsNothing);
+      expect(find.text('Export Excel'), findsNothing);
       expect(find.text('Save changes'), findsNothing);
       await tapOn(tester, find.text('View').first);
       expect(find.text('Send query'), findsNothing);

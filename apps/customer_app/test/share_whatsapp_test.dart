@@ -14,7 +14,7 @@ import 'support/test_app.dart';
 /// each opens the exact wa.me / mailto address with the message written.
 
 const _ticket = <String, Object?>{
-  'bookingId': 'test-booking-1',
+  'bookingId': '6b18dc108dc9732c71226fd3',
   'tripId': 'trip-1',
   'pnr': 'ABRK1234A',
   'operatorName': 'Kaveri Express',
@@ -37,11 +37,11 @@ const _ticket = <String, Object?>{
 Future<FakeResponse> _handler(RecordedRequest req) async {
   final path = req.path.replaceFirst(RegExp(r'^/'), '');
   if (path == 'me') return currentUserResponse;
-  if (path == 'bookings/test-booking-1/ticket') return FakeResponse.ok(_ticket);
+  if (path == 'bookings/6b18dc108dc9732c71226fd3/ticket') return FakeResponse.ok(_ticket);
   if (path == 'customer/trip-shares') {
     return FakeResponse.ok(<Object?>[
       <String, Object?>{
-        'bookingId': 'test-booking-1',
+        'bookingId': '6b18dc108dc9732c71226fd3',
         'token': 'SHARE-ABC-123',
         'shareUrl': 'abratravels.com/share/SHARE-ABC-123',
         'sharedWithName': 'Meera Rao',
@@ -116,7 +116,7 @@ void main() {
   testWidgets('trip sharing: WhatsApp sends the route and the live link', (
     tester,
   ) async {
-    await start(tester, '/my-trips/test-booking-1/share');
+    await start(tester, '/my-trips/6b18dc108dc9732c71226fd3/share');
     await tap(tester, find.text('WhatsApp'));
     expect(
       opened.single.toString(),
@@ -129,7 +129,7 @@ void main() {
   testWidgets('trip sharing: Email has the subject and the same message', (
     tester,
   ) async {
-    await start(tester, '/my-trips/test-booking-1/share');
+    await start(tester, '/my-trips/6b18dc108dc9732c71226fd3/share');
     await tap(tester, find.byKey(const Key('trip-share-email')));
     expect(
       opened.single.toString(),
@@ -143,7 +143,7 @@ void main() {
   testWidgets('ticket: WhatsApp and Email carry the PNR and the journey', (
     tester,
   ) async {
-    await start(tester, '/ticket/test-booking-1');
+    await start(tester, '/ticket/6b18dc108dc9732c71226fd3');
     await tap(tester, find.byKey(const Key('ticket-share-whatsapp')));
     final whatsApp = opened.single;
     expect(whatsApp.toString(), startsWith('https://wa.me/?text='));

@@ -60,12 +60,15 @@ class ApiPopularRoutesRepository implements PopularRoutesRepository {
   final ApiClient _client;
 
   @override
-  Future<List<PopularRoute>> popularRoutes() async =>
-      (await _client.get('popular-routes', authenticated: false)).decodeList(PopularRoute.fromJson);
+  Future<List<PopularRoute>> popularRoutes() async => (await _client.get(
+    'popular-routes',
+    authenticated: false,
+  )).decodeList(PopularRoute.fromJson);
 }
 
 final popularRoutesRepositoryProvider = Provider<PopularRoutesRepository>(
-  (ref) => ApiPopularRoutesRepository(ref.watch(appDependenciesProvider).apiClient),
+  (ref) =>
+      ApiPopularRoutesRepository(ref.watch(appDependenciesProvider).apiClient),
 );
 
 /// The popular routes. A failure or an empty list hides the section: Home never shows an error for it.
@@ -79,9 +82,10 @@ class PopularRoutesSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final routes = (ref.watch(popularRoutesProvider).value ?? const <PopularRoute>[])
-        .where((route) => route.canSearch)
-        .toList();
+    final routes =
+        (ref.watch(popularRoutesProvider).value ?? const <PopularRoute>[])
+            .where((route) => route.canSearch)
+            .toList();
     if (routes.isEmpty) return const SizedBox.shrink();
     final l10n = AbraLocalizations.of(context);
     final text = DiscoveryText(l10n);
@@ -107,18 +111,24 @@ class PopularRoutesSection extends ConsumerWidget {
           children: [
             for (final route in routes)
               _PopularRouteChip(
-                key: Key('popular-route-${route.originCityId}-${route.destinationCityId}'),
+                key: Key(
+                  'popular-route-${route.originCityId}-${route.destinationCityId}',
+                ),
                 title: text.route(route.origin, route.destination),
                 fare: route.minFarePaise == null
                     ? null
-                    : l10n.text(
-                        CustomerStrings.tripFareFrom,
-                        <String, Object?>{'fare': text.fare(route.minFarePaise!, 'INR')},
-                      ),
-                onTap: () => ref.read(searchFormControllerProvider.notifier).useRecent(
+                    : l10n.text(CustomerStrings.tripFareFrom, <String, Object?>{
+                        'fare': text.fare(route.minFarePaise!, 'INR'),
+                      }),
+                onTap: () => ref
+                    .read(searchFormControllerProvider.notifier)
+                    .useRecent(
                       RecentSearch(
                         from: City(id: route.originCityId, name: route.origin),
-                        to: City(id: route.destinationCityId, name: route.destination),
+                        to: City(
+                          id: route.destinationCityId,
+                          name: route.destination,
+                        ),
                       ),
                     ),
               ),
@@ -130,7 +140,12 @@ class PopularRoutesSection extends ConsumerWidget {
 }
 
 class _PopularRouteChip extends StatelessWidget {
-  const _PopularRouteChip({required this.title, required this.onTap, this.fare, super.key});
+  const _PopularRouteChip({
+    required this.title,
+    required this.onTap,
+    this.fare,
+    super.key,
+  });
 
   final String title;
   final String? fare;
@@ -146,7 +161,10 @@ class _PopularRouteChip extends StatelessWidget {
         onTap: onTap,
         child: Container(
           constraints: const BoxConstraints(minHeight: 48),
-          padding: const EdgeInsets.symmetric(horizontal: AbraSpacing.md, vertical: AbraSpacing.sm),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AbraSpacing.md,
+            vertical: AbraSpacing.sm,
+          ),
           decoration: BoxDecoration(
             borderRadius: AbraRadius.medium,
             border: Border.all(color: AbraColors.divider),
@@ -163,12 +181,18 @@ class _PopularRouteChip extends StatelessWidget {
                   children: [
                     Text(
                       title,
-                      style: const TextStyle(fontWeight: FontWeight.w600, color: AbraColors.navy),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: AbraColors.navy,
+                      ),
                     ),
                     if (fare != null)
                       Text(
                         fare!,
-                        style: const TextStyle(fontSize: 12, color: AbraColors.textSecondary),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AbraColors.textSecondary,
+                        ),
                       ),
                   ],
                 ),

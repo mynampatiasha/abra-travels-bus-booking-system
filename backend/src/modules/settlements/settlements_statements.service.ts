@@ -1,10 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { type Connection, type Model, Types } from 'mongoose';
-import PDFDocument from 'pdfkit';
 import { type ClientRequestInfo } from '../../common/http/client-request-info';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
-import { CSV_BOM, cellText, csvLine } from '../catalogue-shared/catalogue_export_manage.service';
+import { formatIndiaDate, formatIndiaDayTime } from '../../common/format/india-time';
+import { CSV_BOM, cellText, csvLine, readable } from '../catalogue-shared/catalogue_export_manage.service';
 import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
 import {
   SETTLEMENT_LINE_MODEL,
@@ -13,6 +13,7 @@ import {
   type SettlementRow,
 } from './settlements_core';
 import { type SettlementDoc, SettlementsCoreService } from './settlements_admin_manage.service';
+import { renderSettlementStatementPdf } from './settlement_statement_pdf';
 
 /**
  * The words that must travel with every GST statement, in the file itself. The accountant has not
@@ -55,6 +56,22 @@ export interface GstStatement {
 }
 
 const rupees = (paise: number): string => (paise / 100).toFixed(2);
+
+/** A settlement cycle for people: "9 Dec 2026", or "2 Dec 2026 to 8 Dec 2026". */
+export function cycleText(from: string, to: string): string {
+  const a = formatIndiaDate(from);
+  const b = formatIndiaDate(to);
+  return !b || a === b ? a : `${a} to ${b}`;
+}
+
+/** A cycle key (YYYY-MM-DD..YYYY-MM-DD) for people; anything else unchanged. */
+export function cycleKeyText(key: string): string {
+  const [from, to] = key.split('..');
+  return from && to ? cycleText(from, to) : key;
+}
+
+/** Line kind in the GST statement for a refund Abra paid itself (no settlement line of its own). */
+export const ABRA_REFUND_KIND = 'REFUND (paid by Abra)';
 
 @Injectable()
 export class SettlementsStatementsService {
@@ -102,6 +119,31 @@ export class SettlementsStatementsService {
           gstPct: settlement.rules.gstPct,
         });
       }
+      // A refund Abra paid itself has no settlement line, but the fare it gave back was not kept:
+      // a negative fare row, so the fare total is what the customers really kept
+      const abraRefunds = await this.core.platformRefundsOf(
+        lines.filter((l) => l.kind === 'BOOKING').map((l) => l.bookingId),
+        true,
+      );
+      const routeOf = new Map(lines.map((l) => [l.pnr, l.routeText]));
+      for (const refund of abraRefunds) {
+        rows.push({
+          settlementNo: settlement.settlementNo,
+          cycle: settlement.cycleKey,
+          settlementStatus: settlement.status,
+          operator: settlement.operatorName,
+          operatorGstin: gstin.get(settlement.operatorId.toHexString()) ?? '',
+          kind: ABRA_REFUND_KIND,
+          pnr: refund.pnr,
+          route: routeOf.get(refund.pnr) ?? '',
+          farePaise: -refund.farePaise,
+          gstCollectedPaise: 0,
+          convenienceFeePaise: 0,
+          commissionPaise: 0,
+          gstOnCommissionPaise: 0,
+          gstPct: settlement.rules.gstPct,
+        });
+      }
     }
     const sum = (pick: (row: GstStatementRow) => number) => rows.reduce((total, row) => total + pick(row), 0);
     return {
@@ -130,7 +172,7 @@ export class SettlementsStatementsService {
     const statement = await this.gstStatement(cycle);
     const out: string[] = [
       csvLine([statement.notice]),
-      csvLine([`Cycle: ${statement.cycle}`, `Generated: ${statement.generatedAt}`, statement.gstPctIsFallback ? 'GST percent: fallback 18% was used (Payout and fees not saved)' : '']),
+      csvLine([`Cycle: ${cycleKeyText(statement.cycle)}`, `Generated: ${formatIndiaDayTime(statement.generatedAt)} IST`, statement.gstPctIsFallback ? 'GST percent: fallback 18% was used (Payout and fees not saved)' : '']),
       csvLine([
         'Settlement', 'Cycle', 'Settlement status', 'Operator', 'Operator GSTIN', 'Line', 'PNR', 'Route',
         'Fare (Rs, incl. commission; refunds negative)', 'GST collected from customer (Rs)', 'Convenience fee (Rs)',
@@ -141,7 +183,7 @@ export class SettlementsStatementsService {
       out.push(
         csvLine(
           [
-            row.settlementNo, row.cycle, row.settlementStatus, row.operator, row.operatorGstin, row.kind, row.pnr, row.route,
+            row.settlementNo, cycleKeyText(row.cycle), readable(row.settlementStatus), row.operator, row.operatorGstin, row.kind, row.pnr, row.route,
             rupees(row.farePaise), rupees(row.gstCollectedPaise), rupees(row.convenienceFeePaise), rupees(row.commissionPaise),
             rupees(row.gstOnCommissionPaise), String(row.gstPct),
           ].map(cellText),
@@ -167,40 +209,9 @@ export class SettlementsStatementsService {
     };
   }
 
-  /** One settlement as a PDF statement for the operator (and for staff). Rupee sign is not in the PDF fonts: "Rs". */
+  /** One settlement as a PDF statement for the operator (and for staff), in the house style of the ticket. */
   async statementPdf(id: string, onlyOperator?: Types.ObjectId): Promise<{ fileName: string; body: Buffer }> {
     const detail = await this.core.detail(id, onlyOperator);
-    const doc = new PDFDocument({ size: 'A4', margin: 40 });
-    const chunks: Buffer[] = [];
-    doc.on('data', (c: Buffer) => chunks.push(c));
-    const done = new Promise<Buffer>((resolve) => doc.on('end', () => resolve(Buffer.concat(chunks))));
-    const rs = (paise: number) => `${paise < 0 ? '-' : ''}Rs ${(Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-
-    doc.fontSize(18).text('Abra Travels - settlement statement');
-    doc.moveDown(0.3).fontSize(11).text(`${detail.settlementNo}   ${detail.operator}`);
-    doc.text(`Cycle ${detail.cycleFrom} to ${detail.cycleTo}   Status ${detail.status}   Mode ${detail.mode}`);
-    if (detail.paymentReference) doc.text(`Paid ${detail.paidAt ?? ''}   Reference ${detail.paymentReference}`);
-    doc.moveDown();
-    const rows: Array<[string, string]> = [
-      ['Gross (fare paid by customers)', rs(detail.grossPaise)],
-      ['Abra commission', `- ${rs(detail.commissionPaise)}`],
-      ['Refunds you bore', `- ${rs(detail.refundsPaise)}`],
-      ['Adjustments', rs(detail.adjustmentsPaise)],
-      ['Carried forward from earlier', rs(detail.carriedForwardPaise)],
-      ['Net payable', rs(detail.netPaise)],
-    ];
-    for (const [label, value] of rows) {
-      doc.fontSize(11).text(label, 40, doc.y, { continued: true, width: 330 }).text(value, { align: 'right' });
-    }
-    doc.moveDown().fontSize(12).text('Lines');
-    doc.fontSize(9);
-    for (const line of detail.lines) {
-      doc.text(`${line.kind === 'REFUND' ? 'Refund ' : ''}${line.pnr}  ${line.route}   fare ${rs(line.farePaise)}   commission ${rs(line.commissionPaise)}   refund ${rs(line.refundPaise)}   you get ${rs(line.operatorGetsPaise)}`);
-    }
-    doc.moveDown().fontSize(8).fillColor('#5C6F82').text(
-      'GST and the convenience fee are collected by Abra Travels and are not part of the operator payout. net = gross - commission - refunds + adjustments + carried forward.',
-    );
-    doc.end();
-    return { fileName: `${detail.settlementNo}-statement.pdf`, body: await done };
+    return { fileName: `${detail.settlementNo}-statement.pdf`, body: await renderSettlementStatementPdf(detail) };
   }
 }

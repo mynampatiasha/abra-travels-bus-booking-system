@@ -86,6 +86,23 @@ interface RefundDoc {
   taxAndFeePaise?: number;
   completedAt?: Date;
   rejected?: unknown;
+  pnr?: string;
+  seatIds?: string[];
+}
+
+/**
+ * A refund Abra paid itself (bearer PLATFORM) on a booking of this settlement. It does not change
+ * the operator's money: it is shown so the settlement says that those seats were refunded.
+ */
+export interface PlatformRefundView {
+  refundNo: string;
+  pnr: string;
+  seatIds: string[];
+  amountPaise: number;
+  /** The fare part of the refund (without GST and fee given back). */
+  farePaise: number;
+  status: string;
+  completedAt: string | null;
 }
 
 /** The platform settings this module reads (the Payout and fees page writes them). */
@@ -180,9 +197,16 @@ export interface SettlementDetailView extends SettlementRowView {
   history: Array<{ at: string; status: SettlementStatus; by: string; note: string | null }>;
   adjustments: Array<{ id: string; amountPaise: number; reason: string; createdAt: string | null }>;
   lines: SettlementLineView[];
+  /** Refunds Abra paid on these bookings: shown for information, not charged to the operator. */
+  platformRefunds: PlatformRefundView[];
+  /** Their total (rejected refunds left out). */
+  platformRefundsPaise: number;
   /** The reconciliation of the rule, for the screen and for anyone checking by hand. */
   rule: string;
 }
+
+/** Statuses an operator never sees: a draft can still change, so it is not yet the operator's money. */
+export const HIDDEN_FROM_OPERATOR: readonly SettlementStatus[] = ['DRAFT'];
 
 export function rowViewOf(row: SettlementDoc): SettlementRowView {
   return {
@@ -693,10 +717,19 @@ export class SettlementsCoreService {
 
   // ===== reading =====
 
+  /** A settlement by its number people read (ST-6002), or by id for older links. */
   async find(id: string, onlyOperator?: Types.ObjectId): Promise<SettlementDoc> {
-    const row = Types.ObjectId.isValid(id) ? await this.settlements.findById(id).lean<SettlementDoc>().exec() : null;
+    const text = id.trim();
+    const row = /^[a-f0-9]{24}$/i.test(text)
+      ? await this.settlements.findById(text).lean<SettlementDoc>().exec()
+      : /^ST-\d+$/i.test(text)
+        ? await this.settlements.findOne({ settlementNo: text.toUpperCase() }).lean<SettlementDoc>().exec()
+        : null;
     // Another operator's settlement reads as "not found", not "forbidden"
-    if (!row || (onlyOperator && !row.operatorId.equals(onlyOperator))) {
+    if (
+      !row ||
+      (onlyOperator && (!row.operatorId.equals(onlyOperator) || HIDDEN_FROM_OPERATOR.includes(row.status)))
+    ) {
       throw new ApiException('RESOURCE_NOT_FOUND', 'That settlement was not found.');
     }
     return row;
@@ -712,6 +745,13 @@ export class SettlementsCoreService {
     if (query.card === 'PAID') where.status = 'PAID';
     if (query.card === 'WAITING') where.status = 'DRAFT';
     if (query.card === 'ON_HOLD') where.status = 'ON_HOLD';
+    // An operator never sees a draft: it is not approved yet and can still change
+    if (onlyOperator) {
+      where.status =
+        typeof where.status === 'string' && HIDDEN_FROM_OPERATOR.includes(where.status as SettlementStatus)
+          ? { $in: [] }
+          : where.status ?? { $nin: [...HIDDEN_FROM_OPERATOR] };
+    }
     if (query.search) {
       const like = new RegExp(escapeRegExp(query.search), 'i');
       where.$or = [{ settlementNo: like }, { operatorName: like }, { paymentReference: like }, { cycleKey: like }];
@@ -759,7 +799,8 @@ export class SettlementsCoreService {
   }> {
     const since = new Date(Date.now() - 30 * 86_400_000);
     const [r] = await this.settlements.aggregate<{ g: number; c: number; r: number; n: number }>([
-      { $match: { operatorId, createdAt: { $gte: since }, status: { $ne: 'CARRIED' } } },
+      // Drafts are not counted: they are not approved yet (and the operator does not see them)
+      { $match: { operatorId, createdAt: { $gte: since }, status: { $nin: ['CARRIED', ...HIDDEN_FROM_OPERATOR] } } },
       { $group: { _id: null, g: { $sum: '$grossPaise' }, c: { $sum: '$commissionPaise' }, r: { $sum: '$refundsPaise' }, n: { $sum: '$netPaise' } } },
     ]);
     return { grossPaise: r?.g ?? 0, commissionPaise: r?.c ?? 0, refundsBorePaise: r?.r ?? 0, netPaise: r?.n ?? 0 };
@@ -778,6 +819,9 @@ export class SettlementsCoreService {
         : Promise.resolve([] as Array<{ _id: Types.ObjectId; originalName: string }>),
     ]);
     const holdBy = row.hold ? row.hold.by.toHexString() : '';
+    const platformRefunds = await this.platformRefundsOf(
+      lines.filter((l) => l.kind === 'BOOKING').map((l) => l.bookingId),
+    );
     return {
       ...rowViewOf(row),
       commissionGrossPaise: row.commissionGrossPaise,
@@ -820,8 +864,38 @@ export class SettlementsCoreService {
         operatorGetsPaise: l.operatorGetsPaise,
         refundNo: l.refundNo ?? null,
       })),
+      platformRefunds,
+      platformRefundsPaise: platformRefunds.reduce((sum, r) => sum + r.amountPaise, 0),
       rule: 'net = gross - commission - refunds + adjustments + carried forward',
     };
+  }
+
+  /**
+   * Refunds Abra paid itself (bearer PLATFORM, not rejected, money due) on these bookings, oldest
+   * first. They never change the operator's money; the settlement and the GST statement show them.
+   */
+  async platformRefundsOf(bookingIds: readonly Types.ObjectId[], onlyCompleted = false): Promise<PlatformRefundView[]> {
+    if (bookingIds.length === 0) return [];
+    const rows = await this.connection
+      .collection<RefundDoc>('refunds')
+      .find({
+        bookingId: { $in: [...bookingIds] },
+        bearer: 'PLATFORM',
+        amountPaise: { $gt: 0 },
+        rejected: null,
+        ...(onlyCompleted ? { status: 'COMPLETED' } : {}),
+      })
+      .sort({ createdAt: 1, _id: 1 })
+      .toArray();
+    return rows.map((r) => ({
+      refundNo: r.refundNo,
+      pnr: r.pnr ?? '',
+      seatIds: r.seatIds ?? [],
+      amountPaise: r.amountPaise,
+      farePaise: refundFarePart({ amountPaise: r.amountPaise, taxAndFeePaise: r.taxAndFeePaise ?? 0 }),
+      status: r.status,
+      completedAt: r.completedAt ? r.completedAt.toISOString() : null,
+    }));
   }
 
   /** Every settlement row for an export, with the list's own filters. */

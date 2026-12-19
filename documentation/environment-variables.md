@@ -58,3 +58,13 @@ Production secrets live in the cloud secret manager and are injected at runtime.
 ## First administrator (bootstrap command only)
 
 `BOOTSTRAP_SUPER_ADMIN_EMAIL`, `BOOTSTRAP_SUPER_ADMIN_NAME`, `BOOTSTRAP_SUPER_ADMIN_PASSWORD` are read only by `npm run bootstrap:super-admin` ([admin-app.md](admin-app.md) §2). They are not part of the API or worker configuration, are not validated at their start-up, and must be removed after the command has run.
+
+## Web addresses sent to people
+
+| Variable | Used for | When unset |
+|---|---|---|
+| `PUBLIC_WEBSITE_URL` | trip sharing and welcome offer links | `https://booking.abra-travels.com` |
+| `CLIENT_PORTAL_URL` | operator and operator-staff invitation links | `https://operator.abra-travels.com` |
+| `ADMIN_PORTAL_URL` | Abra staff invitation links | `https://workspace.abra-travels.com` |
+
+The Flutter web apps use hash addresses, so invitation links are `<app>/#/accept-invite?token=...` and `<app>/#/staff-invitation?token=...`. Set these three on a local computer, or invitations point to the live apps.

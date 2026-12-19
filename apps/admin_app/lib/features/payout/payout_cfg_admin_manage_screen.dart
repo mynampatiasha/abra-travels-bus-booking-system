@@ -16,6 +16,7 @@ import '../../app/providers.dart';
 import '../../core/browser_files.dart';
 import '../../core/failure_text.dart';
 import '../../l10n/admin_strings.dart';
+import '../../shell/admin_refresh_provider.dart';
 import '../operators/bank_verify_dialog.dart';
 
 /// The page as the router opens it: the app's API client, and Super Admin editing only
@@ -47,6 +48,7 @@ class PayoutCfgPage extends ConsumerWidget {
 
     final deps = ref.watch(appDependenciesProvider);
     return PayoutCfgAdminManageScreen(
+      refreshCount: ref.watch(adminRefreshSignalProvider),
       send: send,
       canEdit: ref.watch(accessProvider).can('payout.manage'),
       fileBytes: (path) => api.getBytes(path),
@@ -179,9 +181,13 @@ class PayoutCfgAdminManageScreen extends StatefulWidget {
     this.fileBytes,
     this.liveEvents,
     this.openFile,
+    this.refreshCount = 0,
   });
 
   final PayoutSend send;
+
+  /// Goes up when the top bar's refresh button is pressed.
+  final int refreshCount;
 
   /// The bytes of an uploaded file (the bank proof the Verify window opens).
   final Future<Uint8List> Function(String path)? fileBytes;
@@ -270,16 +276,20 @@ class _PayoutCfgAdminManageScreenState
 
   int _toPaise(String rupees) => (double.parse(rupees) * 100).round();
 
-  void _toast(String msg, {String? action, VoidCallback? onAction}) {
-    final m = ScaffoldMessenger.of(context);
-    m.hideCurrentSnackBar();
-    m.showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        action: action == null
-            ? null
-            : SnackBarAction(label: action, onPressed: onAction ?? () {}),
-      ),
+  void _toast(
+    String msg, {
+    required AbraToastKind kind,
+    String? action,
+    VoidCallback? onAction,
+  }) {
+    final m = AbraToast.of(context);
+    m.show(
+      kind,
+      msg,
+      duration: Duration(seconds: action == null ? 4 : 8),
+      action: action == null
+          ? null
+          : AbraToastAction(label: action, onPressed: onAction ?? () {}),
     );
   }
 
@@ -303,9 +313,31 @@ class _PayoutCfgAdminManageScreenState
 
   // ---- load ----
 
-  Future<void> _load() async {
+  /// The settings form as saved, to tell whether it was changed here.
+  String _savedForm = '';
+  String get _formText => <Object>[
+    _cycle.text,
+    _minPayout.text,
+    _hold.text,
+    _gst.text,
+    _fee.text,
+    _s.defaultMode,
+    _s.razorpayRoute,
+    _s.couponFunding,
+  ].join('|');
+
+  @override
+  void didUpdateWidget(PayoutCfgAdminManageScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshCount != widget.refreshCount) {
+      unawaited(_load(quiet: true));
+    }
+  }
+
+  /// [quiet]: the page stays on screen and a changed form is kept.
+  Future<void> _load({bool quiet = false}) async {
     setState(() {
-      _loading = true;
+      _loading = !quiet;
       _loadError = null;
     });
     try {
@@ -313,11 +345,14 @@ class _PayoutCfgAdminManageScreenState
       final sl = await widget.send('GET', '/admin/payout/refund-slabs');
       final op = await _fetchOperators();
       final saved = (st is Map) ? st['settings'] : null;
-      if (saved is Map<String, dynamic>) {
-        _s = PayoutSettingsModel.fromJson(saved);
-        _settingsSaved = true;
+      if (!quiet || _formText == _savedForm) {
+        if (saved is Map<String, dynamic>) {
+          _s = PayoutSettingsModel.fromJson(saved);
+          _settingsSaved = true;
+        }
+        _fillControllers();
+        _savedForm = _formText;
       }
-      _fillControllers();
       _slabs =
           (sl as List)
               .map((e) => RefundSlabModel.fromJson(e as Map<String, dynamic>))
@@ -382,10 +417,15 @@ class _PayoutCfgAdminManageScreenState
       await widget.send('PUT', '/admin/payout/settings', body: next.toJson());
       _s = next;
       _settingsSaved = true;
-      _toast('Saved. Applies to new bookings and settlements.');
+      _savedForm = _formText;
+      _toast(
+        'Saved. Applies to new bookings and settlements.',
+        kind: AbraToastKind.success,
+      );
     } catch (e) {
       _toast(
         _err(e),
+        kind: AbraToastKind.error,
       ); // for example: "Razorpay Route cannot be switched off: 3 operators..."
       // The server refused: put the switch back to what is saved.
       await _load();
@@ -467,9 +507,9 @@ class _PayoutCfgAdminManageScreenState
           },
         );
         await _reloadSlabs();
-        _toast('Slab added');
+        _toast('Slab added', kind: AbraToastKind.success);
       } catch (e) {
-        _toast(_err(e));
+        _toast(_err(e), kind: AbraToastKind.error);
       }
     }
     // The dialog may still be closing: its text boxes are left to the garbage collector
@@ -493,6 +533,7 @@ class _PayoutCfgAdminManageScreenState
       await _reloadSlabs();
       _toast(
         'Slab removed',
+        kind: AbraToastKind.success,
         action: 'Undo',
         onAction: () async {
           try {
@@ -502,12 +543,12 @@ class _PayoutCfgAdminManageScreenState
             );
             await _reloadSlabs();
           } catch (e) {
-            _toast(_err(e));
+            _toast(_err(e), kind: AbraToastKind.error);
           }
         },
       );
     } catch (e) {
-      _toast(_err(e));
+      _toast(_err(e), kind: AbraToastKind.error);
     }
   }
 
@@ -563,11 +604,17 @@ class _PayoutCfgAdminManageScreenState
     );
     if (ok != true || mode == o.mode) return;
     if (mode == 'AUTO_SPLIT' && !_s.razorpayRoute) {
-      _toast('Razorpay Route must be switched on first');
+      _toast(
+        'Razorpay Route must be switched on first',
+        kind: AbraToastKind.warning,
+      );
       return;
     }
     if (mode == 'AUTO_SPLIT' && !o.verified) {
-      _toast('Bank account must be verified first');
+      _toast(
+        'Bank account must be verified first',
+        kind: AbraToastKind.warning,
+      );
       return;
     }
     try {
@@ -577,9 +624,9 @@ class _PayoutCfgAdminManageScreenState
         body: {'mode': mode},
       );
       await _reloadOperators();
-      _toast('Payout mode saved');
+      _toast('Payout mode saved', kind: AbraToastKind.success);
     } catch (e) {
-      _toast(_err(e));
+      _toast(_err(e), kind: AbraToastKind.error);
     }
   }
 
@@ -605,6 +652,7 @@ class _PayoutCfgAdminManageScreenState
             ? AdminStrings.opdBankMarkedVerified
             : AdminStrings.opdBankMarkedFailed,
       ),
+      kind: outcome == 'VERIFIED' ? AbraToastKind.success : AbraToastKind.info,
     );
   }
 
@@ -640,22 +688,31 @@ class _PayoutCfgAdminManageScreenState
   });
 
   Future<void> _exportCsv() async {
-    String q(String v) => '"${v.replaceAll('"', '""')}"';
-    final rows = <String>['Operator,Mode,Bank account,IFSC,Verification'];
-    for (final o in _filteredOps) {
-      rows.add(
-        [
-          q(o.name),
-          q(o.mode == 'AUTO_SPLIT' ? 'Automatic' : 'Manual'),
-          q(o.account),
-          q(o.ifsc),
-          q(o.bankStatus),
-        ].join(','),
-      );
-    }
-    final stamp = DateTime.now().toIso8601String().substring(0, 10);
-    downloadTextFile('payout_modes_$stamp.csv', rows.join('\n'));
-    _toast('The file is ready.');
+    final rows = <List<Object?>>[
+      for (final o in _filteredOps)
+        <Object?>[
+          o.name,
+          o.mode == 'AUTO_SPLIT' ? 'Automatic' : 'Manual',
+          o.account,
+          o.ifsc,
+          _bankLabel(o),
+        ],
+    ];
+    downloadBytesFile(
+      AbraExcel.fileName('payout-modes'),
+      AbraExcel.build(
+        header: const <String>[
+          'Operator',
+          'Mode',
+          'Bank account',
+          'IFSC',
+          'Verification',
+        ],
+        rows: rows,
+      ),
+      mimeType: AbraExcel.mimeType,
+    );
+    _toast('The file is ready.', kind: AbraToastKind.success);
   }
 
   // ---- build ----
@@ -672,7 +729,7 @@ class _PayoutCfgAdminManageScreenState
           children: [
             Text(_loadError!, style: const TextStyle(color: _red)),
             const SizedBox(height: 8),
-            OutlinedButton(onPressed: _load, child: const Text('Try again')),
+            OutlinedButton(onPressed: () => _load(), child: const Text('Try again')),
           ],
         ),
       );
@@ -1105,13 +1162,15 @@ class _PayoutCfgAdminManageScreenState
   Widget _modePill(PayoutOperator o) =>
       _pill(o.mode == 'AUTO_SPLIT' ? 'Automatic' : 'Manual', _blue);
 
+  static String _bankLabel(PayoutOperator o) => switch (o.bankStatus) {
+    'VERIFIED' => 'Verified',
+    'FAILED' => 'Failed',
+    'NONE' => 'Not added',
+    _ => 'Pending',
+  };
+
   Widget _bankPill(PayoutOperator o) => _pill(
-    switch (o.bankStatus) {
-      'VERIFIED' => 'Verified',
-      'FAILED' => 'Failed',
-      'NONE' => 'Not added',
-      _ => 'Pending',
-    },
+    _bankLabel(o),
     o.verified
         ? _green
         : (o.bankStatus == 'FAILED'
@@ -1139,7 +1198,10 @@ class _PayoutCfgAdminManageScreenState
         ];
 
   Widget _operatorsCard(bool wide) {
-    final opView = AbraViewSwitch.resolve(_opView, _width);
+    // Five columns with two action buttons need about 960 px; below that the
+    // table cut the Verification column off, so the cards are shown instead.
+    final opView =
+        _opView ?? (_width < 960 ? AbraView.list : AbraView.table);
     final all = _filteredOps;
     final pages = all.isEmpty ? 1 : ((all.length - 1) ~/ _operatorsPerPage) + 1;
     final page = _opPage.clamp(1, pages);
@@ -1201,11 +1263,9 @@ class _PayoutCfgAdminManageScreenState
                 icon: const Icon(Icons.close, size: 18),
                 label: const Text('Clear'),
               ),
-              OutlinedButton.icon(
+              AbraBarButton.export(
                 key: const Key('exportCsv'),
                 onPressed: _exportCsv,
-                icon: const Icon(Icons.download, size: 18),
-                label: const Text('Export CSV'),
               ),
               AbraViewSwitch(
                 key: const Key('viewSwitch'),
@@ -1255,33 +1315,42 @@ class _PayoutCfgAdminManageScreenState
               ],
             )
           else
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: DataTable(
-                columns: const [
-                  DataColumn(label: Text('Operator')),
-                  DataColumn(label: Text('Mode')),
-                  DataColumn(label: Text('Bank account')),
-                  DataColumn(label: Text('Verification')),
-                  DataColumn(label: Text('Actions')),
-                ],
-                rows: [
-                  for (final o in ops)
-                    DataRow(
-                      cells: [
-                        DataCell(
-                          Text(
-                            o.name,
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                        DataCell(_modePill(o)),
-                        DataCell(Text(o.bankLine)),
-                        DataCell(_bankPill(o)),
-                        DataCell(Row(children: _opActions(o))),
-                      ],
+            AbraTableFrame(
+              child: LayoutBuilder(
+                builder: (context, box) => SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: box.maxWidth),
+                    child: AbraGridTable(
+                      table: DataTable(
+                        columns: const [
+                          DataColumn(label: Text('Operator')),
+                          DataColumn(label: Text('Mode')),
+                          DataColumn(label: Text('Bank account')),
+                          DataColumn(label: Text('Verification')),
+                          DataColumn(label: Text('Actions')),
+                        ],
+                        rows: [
+                          for (final o in ops)
+                            DataRow(
+                              cells: [
+                                DataCell(
+                                  Text(
+                                    o.name,
+                                    style: const TextStyle(fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                                DataCell(_modePill(o)),
+                                DataCell(Text(o.bankLine)),
+                                DataCell(_bankPill(o)),
+                                DataCell(Row(children: _opActions(o))),
+                              ],
+                            ),
+                        ],
+                      ),
                     ),
-                ],
+                  ),
+                ),
               ),
             ),
           // "11 results  Previous  Page 1 of 2  Next", as under the demo's table

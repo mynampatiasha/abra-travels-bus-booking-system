@@ -196,20 +196,27 @@ const INTENTS: Intent[] = [
     when: (t) => /\bassign\b/i.test(t),
     run: propose('propose_assign_driver', (turn) => {
       const trip = TRIP_CODE.exec(turn.text)?.[0]?.toUpperCase();
-      const driver = /\bassign\s+(?:driver\s+)?(.+?)\s+(?:to|on|for)\s+(?:trip\s+)?TRP/i.exec(
-        turn.text,
-      )?.[1];
+      const driver =
+        /\bassign\s+(?:(?:driver|captain)\s+)?(.+?)\s+(?:to|on|for)\s+(?:trip\s+)?TRP/i.exec(
+          turn.text,
+        )?.[1];
       return { trip, driver };
     }),
   },
   {
     tool: 'trips_without_driver',
-    when: (t) => /(without (a )?driver|no driver|need(s)? (a )?driver|unassigned)/i.test(t),
+    when: (t) =>
+      /(without (a )?(driver|captain)|no (driver|captain)|need(s)? (a )?(driver|captain)|unassigned)/i.test(
+        t,
+      ),
     run: read('trips_without_driver'),
   },
   {
     tool: 'my_drivers',
-    when: (t) => /\b(my drivers|list (of )?drivers|which drivers|drivers available)\b/i.test(t),
+    when: (t) =>
+      /\b(my (drivers|captains)|list (of )?(drivers|captains)|which (drivers|captains)|(drivers|captains) available)\b/i.test(
+        t,
+      ),
     run: read('my_drivers'),
   },
   {
@@ -342,7 +349,7 @@ export const DEVELOPMENT_EXAMPLES: Readonly<Record<string, string>> = {
   not_checked_in: 'who has not checked in?',
   propose_report_delay: 'report 30 min delay, traffic jam',
   bookings_today: 'bookings today',
-  trips_without_driver: 'trips without a driver',
+  trips_without_driver: 'trips without a captain',
   daily_summary: 'daily summary',
   find_booking: 'find booking ABR...',
   refunds_waiting: 'refunds waiting',

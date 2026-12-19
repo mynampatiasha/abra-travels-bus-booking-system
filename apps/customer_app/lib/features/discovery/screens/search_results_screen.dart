@@ -14,6 +14,7 @@ import '../controllers/trip_search_controller.dart';
 import '../models/discovery_models.dart';
 import '../widgets/discovery_text.dart';
 import '../widgets/filter_sheet.dart';
+import '../widgets/scroll_tilt.dart';
 import '../widgets/trip_card.dart';
 
 /// What `/search/results` was opened with.
@@ -411,9 +412,11 @@ class _TripList extends StatelessWidget {
               return AbraEntrance(
                 key: ValueKey<String>(trip.id),
                 index: index,
-                child: TripCard(
-                  trip: trip,
-                  onTap: () => context.push(AppRoutes.trip(trip.id)),
+                child: ScrollTilt(
+                  child: TripCard(
+                    trip: trip,
+                    onTap: () => context.push(AppRoutes.trip(trip.id)),
+                  ),
                 ),
               );
             }

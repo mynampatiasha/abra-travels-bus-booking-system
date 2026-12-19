@@ -293,6 +293,35 @@ describe('Booking held seats e2e (abra_supply_test)', () => {
     });
   });
 
+  it('keeps the seat beside a woman for women only', async () => {
+    const main = tripId;
+    tripId = new Types.ObjectId();
+    await trips().insertOne({ _id: tripId, operatorId, status: 'SCHEDULED', departureAt: new Date(Date.now() + 86_400_000), bus: { berthType: 'SEATER' }, boardingPoints: [], droppingPoints: [] });
+    await seats().insertMany(
+      ['1', '2', '3', '4'].map((seatNumber) => ({ tripId, operatorId, seatNumber, deck: 'LOWER', seatType: 'SEATER', status: 'AVAILABLE', pricePaise: 10_000 })),
+    );
+    const statuses = async () =>
+      dataOf<{ seats: Array<{ id: string; status: string }> }>(
+        await client(context).get(`${API}/trips/${tripId.toHexString()}/seats`).expect(200),
+      ).seats.map((seat) => seat.status);
+    try {
+      const first = await hold(anna, ['1']);
+      await book(anna, { lockId: first.lockId, passengers: [passenger('1')], contact }).expect(201);
+      // Seat 2 is beside her; seat 3 is across the aisle
+      expect(await statuses()).toEqual(['BOOKED', 'LADIES_ONLY', 'AVAILABLE', 'AVAILABLE']);
+      const second = await hold(ben, ['2']);
+      const man = { ...passenger('2', 'Ravi Rao'), gender: 'MALE' };
+      await book(ben, { lockId: second.lockId, passengers: [man], contact }).expect(400);
+      await book(ben, { lockId: second.lockId, passengers: [passenger('2', 'Meera Rao')], contact }).expect(201);
+    } finally {
+      await seats().deleteMany({ tripId });
+      await trips().deleteMany({ _id: tripId });
+      await context.connection.collection('seat_lock_groups').deleteMany({ tripId });
+      await context.connection.collection('bookings').deleteMany({ tripId });
+      tripId = main;
+    }
+  });
+
   it('makes booking references that are easy to read out', () => {
     const seen = new Set(Array.from({ length: 200 }, () => newPnr()));
     expect(seen.size).toBe(200);

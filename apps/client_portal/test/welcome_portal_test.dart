@@ -1,4 +1,5 @@
 import 'package:client_portal/app/providers.dart';
+import 'package:client_portal/features/welcome/portal_welcome_back.dart';
 import 'package:client_portal/features/welcome/portal_welcome_screen.dart';
 import 'package:client_portal/routing/portal_route_guard.dart';
 import 'package:client_portal/routing/portal_router.dart';
@@ -92,7 +93,7 @@ void main() {
       await app.pump(tester, passWelcome: false);
       expect(find.byType(PortalWelcomeScreen), findsNothing);
       expect(locationOf(tester), isNot(PortalRoutes.welcome));
-      expect(find.byType(AbraWelcomeBackSplash), findsNothing);
+      expect(find.byType(PortalWelcomeBack), findsNothing);
     });
 
     test('signed in, the welcome page leads into the portal', () {
@@ -116,64 +117,100 @@ void main() {
   });
 
   group('welcome back', () {
-    testWidgets('after signing in: the name and the operator\'s real numbers '
-        'from the dashboard, then the portal', (tester) async {
+    Finder inScreen(String text) => find.descendant(
+      of: find.byType(PortalWelcomeBack),
+      matching: find.text(text),
+    );
+
+    Future<TestPortal> signedIn(
+      WidgetTester tester, {
+      required List<(String, num)> cards,
+      Map<String, Object?>? trip,
+    }) async {
       final backend = FakeBackend(Persona.owner);
-      backend.overrides['GET client/dashboard'] = (_) =>
-          dashboard(<(String, num)>[
-            ('bookingsToday', 14),
-            ('upcomingTrips', 6),
-            ('activeBuses', 3),
-            ('earnings7d', 990000),
-          ]);
+      backend.overrides['GET client/dashboard'] = (_) => dashboard(cards);
+      backend.overrides['GET client/trips'] = (_) => FakeResponse.ok(
+        <String, Object?>{
+          'items': <Object?>[?trip],
+        },
+      );
       final app = TestPortal(backend);
       await app.pump(tester);
       await signInAndPause(tester);
+      return app;
+    }
 
-      expect(find.text('Welcome back, Omar Operator'), findsOneWidget);
-      final splash = find.byType(AbraWelcomeBackSplash);
-      for (final (label, value) in const [
-        ('Bookings today', '14'),
-        ('Upcoming trips', '6'),
-        ('Active buses', '3'),
-      ]) {
-        expect(
-          find.descendant(of: splash, matching: find.text(label)),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: splash, matching: find.text(value)),
-          findsOneWidget,
-        );
-      }
-      await settle(tester);
-      expect(find.byType(AbraWelcomeBackSplash), findsNothing);
-    });
+    testWidgets('after signing in: the name, the next trip and the operator\'s '
+        'real numbers, then the portal', (tester) async {
+      final app = await signedIn(
+        tester,
+        cards: <(String, num)>[
+          ('bookingsToday', 14),
+          ('upcomingTrips', 6),
+          ('activeBuses', 3),
+          ('earnings7d', 990000),
+        ],
+        trip: <String, Object?>{
+          'route': 'Hyderabad - Vijayawada',
+          'departureAt': '2030-01-05T16:00:00.000Z',
+          'bookedSeats': 18,
+          'totalSeats': 40,
+        },
+      );
 
-    testWidgets('numbers the dashboard does not give are left out', (
-      tester,
-    ) async {
-      final backend = FakeBackend(Persona.owner);
-      backend.overrides['GET client/dashboard'] = (_) =>
-          dashboard(<(String, num)>[('bookingsToday', 2)]);
-      final app = TestPortal(backend);
-      await app.pump(tester);
-      await signInAndPause(tester);
-
-      final splash = find.byType(AbraWelcomeBackSplash);
       expect(
-        find.descendant(of: splash, matching: find.text('Bookings today')),
+        find.textContaining(
+          RegExp(r'^Good (morning|afternoon|evening), Omar Operator$'),
+        ),
         findsOneWidget,
       );
+      for (final text in const [
+        'My Fleet',
+        'Next trip',
+        'Hyderabad - Vijayawada',
+        'Bookings today',
+        '14',
+        'Upcoming trips',
+        '6',
+        'Active buses',
+        '3',
+        'Go to my trips',
+      ]) {
+        expect(inScreen(text), findsOneWidget, reason: text);
+      }
+      // 16:00 UTC is 9:30 PM in India
       expect(
-        find.descendant(of: splash, matching: find.text('Upcoming trips')),
-        findsNothing,
+        find.textContaining(RegExp(r'9:30.PM · 18 of 40 seats booked$')),
+        findsOneWidget,
       );
-      expect(
-        find.descendant(of: splash, matching: find.text('Active buses')),
-        findsNothing,
+      final asked = app.adapter.requests.firstWhere(
+        (r) => r.path == 'client/trips',
       );
+      expect(asked.options.queryParameters['when'], 'up');
+      expect(asked.options.queryParameters['status'], 'SCHEDULED');
       await settle(tester);
+      expect(find.byType(PortalWelcomeBack), findsNothing);
+    });
+
+    testWidgets('no trip and missing numbers are left out', (tester) async {
+      await signedIn(tester, cards: <(String, num)>[('bookingsToday', 2)]);
+      expect(inScreen('Bookings today'), findsOneWidget);
+      expect(inScreen('Next trip'), findsNothing);
+      expect(inScreen('Upcoming trips'), findsNothing);
+      expect(inScreen('Active buses'), findsNothing);
+      await settle(tester);
+    });
+
+    testWidgets('"Go to my trips" closes the screen on the trips', (
+      tester,
+    ) async {
+      await signedIn(tester, cards: <(String, num)>[('bookingsToday', 1)]);
+      await tester.ensureVisible(inScreen('Go to my trips'));
+      await tester.pump();
+      await tester.tap(inScreen('Go to my trips'));
+      await settle(tester);
+      expect(find.byType(PortalWelcomeBack), findsNothing);
+      expect(locationOf(tester), PortalRoutes.trips);
     });
   });
 }

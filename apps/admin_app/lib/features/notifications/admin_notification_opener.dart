@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_notifications/shared_notifications.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 import '../../routing/admin_route_guard.dart';
@@ -56,11 +57,7 @@ abstract final class AdminNotificationOpener {
     // Check permission
     final section = AdminRoutes.sectionOf(targetPath);
     if (!AdminRouteGuard.canOpen(access, section)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(l10n.text(AbraStrings.stateNoPermission)),
-        ),
-      );
+      AbraToast.info(context, l10n.text(AbraStrings.stateNoPermission));
       return;
     }
 

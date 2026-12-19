@@ -23,8 +23,9 @@ export async function generateMetadata(props: PageProps): Promise<Metadata> {
   });
 }
 
-export default async function LocalizedContactPage() {
+export default async function LocalizedContactPage(props: { params: Promise<{ locale: string }> }) {
+  const { locale } = await props.params;
   const api = getPublicApiClient();
   const contactInfo = await api.contact();
-  return <ContactView contactInfo={contactInfo} />;
+  return <ContactView contactInfo={contactInfo} locale={locale} />;
 }

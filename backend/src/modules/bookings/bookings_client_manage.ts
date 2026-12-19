@@ -2,6 +2,7 @@ import { Controller, Get, Param, Query, Res, StreamableFile } from '@nestjs/comm
 import { type Response } from 'express';
 import { csvOf, rupees } from '../reports/report_ranges';
 import { formatIndiaYmdHm } from '../../common/format/india-time';
+import { readable } from '../catalogue-shared/catalogue_export_manage.service';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentActor } from '../../common/decorators/current-actor.decorator';
 import { type PaginatedResult } from '../../common/interceptors/response-envelope.interceptor';
@@ -41,7 +42,8 @@ export class BookingsClientController {
   @ApiOperation({
     summary: 'The numbers on top of the bookings page',
     description:
-      'Requires bookings.read and an operator account. Bookings, confirmed, cancelled, and the amount of the confirmed ones.',
+      'Requires bookings.read and an operator account. Paid bookings split into upcoming, completed, part cancelled ' +
+      'and cancelled (they add up to the total), what customers paid, the refund money and the net.',
   })
   summary(@CurrentActor() actor: AuthenticatedUserActor): Promise<OperatorBookingSummary> {
     return this.bookings.summaryForOperator(actor);
@@ -73,21 +75,27 @@ export class BookingsClientController {
         'Route',
         'Departure',
         'Seats',
-        'Amount (Rs)',
+        'Cancelled seats',
+        'Amount paid (Rs)',
+        'Refunded (Rs)',
+        'Net paid (Rs)',
         'Payment',
         'Booked at',
       ],
       rows.map((r) => [
         r.pnr,
-        r.status,
+        r.statusLabel || readable(r.status),
         r.customerName,
         r.customerPhone,
         r.customerEmail,
         r.route,
         r.departureAt ? formatIndiaYmdHm(r.departureAt) : '',
-        r.seats,
+        r.activeSeats || r.seats,
+        r.cancelledSeats,
         rupees(r.amountPaise),
-        r.paymentStatus,
+        rupees(r.refundedPaise),
+        rupees(r.netPaidPaise),
+        readable(r.paymentStatus),
         r.createdAt ? formatIndiaYmdHm(r.createdAt) : '',
       ]),
     );

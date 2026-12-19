@@ -61,6 +61,20 @@ class RoutesPage extends ConsumerWidget {
             'operators',
             operatorNameOf,
           ),
+        if (canListCities) ...const <FilterSpec>[
+          RefFilter(
+            'originCityId',
+            AdminStrings.fieldOrigin,
+            'cities?active=true',
+            nameOf,
+          ),
+          RefFilter(
+            'destinationCityId',
+            AdminStrings.fieldDestination,
+            'cities?active=true',
+            nameOf,
+          ),
+        ],
         const ChoiceFilter(
           'status',
           AdminStrings.fieldStatus,

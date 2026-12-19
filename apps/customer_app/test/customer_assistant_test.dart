@@ -287,6 +287,48 @@ void main() {
     expect(find.byType(AiAssistantSheet), findsNothing);
   });
 
+  testWidgets('sending while still listening keeps the box empty; leaving the app stops the voice', (tester) async {
+    final voice = _SlowVoice();
+    final app = TestApp(
+      stored: storedSession,
+      extraOverrides: [customerAssistantVoiceProvider.overrideWithValue(voice)],
+      handler: (req) async {
+        if (req.path == 'me') return currentUserResponse;
+        if (req.path.contains('assistant/status')) {
+          return FakeResponse.ok(<String, Object?>{'available': true, 'provider': 'groq'});
+        }
+        if (req.path.contains('assistant/chat')) {
+          return FakeResponse.ok(<String, Object?>{'reply': 'Here.', 'turnId': 't', 'proposals': <Object?>[]});
+        }
+        return const FakeResponse(404, <String, Object?>{'message': 'Not found'});
+      },
+    );
+    await app.pump(tester);
+    unawaited(AiAssistantSheet.show(tester.element(find.byType(Scaffold).first)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('assistant-mic')));
+    await tester.pump();
+    await tester.enterText(find.byKey(const Key('assistant-input')), 'my recent booking');
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await app.run(tester, Future<void>.delayed(const Duration(milliseconds: 300)));
+    // The words arrive after the question has gone
+    voice.pending.complete(const VoiceHearing.heard('my recent booking please'));
+    await tester.pumpAndSettle();
+    final box = tester.widget<TextField>(find.byKey(const Key('assistant-input')));
+    expect(box.controller!.text, isEmpty);
+    expect(find.textContaining('Heard:'), findsNothing);
+
+    final before = voice.stops;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    expect(voice.stops, before + 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+  });
+
   testWidgets('flipping "Speak replies" saves it for this customer', (tester) async {
     final puts = <Object?>[];
     final app = TestApp(
@@ -336,4 +378,14 @@ class _FakeVoice implements AssistantVoice {
   Future<void> speak(String text, String localeTag) async => spoken.add(text);
   @override
   Future<void> stop() async {}
+}
+
+class _SlowVoice extends _FakeVoice {
+  _SlowVoice() : super(<VoiceHearing>[]);
+  final Completer<VoiceHearing> pending = Completer<VoiceHearing>();
+  int stops = 0;
+  @override
+  Future<VoiceHearing> listen(String localeTag) => pending.future;
+  @override
+  Future<void> stop() async => stops++;
 }

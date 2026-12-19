@@ -60,11 +60,13 @@ final feeRatesProvider = FutureProvider.autoDispose<FeeRates>(
   (ref) => ref.watch(bookingRepositoryProvider).feeRates(),
 );
 
-/// Coupons worth suggesting for the trip.
-final couponSuggestionsProvider = FutureProvider.autoDispose
-    .family<List<String>, String>(
-      (ref, tripId) =>
-          ref.watch(bookingRepositoryProvider).suggestedCoupons(tripId),
+/// The coupons this customer can use on this booking: the trip and its base
+/// fare, as the server checks them.
+final eligibleCouponsProvider = FutureProvider.autoDispose
+    .family<List<EligibleCoupon>, ({String tripId, int basePaise})>(
+      (ref, key) => ref
+          .watch(bookingRepositoryProvider)
+          .eligibleCoupons(tripId: key.tripId, basePaise: key.basePaise),
     );
 
 /// The cancellation policy of the trip.

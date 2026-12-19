@@ -56,3 +56,24 @@ Future<List<AbraWelcomeStat>> portalWelcomeStats(
     ),
   ];
 }
+
+/// The operator's next trip still to leave (`GET /client/trips`, soonest
+/// first), or null when there is none or it cannot be read.
+Future<JsonMap?> portalNextTrip(ApiClient client) async {
+  try {
+    final data = (await client.get(
+      'client/trips',
+      query: <String, Object?>{
+        'when': 'up',
+        'status': 'SCHEDULED',
+        'pageSize': 1,
+      },
+    )).data;
+    final items = data is Map ? data['items'] : null;
+    if (items is! List || items.isEmpty) return null;
+    final first = items.first;
+    return first is Map ? asJsonMap(first) : null;
+  } on Object {
+    return null;
+  }
+}

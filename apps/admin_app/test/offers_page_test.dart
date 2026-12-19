@@ -4,6 +4,7 @@ import 'package:admin_app/routing/admin_routes.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_network/shared_network.dart';
+import 'package:shared_ui/shared_ui.dart';
 
 import 'support/test_admin.dart';
 
@@ -189,8 +190,12 @@ void main() {
       expect(find.text('WELCOME100 is deleted.'), findsOneWidget);
 
       downloads.lastDownloadName = null;
-      await tapOn(tester, find.text('Export CSV'));
+      // The message card sits over this button: close it first, as a person would
+      AbraToast.dismissAll(tester.element(find.byType(Scaffold).first));
+      await tester.pump();
+      await tapOn(tester, find.text('Export Excel'));
       expect(downloads.lastDownloadName, startsWith('coupons-'));
+      expect(downloads.lastDownloadName, endsWith('.xlsx'));
     });
 
     testWidgets('tests a code on the server and says what it gives', (tester) async {

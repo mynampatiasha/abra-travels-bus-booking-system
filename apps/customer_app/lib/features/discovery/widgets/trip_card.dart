@@ -6,6 +6,7 @@ import 'package:shared_ui/shared_ui.dart';
 import '../../../l10n/customer_strings.dart';
 import '../models/discovery_models.dart';
 import 'discovery_text.dart';
+import 'shine_price.dart';
 
 /// One search result. Read as a single sentence by screen readers.
 class TripCard extends StatelessWidget {
@@ -112,18 +113,18 @@ class TripCard extends StatelessWidget {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       spacing: AbraSpacing.md,
                       children: <Widget>[
-                        Text(departure, style: textTheme.titleLarge),
+                        Text(departure, style: textTheme.titleMedium),
                         Text(
                           text.duration(trip.durationMinutes),
                           style: secondary,
                         ),
-                        Text(arrival, style: textTheme.titleLarge),
+                        Text(arrival, style: textTheme.titleMedium),
                       ],
                     )
                   : Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: <Widget>[
-                        Text(departure, style: textTheme.titleLarge),
+                        Text(departure, style: textTheme.titleMedium),
                         Expanded(
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
@@ -134,7 +135,7 @@ class TripCard extends StatelessWidget {
                             ),
                           ),
                         ),
-                        Text(arrival, style: textTheme.titleLarge),
+                        Text(arrival, style: textTheme.titleMedium),
                       ],
                     ),
             ),
@@ -162,12 +163,7 @@ class TripCard extends StatelessWidget {
                   runSpacing: AbraSpacing.sm,
                   children: <Widget>[
                     seatsBadge,
-                    Text(
-                      text.fareFrom(trip),
-                      style: textTheme.titleLarge?.copyWith(
-                        color: AbraColors.blueDark,
-                      ),
-                    ),
+                    ShinePrice(text.fareFrom(trip)),
                   ],
                 ),
               ),

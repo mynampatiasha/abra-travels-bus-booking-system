@@ -19,7 +19,12 @@ Future<void> tapOn(WidgetTester tester, Finder finder) async {
   await settle(tester);
 }
 
-Finder button(String label) => find.widgetWithText(AbraButton, label);
+Finder button(String label) {
+  final abra = find.widgetWithText(AbraButton, label);
+  return abra.evaluate().isNotEmpty
+      ? abra
+      : find.widgetWithText(AbraBarButton, label);
+}
 
 Map<String, Object?> answer({required bool dryRun}) => <String, Object?>{
   'dryRun': dryRun,

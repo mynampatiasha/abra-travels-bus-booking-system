@@ -48,7 +48,7 @@ class StickyActionBar extends StatelessWidget {
         ? null
         : Text(
             title!,
-            style: textTheme.titleLarge?.copyWith(color: AbraColors.navy),
+            style: textTheme.titleMedium?.copyWith(color: AbraColors.navy),
           );
     final subtitleText = subtitle == null
         ? null
@@ -114,7 +114,14 @@ class StickyActionBar extends StatelessWidget {
                   children: <Widget>[
                     Expanded(child: summary),
                     const SizedBox(width: AbraSpacing.lg),
-                    Flexible(child: button),
+                    // The button sits at the right edge of its share of the bar
+                    Flexible(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        heightFactor: 1,
+                        child: button,
+                      ),
+                    ),
                   ],
                 ),
         ),

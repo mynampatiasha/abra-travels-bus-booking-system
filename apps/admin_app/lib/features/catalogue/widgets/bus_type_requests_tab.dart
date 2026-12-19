@@ -66,23 +66,20 @@ class BusTypeRequestsTab extends ConsumerWidget {
 
     /// Runs a decision and says what happened.
     Future<bool> approve(BuildContext context, Map<String, Object?> r) async {
-      final messenger = ScaffoldMessenger.of(context);
+      final messenger = AbraToast.of(context);
       final container = ProviderScope.containerOf(context);
       try {
         await repository.post('$path/${r['id']}/approve');
       } on Object catch (error) {
-        messenger.showSnackBar(
-          SnackBar(content: Text(failureText(l10n, error))),
-        );
+        messenger.error(failureText(l10n, error));
         return false;
       }
       container
         ..invalidate(resourceListProvider)
         ..invalidate(busTypeRequestsPendingProvider);
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Approved. The bus type is now on the list.'),
-        ),
+      messenger.success(
+        'Approved.',
+        message: 'The bus type is now on the list.',
       );
       return false;
     }

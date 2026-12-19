@@ -105,7 +105,7 @@ Future<ProviderContainer> _start(
 /// From the welcome page (a driver who opens the app signed out) to sign-in.
 Future<void> _openSignIn(WidgetTester tester) async {
   if (htmlWelcome.evaluate().isNotEmpty) await welcomeSignIn(tester);
-  expect(find.text('Driver Login'), findsOneWidget);
+  expect(find.text('Captain Login'), findsOneWidget);
 }
 
 String _location(ProviderContainer container) =>
@@ -139,7 +139,7 @@ void main() {
       expect(_location(container), DriverRoutes.home);
       expect(container.read(driverAuthStateProvider), isA<AuthSignedIn>());
       expect(container.read(currentDriverProvider), 'Test Driver');
-      expect(find.text('Driver Login'), findsNothing);
+      expect(find.text('Captain Login'), findsNothing);
       // The expired access token was renewed with the stored refresh token
       expect(backend.requests.any((r) => r.path.endsWith('auth/refresh')), isTrue);
     });
@@ -198,7 +198,7 @@ void main() {
       await tester.scrollUntilVisible(find.byIcon(Icons.logout_rounded), 200);
       await tester.tap(find.byIcon(Icons.logout_rounded));
       await tester.pumpAndSettle();
-      expect(find.text('Driver Login'), findsOneWidget);
+      expect(find.text('Captain Login'), findsOneWidget);
       expect(backend.requests.any((r) => r.path.endsWith('auth/logout')), isTrue);
       expect(await store.read(AuthTokenStore.refreshTokenKey), isNull);
     });
@@ -314,7 +314,7 @@ void main() {
       await tester.pumpAndSettle();
       await signingOut;
       expect(live.connected, 0);
-      expect(find.text('Driver Login'), findsOneWidget);
+      expect(find.text('Captain Login'), findsOneWidget);
     });
   });
 

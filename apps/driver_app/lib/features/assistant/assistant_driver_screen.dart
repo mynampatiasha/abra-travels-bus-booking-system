@@ -72,7 +72,7 @@ class AssistantDriverSheet extends ConsumerWidget {
         ],
         // Hidden while the assistant may not propose changes (Settings)
         actionSuggestions: <String>[texts.text(DriverStrings.aiReportDelay)],
-        text: const AssistantPanelText(title: 'Driver assistant'),
+        text: const AssistantPanelText(title: 'Captain assistant'),
         onClose: () => Navigator.of(context).pop(),
         // Voice: ask by speaking (sent at once, no typing on the road) and hear
         // the answer; a change still needs the on-screen Confirm

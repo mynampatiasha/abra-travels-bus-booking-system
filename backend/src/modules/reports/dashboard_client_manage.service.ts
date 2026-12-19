@@ -3,12 +3,31 @@ import { InjectConnection } from '@nestjs/mongoose';
 import { type Connection, Types } from 'mongoose';
 import { RUNNING_TRIP_STATUSES, SOLD_STATUSES } from './dashboard_admin_manage.service';
 import { indiaDay, rangeOf } from './report_ranges';
+import {
+  bucketLabel,
+  bucketOf,
+  bucketTotals,
+  couponFundingFor,
+  overTrips,
+  type FareBooking,
+  operatorFareOf,
+  operatorRefundFareByBooking,
+  statusRows,
+} from './booking_buckets';
+import {
+  bookingMoneyOf,
+  DASHBOARD_MAX_BOOKINGS,
+  type ResolvedPeriod,
+  seatTypeOf,
+} from './dashboard_rows';
 
 /**
  * Operator dashboard (master plan E.1). The same definitions as the admin dashboard (contract C34),
  * always limited to one operator: the operator id comes from the signed-in user, never from the
- * request. Operator earnings = the operator fare of the sale: baseFarePaise (operator fare plus
- * Abra commission, before GST and fee) minus commissionPaise.
+ * request. "Your fare" = what the settlements pay for the bookings (booking_buckets.ts
+ * operatorFareOf): the seat fare less a coupon the operator funds, less Abra commission, less the
+ * fare of refunds charged to the operator. It is not what customers paid (an Abra-funded coupon
+ * makes the customer pay less, the operator still gets the fare).
  */
 export interface OperatorCard {
   key: string;
@@ -25,8 +44,120 @@ export interface OperatorDashboardView {
   attention: Array<{ key: string; title: string; count: number; goTo: string }>;
   bookingsByDay: Array<{ day: string; bookings: number }>;
   earningsByDay: Array<{ day: string; earningsPaise: number }>;
-  bookingStatus: Array<{ status: string; count: number }>;
+  /** Each paid booking in one group: CONFIRMED (upcoming), COMPLETED, PARTIALLY_CANCELLED, CANCELLED... */
+  bookingStatus: Array<{ status: string; label: string; count: number }>;
   occupancyByRoute: Array<{ route: string; occupancyPercent: number; trips: number }>;
+}
+
+/** One paid booking made in the period, with its money split like the Earnings page. */
+export interface DashboardBookingRow {
+  id: string;
+  pnr: string;
+  bookedAt: string;
+  /** India day of bookedAt, YYYY-MM-DD. */
+  day: string;
+  tripId: string;
+  tripCode: string;
+  routeId: string;
+  route: string;
+  busId: string;
+  busReg: string;
+  seatType: string;
+  /** Seats in the booking (a booking of 2 seats is 1 booking and 2 seats). */
+  seats: number;
+  /** Of those, seats cancelled later. */
+  cancelledSeats: number;
+  /** Bucket (booking_buckets.ts): CONFIRMED, COMPLETED, PARTIALLY_CANCELLED, CANCELLED... */
+  status: string;
+  statusLabel: string;
+  grossPaise: number;
+  commissionPaise: number;
+  refundBorePaise: number;
+  yourFarePaise: number;
+  /** Completed refunds Abra paid itself (not charged to the operator): shown for information only. */
+  refundedByAbraPaise: number;
+}
+
+export interface DashboardTripRow {
+  id: string;
+  tripCode: string;
+  departureAt: string;
+  day: string;
+  routeId: string;
+  route: string;
+  busId: string;
+  busReg: string;
+  seatType: string;
+  status: string;
+  seatsTotal: number;
+  seatsBooked: number;
+  captainId: string | null;
+  captainName: string | null;
+}
+
+export interface DashboardRowsView {
+  now: string;
+  today: string;
+  period: { key: string; fromDay: string | null; toDay: string };
+  /** More bookings than DASHBOARD_MAX_BOOKINGS: none are sent, the portal asks for a shorter period. */
+  tooMany: boolean;
+  bookings: DashboardBookingRow[];
+  /** Trips that departed in the period (not cancelled, with seats). */
+  trips: DashboardTripRow[];
+  /** Trips open for booking in the next 7 days (always the next 7 days). */
+  upcoming: DashboardTripRow[];
+  buses: Array<{ id: string; reg: string; name: string; status: string; active: boolean; liveNow: boolean }>;
+  captains: Array<{ id: string; name: string; status: string; onDuty: boolean }>;
+  ratings: Array<{ id: string; day: string; tripId: string; tripCode: string; routeId: string; busId: string; stars: number }>;
+}
+
+interface TripDoc {
+  _id: Types.ObjectId;
+  tripCode?: string;
+  routeId?: Types.ObjectId;
+  route?: string;
+  busId?: Types.ObjectId;
+  bus?: { registrationNumber?: string; busTypeName?: string; isAc?: boolean; berthType?: string };
+  departureAt: Date;
+  status: string;
+  seatCounts?: { total?: number; booked?: number };
+  driverId?: Types.ObjectId | null;
+  driverName?: string | null;
+}
+
+const TRIP_PROJECTION = {
+  tripCode: 1,
+  routeId: 1,
+  route: 1,
+  busId: 1,
+  'bus.registrationNumber': 1,
+  'bus.busTypeName': 1,
+  'bus.isAc': 1,
+  'bus.berthType': 1,
+  departureAt: 1,
+  status: 1,
+  seatCounts: 1,
+  driverId: 1,
+  driverName: 1,
+};
+
+function tripRowOf(t: TripDoc): DashboardTripRow {
+  return {
+    id: t._id.toHexString(),
+    tripCode: t.tripCode ?? t._id.toHexString().slice(-6).toUpperCase(),
+    departureAt: t.departureAt.toISOString(),
+    day: indiaDay(t.departureAt),
+    routeId: t.routeId ? String(t.routeId) : '',
+    route: t.route || 'Unknown route',
+    busId: t.busId ? String(t.busId) : '',
+    busReg: t.bus?.registrationNumber ?? '',
+    seatType: seatTypeOf(t.bus),
+    status: t.status,
+    seatsTotal: t.seatCounts?.total ?? 0,
+    seatsBooked: t.seatCounts?.booked ?? 0,
+    captainId: t.driverId ? String(t.driverId) : null,
+    captainName: t.driverId ? (t.driverName ?? null) : null,
+  };
 }
 
 const TZ = 'Asia/Kolkata';
@@ -38,6 +169,40 @@ export class DashboardClientManageService {
 
   private col(name: string) {
     return this.connection.collection(name);
+  }
+
+  /**
+   * "Your fare" of the paid bookings made since `from`, per India day and as a total from any
+   * later instant. Worked out booking by booking with the settlement rule.
+   */
+  private async fareByDay(
+    operatorId: Types.ObjectId,
+    from: Date,
+    now: Date,
+  ): Promise<{ byDay: Map<string, number>; total: (since: Date) => number }> {
+    const rows = await this.col('bookings')
+      .find(
+        { operatorId, status: { $in: [...SOLD_STATUSES] }, createdAt: { $gte: from, $lt: now } },
+        { projection: { baseFarePaise: 1, discountPaise: 1, commissionPaise: 1, couponCode: 1, createdAt: 1 } },
+      )
+      .toArray();
+    const bookings = rows as unknown as Array<FareBooking & { createdAt: Date }>;
+    const funding = await couponFundingFor(this.connection, bookings);
+    const refunded = await operatorRefundFareByBooking(this.connection, bookings.map((b) => b._id));
+    const fareOf = bookings.map((b) => ({
+      at: b.createdAt,
+      paise: operatorFareOf(
+        b,
+        funding.byBooking.get(b._id.toHexString()) ?? funding.fallback,
+        refunded.get(b._id.toHexString()) ?? 0,
+      ),
+    }));
+    const byDay = new Map<string, number>();
+    for (const f of fareOf) byDay.set(indiaDay(f.at), (byDay.get(indiaDay(f.at)) ?? 0) + f.paise);
+    return {
+      byDay,
+      total: (since) => fareOf.filter((f) => f.at >= since).reduce((sum, f) => sum + f.paise, 0),
+    };
   }
 
   async dashboard(operatorId: Types.ObjectId, now = new Date()): Promise<OperatorDashboardView> {
@@ -53,7 +218,7 @@ export class DashboardClientManageService {
 
     const [
       bookingsToday,
-      earnings7d,
+      fares,
       occ7d,
       upcomingTrips,
       activeBuses,
@@ -65,19 +230,7 @@ export class DashboardClientManageService {
       ratingAgg,
     ] = await Promise.all([
       this.col('bookings').countDocuments({ ...sold, createdAt: { $gte: today.from, $lt: now } }),
-      this.col('bookings')
-        .aggregate<{ paise: number }>([
-          { $match: { ...sold, createdAt: { $gte: week.from, $lt: now } } },
-          {
-            $group: {
-              _id: null,
-              paise: {
-                $sum: { $subtract: ['$baseFarePaise', { $ifNull: ['$commissionPaise', 0] }] },
-              },
-            },
-          },
-        ])
-        .toArray(),
+      this.fareByDay(operatorId, twoWeeksFrom, now),
       this.col('trips')
         .aggregate<{ booked: number; total: number }>([
           {
@@ -156,10 +309,10 @@ export class DashboardClientManageService {
       },
       {
         key: 'earnings7d',
-        label: 'Your earnings, 7 days',
-        value: earnings7d[0]?.paise ?? 0,
+        label: 'Your fare, 7 days',
+        value: fares.total(week.from),
         unit: 'paise',
-        note: 'Your fare after Abra commission, before refunds',
+        note: 'Bookings made in the last 7 days: your fare after Abra commission and refunds you pay. Paid in settlements (Earnings).',
         goTo: '/earnings',
       },
       {
@@ -196,7 +349,7 @@ export class DashboardClientManageService {
       },
       {
         key: 'driversOnDuty',
-        label: 'Drivers on duty',
+        label: 'Captains on duty',
         value: driversOnDuty,
         unit: 'count',
         note: 'Driving a trip that is running',
@@ -217,7 +370,7 @@ export class DashboardClientManageService {
     const attention = [
       {
         key: 'noDriver',
-        title: 'Trips in the next 48 hours without a driver',
+        title: 'Trips in the next 48 hours without a captain',
         count: unassigned,
         goTo: '/trips',
       },
@@ -229,7 +382,7 @@ export class DashboardClientManageService {
       },
       {
         key: 'reports',
-        title: 'Driver reports waiting for your review',
+        title: 'Captain reports waiting for your review',
         count: reportsWaiting,
         goTo: '/driver-reports',
       },
@@ -238,26 +391,17 @@ export class DashboardClientManageService {
 
     const [byDay, status, routes] = await Promise.all([
       this.col('bookings')
-        .aggregate<{ _id: string; bookings: number; earnings: number }>([
+        .aggregate<{ _id: string; bookings: number }>([
           { $match: { ...sold, createdAt: { $gte: twoWeeksFrom, $lt: now } } },
           {
             $group: {
               _id: { $dateToString: { date: '$createdAt', format: '%Y-%m-%d', timezone: TZ } },
               bookings: { $sum: 1 },
-              earnings: {
-                $sum: { $subtract: ['$baseFarePaise', { $ifNull: ['$commissionPaise', 0] }] },
-              },
             },
           },
         ])
         .toArray(),
-      this.col('bookings')
-        .aggregate<{ _id: string; count: number }>([
-          { $match: { operatorId, createdAt: { $gte: week.from, $lt: now } } },
-          { $group: { _id: '$status', count: { $sum: 1 } } },
-          { $sort: { count: -1 } },
-        ])
-        .toArray(),
+      bucketTotals(this.connection, { operatorId, createdAt: { $gte: week.from, $lt: now } }, now),
       this.col('trips')
         .aggregate<{ _id: string; booked: number; total: number; trips: number }>([
           {
@@ -288,14 +432,207 @@ export class DashboardClientManageService {
       bookingsByDay: fortnight.days.map((d) => ({ day: d, bookings: day.get(d)?.bookings ?? 0 })),
       earningsByDay: fortnight.days.map((d) => ({
         day: d,
-        earningsPaise: day.get(d)?.earnings ?? 0,
+        earningsPaise: fares.byDay.get(d) ?? 0,
       })),
-      bookingStatus: status.map((s) => ({ status: s._id, count: s.count })),
+      bookingStatus: statusRows(status.counts),
       occupancyByRoute: routes.map((r) => ({
         route: r._id || 'Unknown route',
         trips: r.trips,
         occupancyPercent: r.total > 0 ? Math.round((r.booked / r.total) * 100) : 0,
       })),
+    };
+  }
+
+  /**
+   * The rows behind every card, chart and pop-up of the portal dashboard, for one period. Read-only
+   * and always one operator (from the signed-in user). The portal applies the route, bus and seat
+   * type filters to these rows and adds them up, so a card, its chart and its pop-up agree.
+   */
+  async rows(operatorId: Types.ObjectId, period: ResolvedPeriod, now = new Date()): Promise<DashboardRowsView> {
+    const inPeriod = period.from ? { $gte: period.from, $lt: period.to } : { $lt: period.to };
+    const bookingMatch = { operatorId, status: { $in: [...SOLD_STATUSES] }, createdAt: inPeriod };
+    const in7d = new Date(now.getTime() + 7 * 86_400_000);
+
+    const [bookingCount, periodTrips, upcomingTrips, buses, crew, running, ratings] = await Promise.all([
+      this.col('bookings').countDocuments(bookingMatch),
+      this.col('trips')
+        .find(
+          { operatorId, departureAt: inPeriod, status: { $ne: 'CANCELLED' }, 'seatCounts.total': { $gt: 0 } },
+          { projection: TRIP_PROJECTION },
+        )
+        .sort({ departureAt: 1 })
+        .toArray() as unknown as Promise<TripDoc[]>,
+      this.col('trips')
+        .find({ operatorId, status: 'SCHEDULED', departureAt: { $gte: now, $lt: in7d } }, { projection: TRIP_PROJECTION })
+        .sort({ departureAt: 1 })
+        .toArray() as unknown as Promise<TripDoc[]>,
+      this.col('buses')
+        .find({ operatorId, ...notDeleted }, { projection: { registrationNumber: 1, name: 1, status: 1 } })
+        .sort({ registrationNumber: 1 })
+        .toArray(),
+      this.col('operator_crew')
+        .find({ operatorId, role: 'DRIVER', isDeleted: { $ne: true } }, { projection: { name: 1, status: 1 } })
+        .sort({ name: 1 })
+        .toArray(),
+      this.col('trips')
+        .find({ operatorId, status: { $in: [...RUNNING_TRIP_STATUSES] } }, { projection: { _id: 1, busId: 1, driverId: 1 } })
+        .toArray(),
+      this.col('booking_ratings')
+        .find({ operatorId, createdAt: inPeriod }, { projection: { tripId: 1, stars: 1, createdAt: 1 } })
+        .sort({ createdAt: 1 })
+        .toArray(),
+    ]);
+
+    const tooMany = bookingCount > DASHBOARD_MAX_BOOKINGS;
+    const bookings = tooMany
+      ? []
+      : ((await this.col('bookings')
+          .find(bookingMatch, {
+            projection: {
+              pnr: 1,
+              tripId: 1,
+              status: 1,
+              'passengers.status': 1,
+              createdAt: 1,
+              baseFarePaise: 1,
+              discountPaise: 1,
+              commissionPaise: 1,
+              couponCode: 1,
+            },
+          })
+          .sort({ createdAt: 1 })
+          .toArray()) as unknown as Array<
+          FareBooking & {
+            pnr?: string;
+            tripId?: Types.ObjectId;
+            status: string;
+            passengers?: Array<{ status?: string }>;
+            createdAt: Date;
+          }
+        >);
+
+    // the trips of the bookings and ratings (a booking made now may be for a trip next month)
+    const known = new Map<string, TripDoc>();
+    for (const t of [...periodTrips, ...upcomingTrips]) known.set(t._id.toHexString(), t);
+    const missing = [
+      ...new Set(
+        [...bookings.map((b) => b.tripId), ...ratings.map((r) => r.tripId as Types.ObjectId | undefined)]
+          .filter((id): id is Types.ObjectId => !!id && !known.has(String(id)))
+          .map(String),
+      ),
+    ].map((id) => new Types.ObjectId(id));
+    if (missing.length) {
+      const more = (await this.col('trips')
+        .find({ _id: { $in: missing }, operatorId }, { projection: TRIP_PROJECTION })
+        .toArray()) as unknown as TripDoc[];
+      for (const t of more) known.set(t._id.toHexString(), t);
+    }
+
+    const [funding, refunded, over, abraRefunds] = await Promise.all([
+      couponFundingFor(this.connection, bookings),
+      operatorRefundFareByBooking(this.connection, bookings.map((b) => b._id)),
+      overTrips(
+        this.connection,
+        [
+          ...new Set(
+            bookings.filter((b) => b.status === 'CONFIRMED' && b.tripId).map((b) => String(b.tripId)),
+          ),
+        ].map((id) => new Types.ObjectId(id)),
+        now,
+      ),
+      bookings.length
+        ? this.col('refunds')
+            .aggregate<{ _id: Types.ObjectId; paise: number }>([
+              { $match: { bookingId: { $in: bookings.map((b) => b._id) }, bearer: { $ne: 'OPERATOR' }, status: 'COMPLETED' } },
+              { $group: { _id: '$bookingId', paise: { $sum: '$amountPaise' } } },
+            ])
+            .toArray()
+        : Promise.resolve([] as Array<{ _id: Types.ObjectId; paise: number }>),
+    ]);
+    const abraRefunded = new Map(abraRefunds.map((r) => [String(r._id), r.paise ?? 0]));
+
+    const bookingRows: DashboardBookingRow[] = bookings.map((b) => {
+      const key = b._id.toHexString();
+      const trip = b.tripId ? known.get(String(b.tripId)) : undefined;
+      const tripRow = trip ? tripRowOf(trip) : null;
+      const passengers = b.passengers ?? [];
+      const bucket = bucketOf(
+        b.status,
+        passengers.map((p) => p.status),
+        b.tripId ? over.has(String(b.tripId)) : true,
+      );
+      const money = bookingMoneyOf(
+        { baseFarePaise: b.baseFarePaise ?? 0, discountPaise: b.discountPaise ?? 0, commissionPaise: b.commissionPaise ?? 0 },
+        funding.byBooking.get(key) ?? funding.fallback,
+        refunded.get(key) ?? 0,
+      );
+      return {
+        id: key,
+        pnr: b.pnr ?? '',
+        bookedAt: b.createdAt.toISOString(),
+        day: indiaDay(b.createdAt),
+        tripId: b.tripId ? String(b.tripId) : '',
+        tripCode: tripRow?.tripCode ?? '',
+        routeId: tripRow?.routeId ?? '',
+        route: tripRow?.route ?? 'Unknown route',
+        busId: tripRow?.busId ?? '',
+        busReg: tripRow?.busReg ?? '',
+        seatType: tripRow?.seatType ?? 'Unknown',
+        seats: passengers.length,
+        cancelledSeats: passengers.filter((p) => p.status === 'CANCELLED').length,
+        status: bucket,
+        statusLabel: bucketLabel(bucket),
+        ...money,
+        refundedByAbraPaise: abraRefunded.get(key) ?? 0,
+      };
+    });
+
+    const liveTrips = running.length
+      ? await this.col('live_tracking').distinct('tripId', {
+          tripId: { $in: running.map((t) => t._id) },
+          recordedAt: { $gte: new Date(now.getTime() - 5 * 60_000) },
+        })
+      : [];
+    const liveTripIds = new Set(liveTrips.map(String));
+    const liveBusIds = new Set(
+      running.filter((t) => liveTripIds.has(String(t._id)) && t.busId).map((t) => String(t.busId)),
+    );
+    const onDuty = new Set(running.map((t) => (t.driverId ? String(t.driverId) : '')).filter(Boolean));
+
+    return {
+      now: now.toISOString(),
+      today: indiaDay(now),
+      period: { key: period.key, fromDay: period.fromDay, toDay: period.toDay },
+      tooMany,
+      bookings: bookingRows,
+      trips: periodTrips.map(tripRowOf),
+      upcoming: upcomingTrips.map(tripRowOf),
+      buses: buses.map((b) => ({
+        id: String(b._id),
+        reg: String(b.registrationNumber ?? ''),
+        name: String(b.name ?? ''),
+        status: String(b.status ?? ''),
+        active: b.status === 'ACTIVE',
+        liveNow: liveBusIds.has(String(b._id)),
+      })),
+      captains: crew.map((c) => ({
+        id: String(c._id),
+        name: String(c.name ?? ''),
+        status: String(c.status ?? ''),
+        onDuty: onDuty.has(String(c._id)),
+      })),
+      ratings: ratings.map((r) => {
+        const trip = r.tripId ? known.get(String(r.tripId)) : undefined;
+        return {
+          id: String(r._id),
+          day: indiaDay(r.createdAt as Date),
+          tripId: r.tripId ? String(r.tripId) : '',
+          tripCode: trip ? tripRowOf(trip).tripCode : '',
+          routeId: trip?.routeId ? String(trip.routeId) : '',
+          busId: trip?.busId ? String(trip.busId) : '',
+          stars: Number(r.stars) || 0,
+        };
+      }),
     };
   }
 }

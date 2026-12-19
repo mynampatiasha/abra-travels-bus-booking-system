@@ -29,6 +29,7 @@ import { ALL_PERMISSIONS_WILDCARD } from '../rbac/permissions/permission-registr
 import { RoleRepository } from '../rbac/repositories/role.repository';
 import { TicketsCustomerService } from '../tickets/tickets_customer.service';
 import { UsersService } from '../users/services/users.service';
+import { WhatsAppApprovalSender } from '../whatsapp-approvals/approval_sender.service';
 import { NotificationDispatcher, type Recipient } from './services/notification-dispatcher.service';
 import { type DeliveryChannel } from './schemas/notification.schema';
 
@@ -74,6 +75,13 @@ export interface NoticeRule {
   body: EventText;
   /** The page or screen the notification opens. */
   goTo: EventText;
+  /**
+   * App and push only: the same news reaches these people as a message of its own, sent by
+   * another event (one `booking.*` event per booking).
+   */
+  appOnly?: boolean;
+  /** On WhatsApp these people get the SOS template with its Acknowledge button instead. */
+  approval?: 'SOS';
   /** Skip this notice for events where it does not apply. */
   when?: (payload: Record<string, unknown>) => boolean;
 }
@@ -148,11 +156,14 @@ export function renderText(text: EventText, payload: Record<string, unknown>): s
  * Small string values for the app to open the right screen: the ids the event carries, plus the
  * place to go. Never the whole payload.
  */
+/** Numbers people read, sent along so apps can put them in addresses in place of ids. */
+const READABLE_KEYS = new Set(['pnr', 'alertNumber', 'settlementRef', 'ticketRef', 'ticketNumber', 'tripCode', 'refundNo']);
+
 export function noticeData(payload: Record<string, unknown>, goTo: string): Record<string, string> {
   const data: Record<string, string> = { route: goTo };
   for (const [key, value] of Object.entries(payload)) {
-    if (/Id$/.test(key) && typeof value === 'string' && value.length <= 40) data[key] = value;
-    if (Object.keys(data).length >= 9) break;
+    if ((/Id$/.test(key) || READABLE_KEYS.has(key)) && typeof value === 'string' && value.length <= 40) data[key] = value;
+    if (Object.keys(data).length >= 12) break;
   }
   return data;
 }
@@ -193,6 +204,7 @@ export class EventRouter implements DomainEventHandler, OnModuleInit {
     private readonly tickets: TicketsCustomerService,
     /** What each customer wants to be told; without it everybody is told everything. */
     @Optional() private readonly preferences?: CustomerPreferenceService,
+    @Optional() private readonly approvalButtons?: WhatsAppApprovalSender,
   ) {}
 
   /** The events that have a rule; read when an event arrives, so late registrations count. */
@@ -265,6 +277,9 @@ export class EventRouter implements DomainEventHandler, OnModuleInit {
         if (!told.has(key)) told.set(key, { recipient, notice });
       }
     }
+    // A person who gets a message of their own for this event (WhatsApp, email) is not also sent
+    // the plain notice on those channels: they would read the same news twice
+    const coveredBy = await this.channelsCoveredByMessages(rule, payload);
     const topic = topicOfEvent(event.type);
     const wishes = topic && this.preferences
       ? await this.preferences.forUsers([...told.values()].map((item) => item.recipient.userId))
@@ -272,6 +287,11 @@ export class EventRouter implements DomainEventHandler, OnModuleInit {
     for (const { recipient, notice } of told.values()) {
       const goTo = renderText(notice.goTo, payload);
       const settings = wishes?.get(recipient.userId.toHexString());
+      const covered = new Set<DeliveryChannel>(coveredBy.get(recipient.userId.toHexString()));
+      if (notice.appOnly) {
+        covered.add('WHATSAPP');
+        covered.add('EMAIL');
+      }
       const off = new Set<DeliveryChannel>();
       if (topic && settings) {
         for (const [channel, delivery] of Object.entries(DELIVERY_OF) as Array<
@@ -279,6 +299,9 @@ export class EventRouter implements DomainEventHandler, OnModuleInit {
         >) {
           if (!isOn(settings, topic, channel)) off.add(delivery);
         }
+      }
+      if (notice.approval === 'SOS' && (await this.sendSosButtons(event, recipient))) {
+        covered.add('WHATSAPP');
       }
       const ok = await this.dispatcher.deliver(
         recipient,
@@ -289,7 +312,7 @@ export class EventRouter implements DomainEventHandler, OnModuleInit {
           body: renderText(notice.body, payload),
           data: noticeData(payload, goTo),
         },
-        { off },
+        { off, covered },
       );
       if (!ok) failures += 1;
     }
@@ -304,6 +327,59 @@ export class EventRouter implements DomainEventHandler, OnModuleInit {
 
     // Failed channels are retried with backoff; what already worked is not repeated
     if (failures > 0) throw new Error(`${failures} delivery(ies) failed for ${event.type}; will retry`);
+  }
+
+  private async sendSosButtons(event: DomainEventMessage, recipient: Recipient): Promise<boolean> {
+    if (!this.approvalButtons) return false;
+    const payload = event.payload;
+    const name = String(payload.raisedByName ?? '');
+    return this.approvalButtons.sendSos(
+      { userId: recipient.userId, phone: recipient.phone ?? undefined },
+      {
+        eventId: event.eventId,
+        sosId: String(payload.sosId ?? ''),
+        alertNumber: payload.alertNumber,
+        raisedBy: payload.raisedBy === 'DRIVER' ? `Driver ${name}` : name,
+        bus: payload.busRegistration,
+        route: payload.route,
+        location: payload.trackingUrl,
+      },
+    );
+  }
+
+  /** The channels on which a person is already reached by one of the event's own messages. */
+  private async channelsCoveredByMessages(
+    rule: EventRule,
+    payload: Record<string, unknown>,
+  ): Promise<Map<string, Set<DeliveryChannel>>> {
+    const covered = new Map<string, Set<DeliveryChannel>>();
+    const cover = (userId: string, channels: readonly DeliveryChannel[]) => {
+      const set = covered.get(userId) ?? new Set<DeliveryChannel>();
+      for (const channel of channels) set.add(channel);
+      covered.set(userId, set);
+    };
+    for (const message of rule.messages ?? []) {
+      if (message.when && !message.when(payload)) continue;
+      const field = message.contact.userField;
+      if (!field) continue;
+      // Only a channel that has somewhere to go counts: a booking without an email address must
+      // not take the account holder's email notice away. With neither in the event, the message
+      // uses the account's own number and address.
+      const phone = textOf(payload[message.contact.phoneField ?? '']);
+      const email = textOf(payload[message.contact.emailField ?? '']);
+      const fromAccount = !phone && !email;
+      const channels: DeliveryChannel[] = [];
+      if (message.channels.includes('WHATSAPP') && (phone || fromAccount)) channels.push('WHATSAPP');
+      if (message.channels.includes('EMAIL') && (email || fromAccount)) channels.push('EMAIL');
+      if (field === 'operatorId') {
+        const owners = await this.recipientsOf([{ kind: 'operator-owners' }], payload);
+        for (const owner of owners) cover(owner.userId.toHexString(), channels);
+      } else {
+        const id = textOf(payload[field]);
+        if (id) cover(id, channels);
+      }
+    }
+    return covered;
   }
 
   // ----- live -----
@@ -332,33 +408,40 @@ export class EventRouter implements DomainEventHandler, OnModuleInit {
    * Sends one message rule; returns how many sends failed. A channel that is off counts as done,
    * and a WhatsApp failure does not count when the SMS that replaced it went out.
    */
-  private async sendMessages(rule: MessageRule, event: DomainEventMessage): Promise<number> {
+  private async sendMessages(
+    rule: MessageRule,
+    event: DomainEventMessage,
+    ownersResolved = false,
+  ): Promise<number> {
     const payload = event.payload;
     const contact = rule.contact;
-    const name = textOf(payload[contact.nameField]) || 'Customer';
     const userId = contact.userField ? textOf(payload[contact.userField]) : '';
     const bookingId = contact.bookingField ? textOf(payload[contact.bookingField]) : '';
-    // The greeting uses the contact's name even when the payload has none
-    const filled = wordsOf(rule, { ...payload, contactName: name });
+    let name = textOf(payload[contact.nameField]);
     let phone = textOf(payload[contact.phoneField ?? '']);
     let email = textOf(payload[contact.emailField ?? '']);
 
     if (!phone && !email) {
       if (contact.userField === 'operatorId') {
-        const operator = textOf(payload.operatorId);
-        if (operator && Types.ObjectId.isValid(operator)) {
-          try {
-            const role = await this.roles.findByKey('operator-owner');
-            if (role) {
-              const owners = await this.users.findActiveByRoleIds([role._id], { operatorId: new Types.ObjectId(operator) });
-              if (owners.length > 0) {
-                phone = owners[0]?.phone ?? '';
-                email = owners[0]?.email ?? '';
-              }
-            }
-          } catch {
-            // ignore lookup error
+        // Every owner of the company is told, each on their own number and address
+        if (!ownersResolved) {
+          const owners = await this.recipientsOf([{ kind: 'operator-owners' }], payload);
+          let failures = 0;
+          for (const owner of owners) {
+            failures += await this.sendMessages(
+              rule,
+              {
+                ...event,
+                payload: {
+                  ...payload,
+                  [contact.phoneField ?? 'operatorPhone']: owner.phone ?? '',
+                  [contact.emailField ?? 'operatorEmail']: owner.email ?? '',
+                },
+              },
+              true,
+            );
           }
+          return failures;
         }
       } else if (userId && Types.ObjectId.isValid(userId)) {
         try {
@@ -366,12 +449,16 @@ export class EventRouter implements DomainEventHandler, OnModuleInit {
           if (userDoc) {
             if (userDoc.phone) phone = userDoc.phone;
             if (userDoc.email) email = userDoc.email;
+            if (!name && userDoc.name) name = userDoc.name;
           }
         } catch {
           // ignore lookup error
         }
       }
     }
+    name = name || (contact.userField === 'operatorId' ? 'there' : 'Customer');
+    // The greeting uses the contact's name even when the payload has none
+    const filled = wordsOf(rule, { ...payload, contactName: name });
 
     const variables: Record<string, string> = {};
     for (const [key, value] of Object.entries(payload)) {

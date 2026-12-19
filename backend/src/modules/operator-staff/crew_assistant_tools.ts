@@ -46,8 +46,8 @@ export class CrewAssistantTools implements OnModuleInit {
           drivers,
           summary:
             drivers.length === 0
-              ? 'You have no active drivers.'
-              : `You have ${page.total} active driver${page.total === 1 ? '' : 's'}: ${drivers.map((d) => d.name).join(', ')}.`,
+              ? 'You have no active captains.'
+              : `You have ${page.total} active captain${page.total === 1 ? '' : 's'}: ${drivers.map((d) => d.name).join(', ')}.`,
         };
       },
     });

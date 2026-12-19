@@ -42,7 +42,7 @@ export class SafetyAssistantTools implements OnModuleInit {
         const driver = actor.userType === 'DRIVER';
         const steps = driver
           ? [
-              `In danger or an accident: press the red round SOS button (bottom right of the driver app, during a trip) now, then call ${police}.`,
+              `In danger or an accident: press the red round SOS button (bottom right of the captain app, during a trip) now, then call ${police}.`,
               `Someone hurt: call ${ambulance} for an ambulance.`,
               'Stop the bus only where it is safe, and keep the doors closed if a person outside is a threat.',
               'Tell your operator as soon as you can.',
@@ -58,7 +58,7 @@ export class SafetyAssistantTools implements OnModuleInit {
             ];
         return {
           sosButton: driver
-            ? 'red round SOS button, bottom right of the driver app during a trip'
+            ? 'red round SOS button, bottom right of the captain app during a trip'
             : sosOn
               ? 'hold SOS for 3 seconds'
               : 'switched off',

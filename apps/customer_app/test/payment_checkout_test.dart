@@ -98,35 +98,26 @@ void main() {
       expect(callback.body, <String, Object?>{'gatewayPaymentId': 'pay_1', 'signature': 'sig_1'});
     });
 
-    test('closing the pay screen tells the backend and shows a cancelled payment', () async {
-      final built = build(
-        checkout: _FakeCheckout(const RazorpayClosed()),
-        extra: <String, FakeResponse>{'POST payments/p1/failed': FakeResponse.ok(<String, Object?>{})},
-      );
+    test('closing the pay screen shows a cancelled payment and keeps the booking', () async {
+      final built = build(checkout: _FakeCheckout(const RazorpayClosed()));
       final result = await pay(built.repository);
       expect(result.outcome, PaymentOutcome.failed);
       expect(result.failureCode, 'CANCELLED');
       expect(result.reference, 'order_1');
-      final sent = built.adapter.requests.last;
-      expect(sent.path, 'payments/p1/failed');
-      expect(sent.body, <String, Object?>{'reason': 'CANCELLED'});
+      expect(built.adapter.requests.map((r) => r.path), isNot(contains('payments/p1/failed')));
     });
 
-    test('a declined payment is a failure with its reason, even when telling the backend fails', () async {
+    test('a declined payment is a failure with its reason', () async {
       final built = build(checkout: _FakeCheckout(const RazorpayFailed('BAD_REQUEST_ERROR')));
       final result = await pay(built.repository);
       expect(result.outcome, PaymentOutcome.failed);
       expect(result.failureCode, 'BAD_REQUEST_ERROR');
     });
 
-    test('a pay screen that cannot open fails cleanly, and the backend gives the seats back', () async {
-      final built = build(
-        checkout: _FakeCheckout(const RazorpayFailed('CHECKOUT_NOT_AVAILABLE')),
-        extra: <String, FakeResponse>{'POST payments/p1/failed': FakeResponse.ok(<String, Object?>{})},
-      );
+    test('a pay screen that cannot open fails cleanly', () async {
+      final built = build(checkout: _FakeCheckout(const RazorpayFailed('CHECKOUT_NOT_AVAILABLE')));
       final result = await pay(built.repository);
       expect(result.failureCode, 'CHECKOUT_NOT_AVAILABLE');
-      expect(built.adapter.requests.last.path, 'payments/p1/failed');
     });
 
     test('money taken but the seats lost is a timeout, so the screen says the refund is coming', () async {

@@ -14,6 +14,17 @@ export class OnboardingAuditor {
     private readonly permissions: EffectivePermissionsService,
   ) {}
 
+  /** An entry for a change the public website made: there is no signed-in person or role. */
+  async recordFromWebsite(
+    input: Parameters<OnboardingAuditor['record']>[0],
+    session: ClientSession,
+  ): Promise<void> {
+    await this.audit.record(
+      { ...input, actorRoleKeys: ['WEBSITE_FORM'], reason: 'Website partner form' },
+      session,
+    );
+  }
+
   async record(
     input: {
       actor: AuthenticatedUserActor;

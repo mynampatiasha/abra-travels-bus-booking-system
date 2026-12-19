@@ -5,6 +5,7 @@ import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
+import '../../shell/admin_refresh_provider.dart';
 import 'content_api.dart';
 
 /// Help content and contact: the contact details, the FAQs and the policy
@@ -97,10 +98,12 @@ Widget _card({required Widget child}) => Container(
   child: child,
 );
 
-void _say(BuildContext context, String message) {
-  ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(message)));
+void _say(
+  BuildContext context,
+  String message, {
+  required AbraToastKind kind,
+}) {
+  AbraToast.show(context, kind, message);
 }
 
 /// Loads something when the tab opens and shows loading, a failure with
@@ -124,7 +127,12 @@ class _LoaderState<T> extends State<_Loader<T>> {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AdminPageRefreshHook(
+    onRefresh: _reload,
+    child: _refreshable(context),
+  );
+
+  Widget _refreshable(BuildContext context) {
     return FutureBuilder<T>(
       future: _future,
       builder: (context, snapshot) {
@@ -164,8 +172,17 @@ class _ContactTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _Loader<ContentContact>(
     load: api.contact,
-    builder: (context, contact, _) =>
-        _ContactForm(api: api, contact: contact, canEdit: canEdit),
+    builder: (context, contact, _) => FollowsServer(
+      data: <String>[
+        contact.phone,
+        contact.email,
+        contact.address,
+        contact.hours,
+        contact.whatsapp,
+        contact.emergency,
+      ].join('|'),
+      child: _ContactForm(api: api, contact: contact, canEdit: canEdit),
+    ),
   );
 }
 
@@ -222,7 +239,7 @@ class _ContactFormState extends State<_ContactForm> {
           emergency: _emergency.text,
         ),
       );
-      if (mounted) _say(context, 'Contact details saved.');
+      if (mounted) _say(context, 'Contact details saved.', kind: AbraToastKind.success);
     } on ContentApiError catch (error) {
       if (mounted) setState(() => _error = error.message);
     } finally {
@@ -344,15 +361,20 @@ class _FaqTabState extends State<_FaqTab> {
     try {
       await widget.api.deleteFaq(faq.id);
       if (!mounted) return;
-      _say(context, 'Question deleted.');
+      _say(context, 'Question deleted.', kind: AbraToastKind.success);
       _reload();
     } on ContentApiError catch (error) {
-      if (mounted) _say(context, error.message);
+      if (mounted) _say(context, error.message, kind: AbraToastKind.error);
     }
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AdminPageRefreshHook(
+    onRefresh: _reload,
+    child: _refreshable(context),
+  );
+
+  Widget _refreshable(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -808,10 +830,10 @@ class _EnquiriesTabState extends State<_EnquiriesTab> {
     if (text == null || !mounted) return;
     try {
       await widget.api.updateEnquiry(enquiry.id, status: status, note: text);
-      if (mounted) _say(context, 'Enquiry ${enquiry.enquiryNo} saved.');
+      if (mounted) _say(context, 'Enquiry ${enquiry.enquiryNo} saved.', kind: AbraToastKind.success);
       reload();
     } on ContentApiError catch (error) {
-      if (mounted) _say(context, error.message);
+      if (mounted) _say(context, error.message, kind: AbraToastKind.error);
     }
   }
 

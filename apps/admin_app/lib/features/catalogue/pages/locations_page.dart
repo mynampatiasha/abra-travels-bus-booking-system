@@ -66,6 +66,7 @@ class LocationsPage extends ConsumerWidget {
           ? const ServerImport('locations', AdminStrings.impsWhatPlaces)
           : null,
       filters: <FilterSpec>[
+        const SearchFilter('query', AdminStrings.listSearch),
         if (canListCities)
           const RefFilter(
             'cityId',

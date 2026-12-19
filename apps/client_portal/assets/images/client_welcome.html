@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Abra Travels – Client Portal welcome</title>
+<title>Abra Travels – Partner Portal welcome</title>
 <style>
 :root{--bg1:#0A2A66;--bg2:#071A3F;--blue:#1677C8;--sky:#36BDF5;--muted:#A9BEE0;--line:rgba(255,255,255,.14)}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -96,21 +96,82 @@ body:after{display:none}
 @media(max-width:600px){.body{display:none}.tag{font-size:15px;margin-top:6px}ul{margin-top:16px;gap:10px}li{font-size:14px}.actions{margin-top:22px}}
 @media(max-width:360px){.btn{padding:12px 20px;font-size:14px}.card{padding:20px 14px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.tile{animation:none}}
+/* opening screen */
+html:has(body.light),body.light{background:linear-gradient(135deg,#eaf6ff 0%,#f7fbff 45%,#dcecff 100%) fixed;color:#0A2A66}
+body.light{overflow-x:hidden}
+body.light:after{display:none}
+#welcome{margin:auto;width:100%;display:flex;justify-content:center;font-family:Roboto,"Segoe UI",Arial,sans-serif;color:#0A2A66}
+:where(#welcome) *{margin:0;padding:0;box-sizing:border-box}
+#welcome h1{font-family:inherit;color:#0A2A66}
+#welcome .blob{position:fixed;border-radius:50%;filter:blur(50px);opacity:.55;z-index:0;animation:nw-float 14s ease-in-out infinite alternate}
+#welcome .b1{width:340px;height:340px;left:-90px;top:-90px;background:#7fd3fb}
+#welcome .b2{width:380px;height:380px;right:-120px;bottom:-130px;background:#5b9bea;animation-delay:-5s}
+#welcome .b3{width:200px;height:200px;right:18%;top:-80px;background:#ffd98a;animation-delay:-9s}
+@keyframes nw-float{to{transform:translate(40px,30px) scale(1.12)}}
+#welcome .card{position:relative;z-index:1;width:100%;max-width:430px;display:grid;gap:16px;
+  grid-template-areas:"brand" "map" "text";background:rgba(255,255,255,.88);border:1px solid #fff;border-radius:30px;padding:20px;
+  box-shadow:0 30px 70px -20px rgba(10,42,102,.35);animation:nw-up .7s ease-out both}
+@keyframes nw-up{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+#welcome .brand{grid-area:brand;text-align:center}
+#welcome .arrows{display:block;position:relative;width:60px;height:60px;margin:0 auto}
+#welcome .arrows img{position:absolute;inset:0;width:60px;height:60px;animation:nw-flow 3.2s ease-in-out infinite alternate both}
+@keyframes nw-flow{from{transform:translate(calc(var(--x) * -.5),calc(var(--y) * -.5))}to{transform:translate(var(--x),var(--y))}}
+#welcome .brand b{display:block;font-size:22px;font-weight:800;letter-spacing:2px;margin-top:4px}
+#welcome .brand small{display:inline-block;margin-top:5px;font-size:11px;font-weight:700;letter-spacing:.18em;text-transform:uppercase;
+  color:#fff;background:linear-gradient(90deg,#1677C8,#36BDF5);padding:4px 14px;border-radius:99px}
+#welcome .map{grid-area:map;position:relative;border-radius:22px;padding:4px;
+  background:linear-gradient(135deg,#0A2A66,#1677C8,#36BDF5,#0A2A66);background-size:300% 300%;animation:nw-ring 8s linear infinite;
+  box-shadow:0 18px 36px -14px rgba(22,119,200,.65)}
+@keyframes nw-ring{50%{background-position:100% 100%}}
+#welcome .map canvas{display:block;width:100%;height:auto;aspect-ratio:4/3;border-radius:18px}
+#welcome .text{grid-area:text;display:flex;flex-direction:column;align-items:center;text-align:center}
+#welcome h1{font-size:25px;font-weight:800;line-height:1.25;letter-spacing:-.01em}
+#welcome h1 em{display:block;font-style:normal;background:linear-gradient(90deg,#1677C8,#36BDF5,#1677C8);background-size:200% auto;
+  -webkit-background-clip:text;background-clip:text;color:transparent;animation:nw-sheen 5s linear infinite}
+@keyframes nw-sheen{to{background-position:200% center}}
+#welcome .pills{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px}
+#welcome .pills span{font-size:12.5px;font-weight:700;color:#0A2A66;background:#fff;border:1px solid #cfe4f7;border-radius:99px;padding:6px 13px;
+  box-shadow:0 4px 10px -4px rgba(10,42,102,.25);animation:nw-up .6s ease-out both}
+#welcome .pills span:nth-child(2){animation-delay:.15s}
+#welcome .pills span:nth-child(3){animation-delay:.3s}
+#welcome .pills span:nth-child(4){animation-delay:.45s}
+#welcome .actions{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin-top:20px}
+#welcome button{font-family:inherit;cursor:pointer;height:42px;border-radius:99px;font-size:14.5px;font-weight:700;transition:transform .2s,box-shadow .2s}
+#welcome button:hover{transform:translateY(-2px)}
+#welcome button:focus-visible{outline:3px solid #36BDF5;outline-offset:2px}
+#welcome .signin{position:relative;overflow:hidden;display:flex;align-items:center;gap:12px;padding:0 10px 0 28px;border:0;color:#fff;
+  background:linear-gradient(100deg,#0A2A66,#1677C8 60%,#22A7E0);box-shadow:0 12px 24px -8px rgba(22,119,200,.75)}
+#welcome .signin i{font-style:normal;width:26px;height:26px;border-radius:50%;background:#fff;color:#0A2A66;display:grid;place-items:center;animation:nw-nudge 2.4s ease-in-out infinite alternate}
+@keyframes nw-nudge{to{transform:translateX(5px)}}
+#welcome .signin:after{content:"";position:absolute;top:0;bottom:0;width:50px;left:-70px;background:linear-gradient(100deg,transparent,rgba(255,255,255,.5),transparent);animation:nw-shine 3.5s ease-in-out infinite}
+@keyframes nw-shine{0%,55%{left:-70px}100%{left:115%}}
+#welcome .tourb{padding:0 26px;background:#fff;color:#0A2A66;border:2px solid #1677C8}
+#welcome .help{margin-top:18px;font-size:12.5px;color:#475569}
+#welcome .help b{color:#0A2A66}
+@media(min-width:860px){#welcome .card{max-width:1080px;grid-template-columns:1.15fr 1fr;grid-template-areas:"map brand" "map text";grid-template-rows:1fr auto;column-gap:36px;padding:24px 36px 24px 24px}
+#welcome .brand{align-self:end}
+#welcome .text{align-self:start;padding-bottom:12px}
+#welcome .map{align-self:center}
+#welcome h1{font-size:27px}}
 </style>
 </head>
-<body>
+<body class="light">
 <main class="page">
-  <section class="hero" id="welcome">
-    <div class="left">
-      <div class="mark"><img class="logo" alt="Abra Travels"><svg width="30" height="12" viewBox="0 0 30 12" aria-hidden="true"><circle cx="5" cy="6" r="4" fill="#36BDF5"/><path d="M9 6h12" stroke="#36BDF5" stroke-width="2" stroke-dasharray="3 3"/><circle cx="25" cy="6" r="4" fill="none" stroke="#36BDF5" stroke-width="2"/></svg>Abra Travels<em>Client Portal</em></div>
-      <h1>Run your fleet,<br>routes and<br>payouts.</h1>
-      <p>Onboard your fleet, set routes and fares, dispatch trips, manage crew and track payouts from one portal.</p>
-      <div class="actions"><button class="btn go" id="tourBtn">Show tour</button><button class="btn out" id="signBtn">Sign in</button></div>
+  <section id="welcome">
+    <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
+    <div class="card">
+      <header class="brand"><span class="arrows"><img src="arrow0.png" alt="" style="--x:7.0%;--y:2.1%;animation-delay:0s"><img src="arrow1.png" alt="" style="--x:4.9%;--y:-4.9%;animation-delay:0.18s"><img src="arrow2.png" alt="" style="--x:1.1%;--y:7.0%;animation-delay:0.36s"><img src="arrow3.png" alt="" style="--x:4.9%;--y:-4.9%;animation-delay:0.54s"><img src="arrow4.png" alt="" style="--x:-4.9%;--y:4.9%;animation-delay:0s"><img src="arrow5.png" alt="" style="--x:-4.9%;--y:4.9%;animation-delay:0.18s"><img src="arrow6.png" alt="" style="--x:-1.1%;--y:-7.0%;animation-delay:0.36s"><img src="arrow7.png" alt="" style="--x:-7.0%;--y:-2.1%;animation-delay:0.54s"></span><b>ABRA TRAVELS</b><small>Partner Portal</small></header>
+      <div class="map"><canvas id="map" width="1280" height="960" aria-label="Buses moving on a map"></canvas></div>
+      <div class="text">
+        <h1>Run your fleet,<br>routes and trips.<em>Track your payouts.</em></h1>
+        <div class="pills"><span>Fleet</span><span>Trips</span><span>Crew</span><span>Payouts</span></div>
+        <div class="actions"><button class="signin" id="signBtn">Sign in <i>&rarr;</i></button><button class="tourb" id="tourBtn">Take a tour</button></div>
+        <p class="help"><b>Need help signing in?</b> Contact Abra Travels support</p>
+      </div>
     </div>
-    <div class="route" id="route" role="list" aria-label="What is inside"></div>
   </section>
   <div class="tour" id="tour" hidden>
-  <header class="brand"><div class="mark"><img class="logo" alt="Abra Travels"><svg width="30" height="12" viewBox="0 0 30 12" aria-hidden="true"><circle cx="5" cy="6" r="4" fill="#36BDF5"/><path d="M9 6h12" stroke="#36BDF5" stroke-width="2" stroke-dasharray="3 3"/><circle cx="25" cy="6" r="4" fill="none" stroke="#36BDF5" stroke-width="2"/></svg>Abra Travels<em>Client Portal</em></div></header>
+  <header class="brand"><div class="mark"><img class="logo" alt="Abra Travels"><svg width="30" height="12" viewBox="0 0 30 12" aria-hidden="true"><circle cx="5" cy="6" r="4" fill="#36BDF5"/><path d="M9 6h12" stroke="#36BDF5" stroke-width="2" stroke-dasharray="3 3"/><circle cx="25" cy="6" r="4" fill="none" stroke="#36BDF5" stroke-width="2"/></svg>Abra Travels<em>Partner Portal</em></div></header>
   <nav class="stepper" id="stepper" aria-label="Tour steps"></nav>
   <div class="of" id="of" role="status" aria-live="polite"></div>
   <section class="card">
@@ -128,7 +189,7 @@ body:after{display:none}
 </main>
 <div id="toast"></div>
 <script>
-const APP="client",STEPS=[{"chip": "KYC & Verification", "title": "Operator Onboarding & Compliance", "tag": "Complete registration in minutes", "body": "Submit operator trade licenses, tax identifiers, and fleet operating certificates directly through our streamlined verification portal.", "features": ["Automated document validation", "Instant compliance checklist review", "Dedicated corporate account manager"], "gif": "client_slide1_kyc.gif"}, {"chip": "Fleet & Routes", "title": "Add Buses, Routes and Fares", "tag": "Set up your fleet in minutes", "body": "Register buses, define seat layouts, set peak tariffs, and assign recurring route schedules across all regional corridors.", "features": ["Visual 2x2 and 2x1 sleeper seat map builder", "Dynamic seasonal & surge pricing controls", "Multi-city corridor scheduling"], "gif": "client_slide2_fleet.gif"}, {"chip": "Dispatch & Trips", "title": "Live Operations & Trip Dispatch", "tag": "Full control over every journey", "body": "Monitor daily departures, track bus delays, reassign backup vehicles, and manage cancellations with one unified operations dashboard.", "features": ["Live fleet telematics & GPS tracker", "Instant passenger SMS delay broadcasting", "Automatic replacement bus dispatch"], "gif": "client_slide3_trips.gif"}, {"chip": "Crew & Roster", "title": "Driver & Crew Allocation", "tag": "Intelligent shift management", "body": "Assign certified primary and co-drivers to long-haul trips while monitoring duty hours, rest breaks, and compliance logs.", "features": ["Driver license & permit expiry tracking", "Rest period fatigue compliance engine", "Performance & on-time rating metrics"], "gif": "client_slide4_crew.gif"}, {"chip": "Earnings & Payouts", "title": "Transparent Revenue & Instant Payouts", "tag": "Track your bottom line in real time", "body": "Access granular financial breakdowns, daily gross ticketing revenue, commission deductions, and automated bank settlements.", "features": ["Direct bank account T+1 payout cycles", "Downloadable GST-compliant tax invoices", "Occupancy & revenue per kilometer analytics"], "gif": "client_slide5_earnings.gif"}];
+const APP="client",STEPS=[{"chip": "KYC & Verification", "title": "Partner Onboarding & Compliance", "tag": "Complete registration in minutes", "body": "Submit partner trade licenses, tax identifiers, and fleet operating certificates directly through our streamlined verification portal.", "features": ["Automated document validation", "Instant compliance checklist review", "Dedicated corporate account manager"], "gif": "client_slide1_kyc.gif"}, {"chip": "Fleet & Routes", "title": "Add Buses, Routes and Fares", "tag": "Set up your fleet in minutes", "body": "Register buses, define seat layouts, set peak tariffs, and assign recurring route schedules across all regional corridors.", "features": ["Visual 2x2 and 2x1 sleeper seat map builder", "Dynamic seasonal & surge pricing controls", "Multi-city corridor scheduling"], "gif": "client_slide2_fleet.gif"}, {"chip": "Dispatch & Trips", "title": "Live Operations & Trip Dispatch", "tag": "Full control over every journey", "body": "Monitor daily departures, track bus delays, reassign backup vehicles, and manage cancellations with one unified operations dashboard.", "features": ["Live fleet telematics & GPS tracker", "Instant passenger SMS delay broadcasting", "Automatic replacement bus dispatch"], "gif": "client_slide3_trips.gif"}, {"chip": "Crew & Roster", "title": "Captain & Crew Allocation", "tag": "Intelligent shift management", "body": "Assign certified primary and co-captains to long-haul trips while monitoring duty hours, rest breaks, and compliance logs.", "features": ["Driving licence & permit expiry tracking", "Rest period fatigue compliance engine", "Performance & on-time rating metrics"], "gif": "client_slide4_crew.gif"}, {"chip": "Earnings & Payouts", "title": "Transparent Revenue & Instant Payouts", "tag": "Track your bottom line in real time", "body": "Access granular financial breakdowns, daily gross ticketing revenue, commission deductions, and automated bank settlements.", "features": ["Direct bank account T+1 payout cycles", "Downloadable GST-compliant tax invoices", "Occupancy & revenue per kilometer analytics"], "gif": "client_slide5_earnings.gif"}];
 let i=0;const $=s=>document.getElementById(s);
 function toast(m){const t=$("toast");t.textContent=m;t.classList.add("on");setTimeout(()=>t.classList.remove("on"),1800)}
 /* Bridge to Flutter: JS channel (Android/iOS WebView) -> postMessage (web iframe) -> toast (plain browser) */
@@ -161,11 +222,9 @@ function fill(){const s=STEPS[i];
 function go(n){i=n;stepper();const t=$("text");
   if(matchMedia("(prefers-reduced-motion:reduce)").matches){fill();return}
   t.classList.add("swap");setTimeout(()=>{fill();t.classList.remove("swap")},150)}
-function show(v){$("welcome").hidden=v!=="welcome";$("tour").hidden=v!=="tour";scrollTo(0,0)}
+function show(v){document.body.classList.toggle("light",v==="welcome");$("welcome").hidden=v!=="welcome";$("tour").hidden=v!=="tour";scrollTo(0,0)}
 $("signBtn").onclick=()=>send("signin");
 function openTour(n){i=n;stepper();fill();show("tour")}
-STEPS.forEach((s,n)=>{const b=document.createElement("button"),ic=document.createElement("i"),w=document.createElement("div"),tt=document.createElement("b"),sp=document.createElement("span");
-  b.className="stop";b.setAttribute("role","listitem");ic.textContent=n+1;tt.textContent=s.chip;sp.textContent=s.tag;w.append(tt,sp);b.append(ic,w);b.onclick=()=>openTour(n);$("route").appendChild(b)});
 $("tourBtn").onclick=()=>openTour(0);
 $("back").onclick=()=>i>0?go(i-1):show("welcome");
 $("next").onclick=()=>i<STEPS.length-1?go(i+1):send("signin");
@@ -175,5 +234,6 @@ document.querySelectorAll(".mark").forEach(m=>{const im=m.querySelector(".logo")
   im.onload=()=>m.classList.add("has");im.onerror=()=>{k++;if(k<C.length)im.src=C[k]};im.src=C[0]});
 stepper();fill();
 </script>
+<script id="nw-map-script" src="welcome_map.js"></script>
 </body>
 </html>

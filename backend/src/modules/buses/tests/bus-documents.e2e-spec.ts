@@ -288,7 +288,7 @@ describe('Bus documents e2e (abra_supply_test)', () => {
       .set(...auth(operatorA))
       .send({ defaultDriverId: conductorCrewId });
     expect(wrong.status).toBe(400);
-    expect(errorMessageOf(wrong)).toMatch(/not a driver/);
+    expect(errorMessageOf(wrong)).toMatch(/not a captain/);
     const ok = await client(context)
       .patch(`${API}/client/buses/${busId}`)
       .set(...auth(operatorA))

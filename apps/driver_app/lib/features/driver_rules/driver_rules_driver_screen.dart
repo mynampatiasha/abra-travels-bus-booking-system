@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_ui/shared_ui.dart';
@@ -8,6 +11,7 @@ import '../../app/providers.dart';
 import '../../core/l10n/driver_strings.dart';
 import '../../routing/driver_routes.dart';
 import '../driver_core/driver_core_driver_screen.dart';
+import 'checklist_photo_picker.dart';
 import 'driver_api_helpers.dart';
 
 /// One checklist as the server sends it: `GET /driver/trips/:id/checklist` or `/end-checklist`.
@@ -127,9 +131,40 @@ mixin _ChecklistAnswers<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     return value != null && bad != null && value.toLowerCase() == bad.toLowerCase();
   }
 
+  /// Asks Take photo / Choose from gallery or files, then attaches what the
+  /// driver gives. Only the capture differs; the upload is the same for both.
   Future<void> attach(String key) async {
+    final source = await choosePhotoSource(context);
+    if (source == null || !mounted) return;
+    final l10n = AbraLocalizations.of(context);
     try {
-      final files = await ref.read(proofPickerProvider)();
+      final List<PlatformFile> files;
+      if (source == PhotoSource.camera) {
+        final shot = await takeCheckedPhoto(context, ref.read(cameraCaptureProvider));
+        files = shot == null ? const <PlatformFile>[] : <PlatformFile>[shot];
+      } else {
+        files = await ref.read(proofPickerProvider)();
+      }
+      await _uploadAndAttach(key, files);
+    } on CameraUnavailableException catch (e) {
+      if (!mounted) return;
+      setState(() => error = l10n.text(e.denied ? DriverStrings.cameraDenied : DriverStrings.cameraUnavailable));
+      if (e.denied) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+          content: Text(l10n.text(DriverStrings.cameraDenied)),
+          action: SnackBarAction(
+            label: l10n.text(DriverStrings.openAppSettings),
+            onPressed: () => unawaited(Geolocator.openAppSettings()),
+          ),
+        ));
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = plainError(l10n, e));
+    }
+  }
+
+  Future<void> _uploadAndAttach(String key, List<PlatformFile> files) async {
+    try {
       if (files.isEmpty) return;
       final ids = <String>[];
       for (final file in files) {

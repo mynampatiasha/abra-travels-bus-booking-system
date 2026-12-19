@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_network/shared_network.dart';
 
+import 'support/dashboard_fixtures.dart';
 import 'support/test_portal.dart';
 
 const _owner = Persona(
@@ -38,6 +39,7 @@ FakeBackend withDashboard() {
     'bookingStatus': <Object?>[<String, Object?>{'status': 'CONFIRMED', 'count': 6}, <String, Object?>{'status': 'CANCELLED', 'count': 1}],
     'occupancyByRoute': <Object?>[<String, Object?>{'route': 'Vijayawada to Guntur', 'trips': 4, 'occupancyPercent': 64}],
   });
+  backend.overrides['GET client/dashboard/rows'] = (_) => FakeResponse.ok(st6002Rows());
   backend.overrides['GET client/commission'] = (_) => FakeResponse.ok(<String, Object?>{
     'rules': <Object?>[<String, Object?>{'id': 'r1', 'scope': 'OPERATOR', 'targetName': 'Krishna Coaches', 'commission': '8%', 'effectiveFrom': '2026-10-01T00:00:00.000Z'}],
     'default': <String, Object?>{'commission': '10%'},
@@ -53,14 +55,15 @@ FakeBackend withDashboard() {
 }
 
 void main() {
-  testWidgets('dashboard: every number card comes from GET client/dashboard; attention items show', (tester) async {
+  testWidgets('dashboard: the cards come from GET client/dashboard/rows; attention items show', (tester) async {
     final app = TestPortal.signedIn(withDashboard());
     await app.pump(tester, size: const Size(1600, 1400));
     await open(tester, PortalRoutes.dashboard);
-    expect(find.text('7'), findsWidgets);
-    expect(find.text('₹12,345'), findsOneWidget);
-    expect(find.text('64%'), findsOneWidget);
-    expect(find.text('12'), findsWidgets);
+    String card(String key) => tester.widget<Text>(find.byKey(ValueKey('card-value-$key'))).data!;
+    expect(card('bookings'), '1');
+    expect(card('fare'), '₹1,600');
+    expect(card('occupancy'), '1.2%');
+    expect(card('rating'), '–');
     expect(find.textContaining('Trips in the next 48 hours without a driver: 2'), findsOneWidget);
     expect(find.text('Not connected yet'), findsNothing);
   });

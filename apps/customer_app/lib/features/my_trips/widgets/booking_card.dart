@@ -15,14 +15,23 @@ import '../models/trip_models.dart';
 /// alone): Confirmed (green), Completed (navy), Cancelled (red) and Refund
 /// processing (amber).
 class BookingStatusBadge extends StatelessWidget {
-  const BookingStatusBadge({required this.booking, super.key});
+  const BookingStatusBadge({
+    required this.booking,
+    this.cancelledPart = false,
+    super.key,
+  });
 
   final Booking booking;
+
+  /// The badge of the cancelled seats of a booking whose other seats stand
+  /// (the card in the Cancelled list): Cancelled, Refund processing or Refunded.
+  final bool cancelledPart;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AbraLocalizations.of(context);
-    final (String key, AbraStatusTone tone) = switch (booking.status) {
+    final status = cancelledPart ? BookingStatus.cancelled : booking.status;
+    final (String key, AbraStatusTone tone) = switch (status) {
       BookingStatus.confirmed => (
         CustomerStrings.statusConfirmed,
         AbraStatusTone.success,
@@ -44,17 +53,51 @@ class BookingStatusBadge extends StatelessWidget {
 
 /// One booking in a My trips list: date and status, route, times, seats and
 /// the amount. The whole card opens the booking.
+///
+/// A booking with some seats cancelled shows twice: in Upcoming or Completed
+/// with the seats that stand and what the customer paid less the refund, and
+/// in Cancelled ([cancelledPart]) with only the cancelled seats and the
+/// refund.
 class BookingCard extends StatelessWidget {
   const BookingCard({
     required this.booking,
     required this.now,
     required this.onTap,
+    this.cancelledPart = false,
     super.key,
   });
 
   final Booking booking;
   final DateTime now;
   final VoidCallback onTap;
+  final bool cancelledPart;
+
+  /// The seats this card is about, and the amount it shows.
+  static ({List<String> seats, int amountPaise}) shownFor(
+    Booking booking, {
+    required bool cancelledPart,
+  }) {
+    final all = booking.ticket.seatIds;
+    final cancelled = booking.cancelledSeatIds;
+    final refundPaise = booking.refund != null && !booking.refund!.failed
+        ? booking.refund!.amountPaise
+        : 0;
+    final whole = booking.status == BookingStatus.cancelled || cancelled.isEmpty;
+    if (whole) {
+      return (seats: all, amountPaise: booking.ticket.paidPaise);
+    }
+    if (cancelledPart) {
+      return (
+        seats: <String>[for (final id in all) if (cancelled.contains(id)) id],
+        amountPaise: refundPaise,
+      );
+    }
+    final paid = booking.ticket.paidPaise - refundPaise;
+    return (
+      seats: <String>[for (final id in all) if (!cancelled.contains(id)) id],
+      amountPaise: paid < 0 ? 0 : paid,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -69,9 +112,10 @@ class BookingCard extends StatelessWidget {
     final dateText = date == null
         ? ticket.travelDate
         : formatShortDate(l10n, TravelDates.asLocalDate(date));
+    final shown = shownFor(booking, cancelledPart: cancelledPart);
     final seats = l10n.text(CustomerStrings.tripsCardSeats, <String, Object?>{
-      'count': booking.ticket.passengers.length,
-      'seats': booking.ticket.seatIds.join(', '),
+      'count': shown.seats.length,
+      'seats': shown.seats.join(', '),
     });
     final times = l10n.text(CustomerStrings.tripsCardTimes, <String, Object?>{
       'departure': text.time(ticket.departureAt, ticket.timezone),
@@ -98,7 +142,10 @@ class BookingCard extends StatelessWidget {
                     : dateText,
                 style: textTheme.bodySmall,
               ),
-              BookingStatusBadge(booking: booking),
+              BookingStatusBadge(
+                booking: booking,
+                cancelledPart: cancelledPart,
+              ),
             ],
           ),
           const SizedBox(height: AbraSpacing.sm),
@@ -125,7 +172,7 @@ class BookingCard extends StatelessWidget {
               Text(
                 formatRupees(
                   l10n,
-                  ticket.paidPaise,
+                  shown.amountPaise,
                   currencyCode: ticket.currency,
                 ),
                 style: textTheme.titleSmall?.copyWith(

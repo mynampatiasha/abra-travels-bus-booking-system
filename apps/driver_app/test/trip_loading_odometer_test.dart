@@ -91,6 +91,38 @@ void main() {
     });
   });
 
+  group('an ended trip leaves the home screen', () {
+    Map<String, Object?> trip(String code, String status) => <String, Object?>{
+      'id': code,
+      'tripCode': code,
+      'status': status,
+      'departureAt': '2030-01-05T12:00:00.000Z',
+    };
+
+    Future<void> home(WidgetTester tester, List<Object?> trips) async {
+      await tester.pumpWidget(_app((_, _) async => FakeResponse.ok(trips), const DriverHomeScreen()));
+      await _settle(tester);
+    }
+
+    testWidgets('with only ended and cancelled trips it says there is no trip', (tester) async {
+      await home(tester, <Object?>[trip('TRP-1', 'ARRIVED'), trip('TRP-2', 'CANCELLED')]);
+      expect(find.text('TRP-1'), findsNothing);
+      expect(find.text('TRP-2'), findsNothing);
+      expect(find.byIcon(Icons.directions_bus_outlined), findsOneWidget);
+    });
+
+    testWidgets('the next scheduled trip takes its place', (tester) async {
+      await home(tester, <Object?>[trip('TRP-1', 'ARRIVED'), trip('TRP-3', 'SCHEDULED')]);
+      expect(find.text('TRP-1'), findsNothing);
+      expect(find.text('TRP-3'), findsOneWidget);
+    });
+
+    testWidgets('a running trip is shown', (tester) async {
+      await home(tester, <Object?>[trip('TRP-1', 'ARRIVED'), trip('TRP-4', 'IN_TRANSIT')]);
+      expect(find.text('TRP-4'), findsOneWidget);
+    });
+  });
+
   group('the odometer is asked once', () {
     Map<String, Object?> item(String id, String label, String type) => <String, Object?>{
       'id': id,

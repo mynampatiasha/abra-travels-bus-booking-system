@@ -1,17 +1,20 @@
+import { textFor } from '../lib/text';
 import { Icon } from './icon';
-import { buildTripBookingUrl } from '../lib/booking-app-links';
+import { buildTripBookingUrl, hasBookingApp } from '../lib/booking-app-links';
 import { formatIndiaTime } from '../lib/format-india-time';
 import type { TripSummaryView } from '../lib/types';
 
 interface RouteScheduleSummaryProps {
   trips: TripSummaryView[];
+  locale?: string;
 }
 
-export function RouteScheduleSummary({ trips }: RouteScheduleSummaryProps) {
+export function RouteScheduleSummary({ trips, locale = 'en' }: RouteScheduleSummaryProps) {
+  const tx = textFor(locale);
   if (!trips || trips.length === 0) {
     return (
       <div className="c">
-        <p className="m">No buses scheduled yet.</p>
+        <p className="m">{tx('No buses scheduled yet.')}</p>
       </div>
     );
   }
@@ -39,23 +42,25 @@ export function RouteScheduleSummary({ trips }: RouteScheduleSummaryProps) {
             <div>
               <b>{formatTime(t.departureAt)}</b> → <b>{formatTime(t.arrivalAt)}</b>
               <div className="sm m">
-                {hours} h · {t.seats?.available ?? 0} seats left
+                {hours} h · {t.seats?.available ?? 0} {tx('seats left')}
               </div>
             </div>
 
             <div>
               <span className="pr">₹{fareRs}</span>
-              <div className="sm m">per seat</div>
+              <div className="sm m">{tx('per seat')}</div>
             </div>
 
-            <a
-              href={bookingUrl}
-              className="cta"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Book in app
-            </a>
+            {hasBookingApp() && (
+              <a
+                href={bookingUrl}
+                className="cta"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {tx('Book in app')}
+              </a>
+            )}
           </div>
         );
       })}

@@ -6,7 +6,12 @@ import { formatIndiaDayTime } from '../../common/format/india-time';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
 import { TransactionRunner } from '../../database/transaction-runner.service';
 import { OutboxService } from '../../events/outbox.service';
-import { recordTripEvent, type TripWebhookEvent } from '../partner-webhooks/trip_webhook_events';
+import {
+  recordBoardingMessages,
+  recordTripEvent,
+  recordTripStartedMessages,
+  type TripWebhookEvent,
+} from '../partner-webhooks/trip_webhook_events';
 import { BOOKING_MODEL, type BookingRow } from '../bookings/bookings_customer.service';
 import { CheckInCoreService } from '../check-in/check_in_core.service';
 import { ProofFilesService } from '../files/files_core.service';
@@ -94,7 +99,18 @@ export class TripOperationsCoreService {
     const prevStatus = trip.status;
     trip.status = 'BOARDING';
     trip.boardingStartedAt = now;
-    await trip.save();
+    if (this.transactions && this.outbox) {
+      const outbox = this.outbox;
+      // The status and each booking's "boarding started" message are written together
+      await this.transactions.run(async (session) => {
+        await this.trips
+          .updateOne({ _id: trip._id }, { $set: { status: 'BOARDING', boardingStartedAt: now } }, { session })
+          .exec();
+        await recordBoardingMessages(outbox, this.trips.db, trip._id, session);
+      });
+    } else {
+      await trip.save();
+    }
 
     if (this.auditedChanges) {
       void this.auditedChanges
@@ -187,6 +203,10 @@ export class TripOperationsCoreService {
     const actor = this.actorOf(driverOrActor);
     const trip = await this.assertDriverAssignedTrip(tripId, driverId);
 
+    // Already on the road: a second tap must not tell every passenger again
+    if (trip.status === 'IN_TRANSIT') {
+      return trip as any;
+    }
     if (trip.status === 'SCHEDULED') {
       throw new ApiException('VALIDATION_FAILED', 'Trip must be in boarding before it can depart.');
     }
@@ -203,11 +223,44 @@ export class TripOperationsCoreService {
 
     const now = new Date();
     const prevStatus = trip.status;
+    const alreadyDeparted = Boolean(trip.departedAt);
     trip.status = 'IN_TRANSIT';
     if (!trip.departedAt) {
       trip.departedAt = now;
     }
-    await trip.save();
+    if (this.transactions && this.outbox) {
+      const outbox = this.outbox;
+      // The status, the partners' "departed" event and each booking's "bus has started" message
+      // are written together
+      await this.transactions.run(async (session) => {
+        await this.trips
+          .updateOne(
+            { _id: trip._id },
+            { $set: { status: 'IN_TRANSIT', departedAt: trip.departedAt } },
+            { session },
+          )
+          .exec();
+        if (!alreadyDeparted) {
+          await recordTripEvent(
+            outbox,
+            this.trips.db,
+            'trip.departed',
+            trip._id,
+            {
+              operatorId: trip.operatorId?.toHexString(),
+              busRegistration: trip.bus?.registrationNumber ?? 'Bus',
+              route: trip.route ?? '',
+              status: 'DEPARTED',
+              departedAt: (trip.departedAt ?? now).toISOString(),
+            },
+            session,
+          );
+        }
+        await recordTripStartedMessages(outbox, this.trips.db, trip._id, session);
+      });
+    } else {
+      await trip.save();
+    }
 
     if (this.auditedChanges) {
       void this.auditedChanges

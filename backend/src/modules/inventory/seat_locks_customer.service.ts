@@ -84,6 +84,34 @@ export interface SeatView {
   status: SeatMapStatus;
   farePaise: number;
   pricePaise?: number;
+  /**
+   * Where the operator's seat layout of this trip puts the seat, and what it is there. Only when
+   * the trip has a layout that names every seat; `row` and `column` above stay the derived places
+   * the women-only rule is worked out on.
+   */
+  layout?: SeatLayoutPlace;
+  /** A booked seat whose passenger is a woman (the seat the women-only rule starts from). */
+  bookedByWoman?: boolean;
+}
+
+/** A seat as the operator drew it in Seat layouts. */
+export interface SeatLayoutPlace {
+  deck: 'LOWER' | 'UPPER';
+  row: number;
+  column: number;
+  /** SEAT or SLEEPER, as the layout says. */
+  type: string;
+  /** Marked "L" (ladies) in the layout. Shown to the customer; the booking does not check it. */
+  reservedForLadies: boolean;
+}
+
+/** The shape of the operator's layout, for drawing. */
+export interface SeatLayoutShape {
+  decks: number;
+  /** Columns of each deck, counting empty places. */
+  columns: { LOWER: number; UPPER: number };
+  /** Columns that are the walkway (an aisle in every row, no seat in any). */
+  aisleColumns: { LOWER: number[]; UPPER: number[] };
 }
 
 export interface SeatMapView {
@@ -92,6 +120,66 @@ export interface SeatMapView {
   /** The aisle runs between this column and the next. */
   aisleAfterColumn: number;
   seats: SeatView[];
+  /** Present when every seat carries `layout`. */
+  layout?: SeatLayoutShape;
+  /** The operator's rating from customers' trip ratings: average to one decimal (null when none) and count. */
+  operatorRating?: { average: number | null; count: number };
+}
+
+interface StoredLayout {
+  decks?: number;
+  map?: string[];
+  upperDeckMap?: string[];
+  seats?: Array<{ seatNumber: string; deck?: number; row: number; col: number; type?: string; isLadies?: boolean }>;
+}
+
+/** The walkway columns of one deck's map: "_" in some row and a seat in none ("." is an empty place). */
+export function aisleColumnsOf(map: readonly string[] | undefined): { columns: number; aisles: number[] } {
+  const rows = map ?? [];
+  const columns = rows.reduce((max, row) => Math.max(max, row.length), 0);
+  const aisles: number[] = [];
+  for (let c = 0; c < columns; c++) {
+    const chars = rows.map((row) => row[c] ?? '.');
+    if (chars.some((ch) => ch === '_') && chars.every((ch) => ch === '_' || ch === '.')) aisles.push(c);
+  }
+  return { columns, aisles };
+}
+
+/**
+ * The places of [seats] in the operator's [layout], by seat number. Null unless the layout names
+ * every seat, so a map is never half from the layout and half derived.
+ */
+export function layoutPlaces(
+  layout: StoredLayout | null | undefined,
+  seats: readonly { id: string }[],
+): { places: Map<string, SeatLayoutPlace>; shape: SeatLayoutShape } | null {
+  const items = layout?.seats ?? [];
+  if (items.length === 0 || seats.length === 0) return null;
+  const byNumber = new Map(items.map((item) => [item.seatNumber, item]));
+  if (seats.some((seat) => !byNumber.has(seat.id))) return null;
+  const places = new Map<string, SeatLayoutPlace>();
+  for (const seat of seats) {
+    const item = byNumber.get(seat.id)!;
+    places.set(seat.id, {
+      deck: item.deck === 2 ? 'UPPER' : 'LOWER',
+      row: item.row,
+      column: item.col,
+      type: (item.type ?? 'SEAT').toUpperCase(),
+      reservedForLadies: item.isLadies === true,
+    });
+  }
+  const lower = aisleColumnsOf(layout?.map);
+  const upper = aisleColumnsOf(layout?.upperDeckMap);
+  const widest = (deck: 'LOWER' | 'UPPER') =>
+    [...places.values()].filter((p) => p.deck === deck).reduce((max, p) => Math.max(max, p.column + 1), 0);
+  return {
+    places,
+    shape: {
+      decks: [...places.values()].some((p) => p.deck === 'UPPER') ? 2 : 1,
+      columns: { LOWER: Math.max(lower.columns, widest('LOWER')), UPPER: Math.max(upper.columns, widest('UPPER')) },
+      aisleColumns: { LOWER: lower.aisles, UPPER: upper.aisles },
+    },
+  };
 }
 
 export interface SeatLockView {
@@ -109,6 +197,7 @@ interface TripRow {
   operatorId?: Types.ObjectId;
   routeId?: Types.ObjectId;
   bus?: { berthType?: string; busTypeKey?: string };
+  seatLayoutVersionId?: Types.ObjectId;
   boardingPoints?: Array<{ pointId: Types.ObjectId }>;
   droppingPoints?: Array<{ pointId: Types.ObjectId }>;
 }
@@ -174,6 +263,55 @@ export function placeSeats(seats: readonly SeatRow[], berthType: string | undefi
       pricePaise: seat.pricePaise,
     };
   });
+}
+
+/**
+ * Seats kept for women: the seat beside (same deck, same row, same side of the aisle) a seat
+ * booked for a female passenger. A booking still waiting for payment counts while its hold runs.
+ */
+export async function ladiesOnlySeats(
+  connection: Connection,
+  tripId: Types.ObjectId,
+  seats: readonly SeatView[],
+  /** Already read with [womenSeatIds]; read here when not given. */
+  womenSeats?: ReadonlySet<string>,
+): Promise<Set<string>> {
+  const women = womenSeats ?? (await womenSeatIds(connection, tripId));
+  const place = (seat: SeatView, column: number) => `${seat.deck}:${seat.row}:${column}`;
+  const at = new Map(seats.map((seat) => [place(seat, seat.column), seat.id]));
+  // Columns pair up either side of the aisle: 0 with 1, 2 with 3
+  return new Set(
+    seats
+      .filter((seat) => {
+        const beside = at.get(place(seat, seat.column ^ 1));
+        return beside !== undefined && women.has(beside);
+      })
+      .map((seat) => seat.id),
+  );
+}
+
+/** The seats of a trip booked for a female passenger. A booking still waiting for payment counts while its hold runs. */
+export async function womenSeatIds(connection: Connection, tripId: Types.ObjectId): Promise<Set<string>> {
+  const bookings = await connection
+    .collection<{ passengers?: Array<{ seatId: string; gender?: string; status?: string }> }>('bookings')
+    .find(
+      {
+        tripId,
+        $or: [
+          { status: { $in: ['CONFIRMED', 'PARTIALLY_CANCELLED'] } },
+          { status: 'PAYMENT_PENDING', holdExpiresAt: { $gt: new Date() } },
+        ],
+      },
+      { projection: { passengers: 1 } },
+    )
+    .toArray();
+  return new Set(
+    bookings.flatMap((booking) =>
+      (booking.passengers ?? [])
+        .filter((p) => p.gender === 'FEMALE' && p.status !== 'CANCELLED')
+        .map((p) => p.seatId),
+    ),
+  );
 }
 
 @Injectable()
@@ -258,15 +396,61 @@ export class SeatLocksService implements OnModuleDestroy {
       routeId: trip.routeId?.toHexString(),
       busTypeKey: trip.bus?.busTypeKey,
     });
+    const placed = placeSeats(rows, berthType);
+    // The women-only seats are worked out exactly as the booking checks them (bookings_customer.service)
+    const women = await womenSeatIds(this.connection, tripId);
+    const ladies = await ladiesOnlySeats(this.connection, tripId, placed, women);
+    const layout = trip.seatLayoutVersionId
+      ? layoutPlaces(
+          await this.connection
+            .collection<StoredLayout>('seat_layouts')
+            .findOne({ _id: trip.seatLayoutVersionId }, { projection: { decks: 1, map: 1, upperDeckMap: 1, seats: 1 } }),
+          placed,
+        )
+      : null;
     return {
       tripId: tripId.toHexString(),
       berthType,
       aisleAfterColumn: 1,
-      seats: placeSeats(rows, berthType).map((seat) => {
+      seats: placed.map((seat) => {
         const fare = shownSeatFare(rate, seat.farePaise).farePaise;
-        return { ...seat, farePaise: fare, pricePaise: fare };
+        const status: SeatMapStatus = seat.status === 'AVAILABLE' && ladies.has(seat.id) ? 'LADIES_ONLY' : seat.status;
+        const place = layout?.places.get(seat.id);
+        return {
+          ...seat,
+          status,
+          farePaise: fare,
+          pricePaise: fare,
+          ...(place ? { layout: place } : {}),
+          ...(status === 'BOOKED' && women.has(seat.id) ? { bookedByWoman: true } : {}),
+        };
       }),
+      ...(layout ? { layout: layout.shape } : {}),
+      ...(trip.operatorId ? { operatorRating: await this.operatorRating(trip.operatorId) } : {}),
     };
+  }
+
+  private readonly ratingCache = new Map<string, { at: number; rating: { average: number | null; count: number } }>();
+
+  /**
+   * The operator's customer rating, as the operator's Ratings page works it out: every trip rating
+   * of the operator, average rounded to one decimal. Kept for a minute (the map is read every 30 s).
+   */
+  private async operatorRating(operatorId: Types.ObjectId): Promise<{ average: number | null; count: number }> {
+    const key = operatorId.toHexString();
+    const cached = this.ratingCache.get(key);
+    if (cached && Date.now() - cached.at < 60_000) return cached.rating;
+    const [row] = await this.connection
+      .collection('booking_ratings')
+      .aggregate<{ total: number; count: number }>([
+        { $match: { operatorId } },
+        { $group: { _id: null, total: { $sum: '$stars' }, count: { $sum: 1 } } },
+      ])
+      .toArray();
+    const count = row?.count ?? 0;
+    const rating = { average: count > 0 ? Math.round(((row?.total ?? 0) / count) * 10) / 10 : null, count };
+    this.ratingCache.set(key, { at: Date.now(), rating });
+    return rating;
   }
 
   // ----- the hold -----

@@ -155,8 +155,8 @@ void main() {
         for (final button in [
           'Change',
           'New rule',
-          'Export CSV',
-          'Clear',
+          'Export Excel',
+          '✕ Clear',
           'Table',
           'List',
         ]) {
@@ -194,7 +194,7 @@ void main() {
       await openCommission(tester, withCommission(accounts));
       expect(find.text('CR-1'), findsOneWidget);
       expect(find.byTooltip('View'), findsNWidgets(3));
-      expect(find.text('Export CSV'), findsOneWidget);
+      expect(find.text('Export Excel'), findsOneWidget);
       for (final hidden in [
         'New rule',
         'Change',

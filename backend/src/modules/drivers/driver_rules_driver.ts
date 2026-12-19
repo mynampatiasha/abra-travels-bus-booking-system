@@ -15,7 +15,7 @@ export class DriverRulesDriverController {
 
   private assertDriver(actor: AuthenticatedUserActor): void {
     if (actor.userType !== 'DRIVER') {
-      throw new ApiException('PERMISSION_DENIED', 'Only assigned drivers can access this endpoint.');
+      throw new ApiException('PERMISSION_DENIED', 'Only assigned captains can access this endpoint.');
     }
   }
 

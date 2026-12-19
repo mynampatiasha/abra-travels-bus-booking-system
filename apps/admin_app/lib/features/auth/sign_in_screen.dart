@@ -72,8 +72,15 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     });
     if (_emailError != null || _passwordError != null) return;
     await _controller.signIn(email, _password.text);
+    if (!mounted) return;
+    // Lets the browser offer to save the password, so this must happen while
+    // the field still holds it. A refused sign-in is not offered.
+    final result = ref.read(signInControllerProvider);
+    if (result.failure == null && result.messageKey == null) {
+      TextInput.finishAutofillContext();
+    }
     // The password leaves the field once it has been sent.
-    if (mounted) _password.clear();
+    _password.clear();
   }
 
   Future<void> _submitCode() async {
