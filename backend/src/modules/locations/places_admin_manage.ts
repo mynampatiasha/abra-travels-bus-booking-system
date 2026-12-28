@@ -226,6 +226,10 @@ export const placeRequestSchema = new Schema<PlaceRequest>(
     name: { type: String, required: true, trim: true, maxlength: 120 },
     address: { type: String, required: true, trim: true, maxlength: 300 },
     landmark: { type: String, trim: true, maxlength: 160 },
+    location: {
+      type: { type: String, enum: ['Point'] },
+      coordinates: { type: [Number], default: undefined },
+    },
     status: { type: String, enum: PLACE_REQUEST_STATUSES, required: true, default: 'PENDING' },
     reason: { type: String, trim: true, maxlength: 500 },
     requestedBy: { type: Schema.Types.ObjectId, required: true },

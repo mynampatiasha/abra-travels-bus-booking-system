@@ -13,7 +13,8 @@ import { TransactionRunner } from '../../database/transaction-runner.service';
 import { MessageSenderService } from '../messages/messages_admin_manage.service';
 import { AUTH_SESSION_MODEL, type AuthSession } from '../sessions/schemas/auth-session.schema';
 import { SessionsService } from '../sessions/services/sessions.service';
-import { USER_MODEL, type User } from '../users/schemas/user.schema';
+import { assertIdentityFreeForRestore, identityTakenMessage } from '../users/identity-rules';
+import { identityHoldingStatusFilter, USER_MODEL, type User } from '../users/schemas/user.schema';
 import { UsersService } from '../users/services/users.service';
 import { RoleRepository } from '../rbac/repositories/role.repository';
 import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
@@ -345,9 +346,14 @@ export class StaffClientManageService {
     }
 
     const email = input.email.trim().toLowerCase();
-    const existing = await this.userModel.findOne({ email }).lean().exec();
+    // Only another operator account (not deleted) blocks the email: the same person may also be
+    // a customer, driver or admin staff with it
+    const existing = await this.userModel
+      .findOne({ email, userType: 'OPERATOR_STAFF', ...identityHoldingStatusFilter() })
+      .lean()
+      .exec();
     if (existing) {
-      throw new ApiException('ALREADY_REGISTERED', `A user with email ${email} already exists`);
+      throw new ApiException('ALREADY_REGISTERED', identityTakenMessage('email', 'OPERATOR_STAFF'));
     }
 
     const role = await this.grantableRole(input.role, operatorId);
@@ -358,46 +364,53 @@ export class StaffClientManageService {
     const actorId = new Types.ObjectId(actor.userId);
     const opObjectId = new Types.ObjectId(operatorId);
 
-    const created = await this.transactions.run(async (session) => {
-      const [user] = await this.userModel.create(
-        [
-          {
-            name: input.name.trim(),
-            email,
-            userType: 'OPERATOR_STAFF',
-            operatorId: opObjectId,
-            roleIds: [role._id],
-            dataScope: { type: 'OWN_OPERATOR', operatorIds: [opObjectId] },
-            status: 'INVITED',
-            permissionVersion: 1,
-            mfa: { enabled: false, recoveryCodeHashes: [] },
-            preferredLanguage: 'en',
-          },
-        ],
-        { session },
-      );
-      if (!user) {
-        throw new ApiException('INTERNAL_ERROR', 'Failed to create portal user document');
-      }
+    let created: Awaited<ReturnType<typeof this.userModel.create>>[number];
+    try {
+      created = await this.transactions.run(async (session) => {
+        const [user] = await this.userModel.create(
+          [
+            {
+              name: input.name.trim(),
+              email,
+              userType: 'OPERATOR_STAFF',
+              operatorId: opObjectId,
+              roleIds: [role._id],
+              dataScope: { type: 'OWN_OPERATOR', operatorIds: [opObjectId] },
+              status: 'INVITED',
+              permissionVersion: 1,
+              mfa: { enabled: false, recoveryCodeHashes: [] },
+              preferredLanguage: 'en',
+            },
+          ],
+          { session },
+        );
+        if (!user) {
+          throw new ApiException('INTERNAL_ERROR', 'Failed to create portal user document');
+        }
 
-      await this.invitationModel.create(
-        [
-          {
-            userId: user._id,
-            email,
-            name: input.name.trim(),
-            roleKey: role.key,
-            tokenHash,
-            expiresAt,
-            status: 'PENDING',
-            invitedBy: actorId,
-          },
-        ],
-        { session },
-      );
+        await this.invitationModel.create(
+          [
+            {
+              userId: user._id,
+              email,
+              name: input.name.trim(),
+              roleKey: role.key,
+              tokenHash,
+              expiresAt,
+              status: 'PENDING',
+              invitedBy: actorId,
+            },
+          ],
+          { session },
+        );
 
-      return user;
-    });
+        return user;
+      });
+    } catch (error) {
+      // Two invitations for the same email at once: the unique index decides
+      if ((error as { code?: number }).code !== 11000) throw error;
+      throw new ApiException('ALREADY_REGISTERED', identityTakenMessage('email', 'OPERATOR_STAFF'));
+    }
 
     const inviteUrl = `${this.clientBaseUrl}/#/accept-invite?token=${token}`;
 
@@ -597,6 +610,10 @@ export class StaffClientManageService {
       before: { status: user.status },
       describe: (record) => ({ status: record.status }),
       apply: async (session) => {
+        // A deleted account comes back only if its email and phone are still free for operators
+        if (user.status === 'DEACTIVATED') {
+          await assertIdentityFreeForRestore(this.userModel, user, session);
+        }
         const res = await this.userModel
           .findByIdAndUpdate(
             user._id,

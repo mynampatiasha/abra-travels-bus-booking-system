@@ -559,7 +559,11 @@ class _OverviewTab extends StatelessWidget {
         ),
         _Line(
           l10n.text(AdminStrings.opdOwner),
-          _ownerText(owner['name']) ?? l10n.text(AdminStrings.opNoOwnerYet),
+          _ownerText(owner['name']) ??
+              (_ownerText(owner['phone']) == null &&
+                      _ownerText(owner['email']) == null
+                  ? l10n.text(AdminStrings.opNoOwnerYet)
+                  : 'Name not added'),
         ),
         _Line(l10n.text(AdminStrings.opdEmail), _ownerText(owner['email']) ?? '—'),
         _Line(l10n.text(AdminStrings.opdPhone), _ownerText(owner['phone']) ?? '—'),

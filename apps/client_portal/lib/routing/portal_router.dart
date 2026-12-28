@@ -33,6 +33,7 @@ import '../features/welcome/portal_welcome_screen.dart';
 import '../shell/portal_shell.dart';
 import 'portal_route_guard.dart';
 import 'portal_routes.dart';
+import '../features/dashboard/portal_dashboard_scope.dart';
 
 final portalRouterProvider = Provider<GoRouter>((ref) {
   final accessChanges = _ChangeSignal();
@@ -148,7 +149,11 @@ final portalRouterProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: PortalRoutes.buses,
-            builder: (context, state) => const BusesClientManageScreen(initialTab: 0),
+            builder: (context, state) => BusesClientManageScreen(
+              initialTab: 0, 
+              key: ValueKey<PortalDashboardScope?>(PortalDashboardScope.of(state.uri)),
+              scope: PortalDashboardScope.of(state.uri),
+            ),
           ),
           GoRoute(
             path: PortalRoutes.seatLayouts,
@@ -156,7 +161,11 @@ final portalRouterProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: PortalRoutes.crew,
-            builder: (context, state) => const CrewClientManageScreen(),
+            builder: (context, state) => CrewClientManageScreen(
+              
+              key: ValueKey<PortalDashboardScope?>(PortalDashboardScope.of(state.uri)),
+              scope: PortalDashboardScope.of(state.uri),
+            ),
           ),
           GoRoute(
             path: PortalRoutes.driverReports,
@@ -180,14 +189,21 @@ final portalRouterProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: PortalRoutes.trips,
-            builder: (context, state) => const ClientTripsScreen(),
+            builder: (context, state) => ClientTripsScreen(
+              
+              key: ValueKey<PortalDashboardScope?>(PortalDashboardScope.of(state.uri)),
+              scope: PortalDashboardScope.of(state.uri),
+            ),
           ),
           GoRoute(
             path: PortalRoutes.bookings,
             builder: (context, state) => ClientBookingsScreen(
               // A new record to open needs a new screen, also from this page.
-              key: ValueKey<String?>(state.uri.queryParameters['open']),
+              key: ValueKey<(String?, PortalDashboardScope?)>(
+                (state.uri.queryParameters['open'], PortalDashboardScope.of(state.uri)),
+              ),
               initialOpenId: state.uri.queryParameters['open'],
+              scope: PortalDashboardScope.of(state.uri),
             ),
           ),
           GoRoute(
@@ -200,13 +216,24 @@ final portalRouterProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: PortalRoutes.ratings,
-            builder: (context, state) => const ClientRatingsScreen(),
+            builder: (context, state) => ClientRatingsScreen(
+              initialOpenId: state.uri.queryParameters['open'],
+              initialMaxStars: int.tryParse(state.uri.queryParameters['maxStars'] ?? ''),
+              initialFollowUpStatus: state.uri.queryParameters['followUpStatus'],
+              key: ValueKey<String>(
+                '${PortalDashboardScope.of(state.uri)}|${state.uri.queryParameters['maxStars'] ?? ''}|${state.uri.queryParameters['followUpStatus'] ?? ''}',
+              ),
+              scope: PortalDashboardScope.of(state.uri),
+            ),
           ),
           GoRoute(
             path: PortalRoutes.earnings,
             builder: (context, state) => ClientEarningsScreen(
-              key: ValueKey<String?>(state.uri.queryParameters['open']),
+              key: ValueKey<(String?, PortalDashboardScope?)>(
+                (state.uri.queryParameters['open'], PortalDashboardScope.of(state.uri)),
+              ),
               initialOpenId: state.uri.queryParameters['open'],
+              scope: PortalDashboardScope.of(state.uri),
             ),
           ),
           GoRoute(
@@ -215,7 +242,11 @@ final portalRouterProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: PortalRoutes.liveTracking,
-            builder: (context, state) => const ClientLiveTrackingScreen(),
+            builder: (context, state) => ClientLiveTrackingScreen(
+              
+              key: ValueKey<PortalDashboardScope?>(PortalDashboardScope.of(state.uri)),
+              scope: PortalDashboardScope.of(state.uri),
+            ),
           ),
           GoRoute(
             path: PortalRoutes.notifications,

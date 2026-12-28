@@ -60,6 +60,11 @@ export class BusListQueryDto extends createZodDto(
       .enum(['true', 'false'])
       .optional()
       .transform((val) => (val ? val === 'true' : undefined)),
+    /** Buses with a document that ends in the next 14 days. */
+    papersExpiring: z
+      .enum(['true', 'false'])
+      .optional()
+      .transform((val) => (val ? val === 'true' : undefined)),
     ...pagingShape,
   }),
 ) {}

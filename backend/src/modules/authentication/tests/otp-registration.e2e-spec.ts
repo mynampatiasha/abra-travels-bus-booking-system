@@ -205,14 +205,30 @@ describe('Authentication e2e: OTP, registration, guard, /me', () => {
     });
 
     it('refuses OTP-only sign-in for staff accounts', async () => {
-      const { phone } = await seedPasswordUser(context, { userType: 'STAFF' });
+      const staff = await seedPasswordUser(context, { userType: 'STAFF' });
+      const { phone } = staff;
       const caller = client(context);
-      await caller.post('/api/v1/auth/otp/send').send({ phone }).expect(200);
+      await caller.post('/api/v1/auth/otp/send').set('X-Abra-App', 'admin').send({ phone }).expect(200);
       const response = await caller
         .post('/api/v1/auth/otp/verify')
+        .set('X-Abra-App', 'admin')
         .send({ phone, code: lastOtp(context, phone) });
       expect(response.status).toBe(403);
       expect(errorCodeOf(response)).toBe('PERMISSION_DENIED');
+    });
+
+    it('a staff phone in the customer app signs in to a separate customer account', async () => {
+      const staff = await seedPasswordUser(context, { userType: 'STAFF' });
+      const caller = client(context);
+      await caller.post('/api/v1/auth/otp/send').send({ phone: staff.phone }).expect(200);
+      const response = await caller
+        .post('/api/v1/auth/otp/verify')
+        .set('X-Abra-App', 'customer')
+        .send({ phone: staff.phone, code: lastOtp(context, staff.phone) })
+        .expect(200);
+      const user = (response.body as { data: { user: { id: string; userType: string } } }).data.user;
+      expect(user.userType).toBe('CUSTOMER');
+      expect(user.id).not.toBe(staff.id);
     });
   });
 

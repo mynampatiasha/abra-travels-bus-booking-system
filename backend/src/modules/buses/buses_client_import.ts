@@ -57,6 +57,7 @@ export const CLIENT_SEAT_LAYOUT_TYPES = [
   '2+1 Sleeper',
   '1+1 Sleeper',
   '2+1 Semi-sleeper',
+  'Seater + Sleeper',
 ] as const;
 
 export const CLIENT_BUS_IMPORT_COLUMNS: readonly ImportColumn[] = [

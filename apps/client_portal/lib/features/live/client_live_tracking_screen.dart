@@ -12,6 +12,7 @@ import '../../core/widgets/portal_section_title.dart';
 import '../../core/widgets/portal_status_chip.dart';
 import '../../core/widgets/portal_table_style.dart';
 import 'live_buses_map.dart';
+import '../dashboard/portal_dashboard_scope.dart';
 
 final clientLiveBusesProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
   // A failure stays a failure: it must not look like "no buses"
@@ -40,7 +41,10 @@ final clientSosProvider = FutureProvider.autoDispose<List<dynamic>?>((ref) async
 const _openSos = {'NEW', 'TRIGGERED', 'ACKNOWLEDGED', 'RESPONDING', 'ESCALATED'};
 
 class ClientLiveTrackingScreen extends ConsumerStatefulWidget {
-  const ClientLiveTrackingScreen({super.key});
+  const ClientLiveTrackingScreen({this.scope, super.key});
+
+  /// The dashboard's filters, when one of its cards opened the page.
+  final PortalDashboardScope? scope;
 
   @override
   ConsumerState<ClientLiveTrackingScreen> createState() => _ClientLiveTrackingScreenState();
@@ -52,6 +56,8 @@ class _ClientLiveTrackingScreenState extends ConsumerState<ClientLiveTrackingScr
   Timer? _throttle;
   String? _selectedTripId;
   String _search = '';
+  late PortalDashboardScope? _scope = widget.scope;
+  bool _sosBusy = false;
   DateTime? _updatedAt;
 
   @override
@@ -99,6 +105,59 @@ class _ClientLiveTrackingScreenState extends ConsumerState<ClientLiveTrackingScr
 
   void _call(String phone) => _launch(Uri(scheme: 'tel', path: phone), 'Dial $phone from your phone.');
 
+  /// Dialling the police is confirmed first, so a stray click never calls them.
+  Future<void> _callPolice() async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Call the police (112)?'),
+        content: const Text('Use this only in a real emergency. Tell them the bus number and where the bus is.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AbraColors.danger, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Call 112'),
+          ),
+        ],
+      ),
+    );
+    if (yes == true && mounted) _call('112');
+  }
+
+  /// Sends the operator's answer; the Abra safety team sees it on the alert.
+  Future<bool> _answerSos(String id, String action, String done, [Map<String, Object?>? body]) async {
+    if (_sosBusy) return false;
+    setState(() => _sosBusy = true);
+    try {
+      await ref.read(appDependenciesProvider).apiClient.post('/client/sos/$id/$action', body: body);
+      if (mounted) AbraToast.success(context, done);
+      return true;
+    } catch (failure) {
+      if (mounted) {
+        AbraToast.error(
+          context,
+          failure is ApiFailure && failure.message.isNotEmpty && failure.statusCode < 500
+              ? failure.message
+              : 'That was not sent. Try again, or phone the Abra safety team.',
+        );
+      }
+      return false;
+    } finally {
+      if (mounted) {
+        setState(() => _sosBusy = false);
+        _refresh();
+      }
+    }
+  }
+
+  Future<void> _addSosUpdate(String id) => showDialog<void>(
+    context: context,
+    builder: (_) => _SosUpdateDialog(
+      onSend: (note) => _answerSos(id, 'updates', 'Update sent to the Abra safety team', {'note': note}),
+    ),
+  );
+
   void _openInMaps(num lat, num lng) => _launch(
     Uri.https('www.google.com', '/maps/search/', {'api': '1', 'query': '$lat,$lng'}),
     'Location: $lat, $lng',
@@ -114,7 +173,17 @@ class _ClientLiveTrackingScreenState extends ConsumerState<ClientLiveTrackingScr
     final liveAsync = ref.watch(clientLiveBusesProvider);
     final sosAsync = ref.watch(clientSosProvider);
     final data = liveAsync.value ?? {'buses': <dynamic>[], 'sos': null};
-    final buses = (data['buses'] as List<dynamic>?) ?? [];
+    final scope = _scope;
+    // From the dashboard's "Buses live now": only buses whose position came lately, of its bus
+    final buses = <dynamic>[
+      for (final b in (data['buses'] as List<dynamic>?) ?? const <dynamic>[])
+        if (scope == null ||
+            (b is Map &&
+                b['hasPosition'] != false &&
+                b['state'] != 'OFFLINE' &&
+                (scope.busId.isEmpty || '${b['busId'] ?? ''}' == scope.busId || '${b['busRegistration'] ?? ''}' == scope.busName)))
+          b,
+    ];
     final embedded = data['sos'] as List<dynamic>?;
     final fetched = sosAsync.value;
     final sosList = <dynamic>[...?embedded, ...?fetched];
@@ -149,6 +218,19 @@ class _ClientLiveTrackingScreenState extends ConsumerState<ClientLiveTrackingScr
                   subtitle: 'Where your running buses are, and any SOS from passengers.',
                   breadcrumbs: ['Operations', 'Live'],
                 ),
+                if (scope != null)
+                  Row(
+                    children: [
+                      Flexible(
+                        child: AbraFilterChips(
+                          chips: <AbraFilterChipData>[
+                            for (final chip in scope.chips()) AbraFilterChipData(chip.label, chip.value),
+                          ],
+                        ),
+                      ),
+                      TextButton(onPressed: () => setState(() => _scope = null), child: const Text('Show all')),
+                    ],
+                  ),
                 const SizedBox(height: AbraSpacing.md),
                 Wrap(
                   spacing: AbraSpacing.sm,
@@ -234,6 +316,11 @@ class _ClientLiveTrackingScreenState extends ConsumerState<ClientLiveTrackingScr
   Widget _sosBanner(Map<String, dynamic> s) {
     final lat = s['latitude'], lng = s['longitude'];
     final phone = '${s['driverPhone'] ?? ''}';
+    final id = '${s['id'] ?? ''}';
+    final handling = s['operatorHandling'] is Map ? s['operatorHandling'] as Map : null;
+    final updates = s['operatorUpdates'] is List
+        ? (s['operatorUpdates'] as List).whereType<Map<dynamic, dynamic>>().toList()
+        : const <Map<dynamic, dynamic>>[];
     return Container(
       margin: const EdgeInsets.only(bottom: AbraSpacing.md),
       padding: const EdgeInsets.all(AbraSpacing.md),
@@ -268,10 +355,39 @@ class _ClientLiveTrackingScreenState extends ConsumerState<ClientLiveTrackingScr
               ),
             ],
           ),
-          if (phone.isNotEmpty || (lat is num && lng is num))
-            Wrap(
+          if (handling != null)
+            Padding(
+              padding: const EdgeInsets.only(top: AbraSpacing.sm),
+              child: Text(
+                'Handled by ${handling['byName']} since ${_sosWhen('${handling['at']}')}',
+                style: const TextStyle(color: AbraColors.tealDark, fontSize: 13, fontWeight: FontWeight.w800),
+              ),
+            ),
+          for (final u in updates)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '${_sosWhen('${u['createdAt']}')} · ${u['authorName']}: ${u['note']}',
+                style: const TextStyle(color: AbraColors.textPrimary, fontSize: 13),
+              ),
+            ),
+          Wrap(
               spacing: AbraSpacing.sm,
               children: [
+                if (id.isNotEmpty && handling == null)
+                  TextButton.icon(
+                    onPressed: _sosBusy
+                        ? null
+                        : () => _answerSos(id, 'handling', 'The Abra safety team can see you are handling this'),
+                    icon: const Icon(Icons.how_to_reg, size: 16),
+                    label: const Text('I am handling this'),
+                  ),
+                if (id.isNotEmpty)
+                  TextButton.icon(
+                    onPressed: _sosBusy ? null : () => _addSosUpdate(id),
+                    icon: const Icon(Icons.edit_note, size: 16),
+                    label: const Text('Add update'),
+                  ),
                 if (phone.isNotEmpty)
                   TextButton.icon(
                     onPressed: () => _call(phone),
@@ -284,6 +400,12 @@ class _ClientLiveTrackingScreenState extends ConsumerState<ClientLiveTrackingScr
                     icon: const Icon(Icons.place_outlined, size: 16),
                     label: const Text('Open location'),
                   ),
+                TextButton.icon(
+                  style: TextButton.styleFrom(foregroundColor: AbraColors.danger),
+                  onPressed: _callPolice,
+                  icon: const Icon(Icons.local_police, size: 16),
+                  label: const Text('Call police (112)'),
+                ),
               ],
             ),
         ],
@@ -551,6 +673,66 @@ class _ClientLiveTrackingScreenState extends ConsumerState<ClientLiveTrackingScr
   static Widget _sosStatusChip(String status) => PortalStatusChip(
     status: status == 'CANCELLED' || status == 'FALSE_ALARM' ? 'RESOLVED' : status,
     label: sosStatusLabel(status),
+  );
+}
+
+/// Asks for the update. Closes only once it was sent, so a failure never loses the text.
+class _SosUpdateDialog extends StatefulWidget {
+  const _SosUpdateDialog({required this.onSend});
+
+  final Future<bool> Function(String note) onSend;
+
+  @override
+  State<_SosUpdateDialog> createState() => _SosUpdateDialogState();
+}
+
+class _SosUpdateDialogState extends State<_SosUpdateDialog> {
+  final _text = TextEditingController();
+  bool _sending = false;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    setState(() => _sending = true);
+    final sent = await widget.onSend(_text.text.trim());
+    if (!mounted) return;
+    if (sent) {
+      Navigator.pop(context);
+    } else {
+      setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Add update'),
+    content: SizedBox(
+      width: 420,
+      child: TextField(
+        controller: _text,
+        autofocus: true,
+        maxLength: 500,
+        minLines: 2,
+        maxLines: 5,
+        onChanged: (_) => setState(() {}),
+        decoration: const InputDecoration(
+          labelText: 'What is happening?',
+          hintText: 'For example: spoke to the captain, everyone is safe',
+          helperText: 'The Abra safety team sees this on the alert.',
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(onPressed: _sending ? null : () => Navigator.pop(context), child: const Text('Cancel')),
+      FilledButton(
+        onPressed: _sending || _text.text.trim().isEmpty ? null : _send,
+        child: const Text('Send update'),
+      ),
+    ],
   );
 }
 

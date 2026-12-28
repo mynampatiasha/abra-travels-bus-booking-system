@@ -1,4 +1,5 @@
 import 'package:admin_app/core/browser_files.dart' as browser;
+import 'package:admin_app/features/sales/admin_settlements_page.dart' show nothingToSettleText;
 import 'package:admin_app/routing/admin_routes.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -86,6 +87,21 @@ void main() {
       expect(find.text('₹4,625.01'), findsOneWidget);
     });
 
+    testWidgets('the four boxes count the operator the dashboard was filtered to', (tester) async {
+      final backend = backendWith(Persona.superAdmin);
+      final asked = <Object?>[];
+      backend.overrides['GET admin/settlements/summary'] = (request) {
+        asked.add(request.options.queryParameters['operatorId']);
+        return FakeResponse.ok(cards());
+      };
+      final app = TestAdmin.signedIn(backend);
+      await app.pump(tester, size: const Size(1600, 1000));
+      await open(tester, AdminRoutes.settlements);
+      expect(asked.last, isNull);
+      await open(tester, '${AdminRoutes.settlements}?dashboardCard=settlements&operatorId=op1&operatorName=Kaveri');
+      expect(asked.last, 'op1');
+    });
+
     testWidgets('a number card opens its records and the filters go to the server', (tester) async {
       final backend = backendWith(Persona.superAdmin);
       final asked = <Map<String, dynamic>>[];
@@ -137,6 +153,32 @@ void main() {
       await tapOn(tester, find.text('Generate').last);
       expect(sent, <String, Object?>{'cycle': 'LAST_7_DAYS'});
       expect(find.text('1 settlement generated or refreshed.'), findsOneWidget);
+      // One message only
+      expect(find.text('Done'), findsNothing);
+    });
+
+    testWidgets('Generate says once that nothing is ready, with the hold days of the server', (tester) async {
+      final backend = backendWith(Persona.superAdmin);
+      backend.overrides['POST admin/settlements/generate'] = (_) => FakeResponse.ok(<String, Object?>{
+        'cycleKey': '2026-10-01..2026-10-07',
+        'holdDays': 4,
+        'operators': <Object?>[<String, Object?>{'outcome': 'NOTHING_TO_SETTLE'}],
+      });
+      final app = TestAdmin.signedIn(backend);
+      await app.pump(tester, size: const Size(1600, 1000));
+      await open(tester, AdminRoutes.settlements);
+
+      await tapOn(tester, find.text('Generate').first);
+      await tapOn(tester, find.text('Generate').last);
+      expect(find.text('Nothing to settle yet. Trips are paid 4 days after they end.'), findsOneWidget);
+      expect(find.text('Done'), findsNothing);
+      expect(find.textContaining('generated or refreshed'), findsNothing);
+    });
+
+    test('the nothing-to-settle message fits the hold days', () {
+      expect(nothingToSettleText(1), 'Nothing to settle yet. Trips are paid 1 day after they end.');
+      expect(nothingToSettleText(0), 'Nothing to settle yet.');
+      expect(nothingToSettleText(null), 'Nothing to settle yet.');
     });
 
     testWidgets('Approve, Hold needs a reason, Release hold, and Mark paid needs a reference', (tester) async {
@@ -173,6 +215,11 @@ void main() {
       await open(tester, AdminRoutes.settlements);
 
       await tapOn(tester, find.text('Approve').first);
+      expect(find.text('Approve this settlement?'), findsOneWidget);
+      await tapOn(tester, find.text('Cancel'));
+      expect(approved, 0);
+      await tapOn(tester, find.text('Approve').first);
+      await tapOn(tester, find.text('Yes, approve'));
       expect(approved, 1);
 
       await tapOn(tester, find.text('Hold').first);

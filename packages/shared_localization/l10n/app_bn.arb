@@ -119,7 +119,6 @@
   "assistantWhatsappProposal": "আমি এটি করতে পারি: {proposal}। আপনি নিশ্চিত না করা পর্যন্ত কিছুই পরিবর্তিত হবে না।",
   "assistantWhatsappTextOnly": "আমি কেবল পাঠ্য বার্তা পড়তে পারি। অনুগ্রহ করে আপনার প্রশ্ন টাইপ করুন।",
   "assistantWhatsappVoiceNotSupported": "ভয়েস নোট এখনও সমর্থিত নয়। অনুগ্রহ করে আপনার প্রশ্ন টাইপ করুন।",
-
   "commonViewTable": "টেবিল",
   "commonViewList": "তালিকা",
   "commonViewSwitchLabel": "এভাবে দেখান",
@@ -128,5 +127,10 @@
   "commonSwitchToDarkMode": "ডার্ক মোডে যান",
   "commonAccount": "অ্যাকাউন্ট",
   "commonNotifications": "বিজ্ঞপ্তি",
-  "commonUnreadNotifications": "{count}টি না-পড়া বিজ্ঞপ্তি"
+  "commonUnreadNotifications": "{count}টি না-পড়া বিজ্ঞপ্তি",
+  "commonOpen": "খুলুন",
+  "pushNoticeJustNow": "এইমাত্র",
+  "pushNoticeMarkRead": "পড়া হয়েছে চিহ্নিত করুন",
+  "pushNoticeMore": "বিজ্ঞপ্তিতে আরও +{count}টি",
+  "pushNoticeFallbackTitle": "বিজ্ঞপ্তি"
 }

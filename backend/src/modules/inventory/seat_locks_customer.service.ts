@@ -101,7 +101,7 @@ export interface SeatLayoutPlace {
   column: number;
   /** SEAT or SLEEPER, as the layout says. */
   type: string;
-  /** Marked "L" (ladies) in the layout. Shown to the customer; the booking does not check it. */
+  /** Marked "L" (ladies) in the layout. Only a woman can book it ([layoutLadiesSeats]). */
   reservedForLadies: boolean;
 }
 
@@ -198,8 +198,8 @@ interface TripRow {
   routeId?: Types.ObjectId;
   bus?: { berthType?: string; busTypeKey?: string };
   seatLayoutVersionId?: Types.ObjectId;
-  boardingPoints?: Array<{ pointId: Types.ObjectId }>;
-  droppingPoints?: Array<{ pointId: Types.ObjectId }>;
+  boardingPoints?: Array<{ pointId: Types.ObjectId; time?: Date | null }>;
+  droppingPoints?: Array<{ pointId: Types.ObjectId; time?: Date | null }>;
 }
 
 interface SeatRow {
@@ -288,6 +288,20 @@ export async function ladiesOnlySeats(
       })
       .map((seat) => seat.id),
   );
+}
+
+/** The seats the operator marked for ladies in the trip's layout: the ones the seat map shows as reserved. */
+export async function layoutLadiesSeats(
+  connection: Connection,
+  seatLayoutVersionId: Types.ObjectId | undefined,
+  seats: readonly { id: string }[],
+): Promise<Set<string>> {
+  if (!seatLayoutVersionId) return new Set();
+  const layout = await connection
+    .collection<StoredLayout>('seat_layouts')
+    .findOne({ _id: seatLayoutVersionId }, { projection: { seats: 1 } });
+  const places = layoutPlaces(layout, seats)?.places ?? new Map<string, SeatLayoutPlace>();
+  return new Set([...places].filter(([, place]) => place.reservedForLadies).map(([id]) => id));
 }
 
 /** The seats of a trip booked for a female passenger. A booking still waiting for payment counts while its hold runs. */
@@ -527,12 +541,16 @@ export class SeatLocksService implements OnModuleDestroy {
     }
 
     const trip = await this.tripOnSale(tripId);
-    const boardingOk = (trip.boardingPoints ?? []).length === 0 ||
-      (trip.boardingPoints ?? []).some((point) => point.pointId.toHexString() === input.boardingPointId);
-    const droppingOk = (trip.droppingPoints ?? []).length === 0 ||
-      (trip.droppingPoints ?? []).some((point) => point.pointId.toHexString() === input.droppingPointId);
+    const boarding = trip.boardingPoints?.find((point) => point.pointId.toHexString() === input.boardingPointId);
+    const dropping = trip.droppingPoints?.find((point) => point.pointId.toHexString() === input.droppingPointId);
+    const boardingOk = (trip.boardingPoints ?? []).length === 0 || boarding !== undefined;
+    const droppingOk = (trip.droppingPoints ?? []).length === 0 || dropping !== undefined;
     if (!boardingOk) throw new ApiException('VALIDATION_FAILED', 'Choose a boarding point of this trip.');
     if (!droppingOk) throw new ApiException('VALIDATION_FAILED', 'Choose a dropping point of this trip.');
+    // Nobody gets off before, or at the moment, they get on
+    if (boarding?.time && dropping?.time && dropping.time.getTime() <= boarding.time.getTime()) {
+      throw new ApiException('VALIDATION_FAILED', 'Choose a dropping point that comes after your boarding point.');
+    }
 
     const lockId = randomUUID();
     const expiresAt = new Date(Date.now() + SEAT_HOLD_SECONDS * 1000);

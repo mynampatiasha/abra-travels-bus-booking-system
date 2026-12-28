@@ -69,6 +69,11 @@ class _PaymentFlow extends ConsumerWidget {
     final selection = ref.read(tripSelectionProvider(tripId));
     final hold = ref.read(seatHoldProvider(tripId));
     if (hold == null) return;
+    // Kept from before the payment: once it is paid the seats count as taken and this page is
+    // replaced, and the customer must still reach the ticket.
+    final router = GoRouter.of(context);
+    final trips = ref.read(tripsRepositoryProvider);
+    final seatHold = ref.read(seatHoldProvider(tripId).notifier);
     final result = await ref
         .read(paymentProvider(tripId).notifier)
         .pay(
@@ -88,13 +93,13 @@ class _PaymentFlow extends ConsumerWidget {
           amountPaise: amount,
           now: ref.read(bookingClockProvider)(),
         );
-    if (!context.mounted || result == null) return;
+    if (result == null) return;
     switch (result.outcome) {
       case PaymentOutcome.success:
-        ref.read(seatHoldProvider(tripId).notifier).release();
-        unawaited(_openConfirmed(context, ref, result.bookingId ?? ''));
+        seatHold.release();
+        unawaited(_openConfirmed(router, trips, result.bookingId ?? ''));
       case PaymentOutcome.timeout:
-        context.go(AppRoutes.tripHoldExpired(tripId));
+        router.go(AppRoutes.tripHoldExpired(tripId));
       case PaymentOutcome.failed:
         break;
     }
@@ -175,11 +180,13 @@ class _PaymentFlow extends ConsumerWidget {
     // Someone else paid the shared link: on to the ticket
     ref.listen(paymentProvider(tripId).select((s) => s.sharedResult), (_, paid) {
       if (paid == null) return;
+      final router = GoRouter.of(context);
+      final trips = ref.read(tripsRepositoryProvider);
       ref.read(seatHoldProvider(tripId).notifier).release();
       if (paid.outcome == PaymentOutcome.success) {
-        unawaited(_openConfirmed(context, ref, paid.bookingId ?? ''));
+        unawaited(_openConfirmed(router, trips, paid.bookingId ?? ''));
       } else {
-        context.go(AppRoutes.tripHoldExpired(tripId));
+        router.go(AppRoutes.tripHoldExpired(tripId));
       }
     });
     final amount = formatRupees(
@@ -279,14 +286,15 @@ class _PaymentFlow extends ConsumerWidget {
 }
 
 /// Opens the confirmation page at the booking's PNR, so the address never shows the database id.
-/// Uses the id only when the PNR cannot be read.
-Future<void> _openConfirmed(BuildContext context, WidgetRef ref, String bookingId) async {
+/// Uses the id only when the PNR cannot be read. Takes the router, not the payment page: that page
+/// is already gone while the PNR is read.
+Future<void> _openConfirmed(GoRouter router, TripsRepository trips, String bookingId) async {
   var reference = bookingId;
   try {
-    final booking = await ref.read(tripsRepositoryProvider).booking(bookingId);
+    final booking = await trips.booking(bookingId);
     reference = bookingAddressPart(pnr: booking.ticket.pnr, bookingId: bookingId);
   } catch (_) {
     // The page opens by id instead
   }
-  if (context.mounted) context.go(AppRoutes.bookingConfirmed(reference));
+  router.go(AppRoutes.bookingConfirmed(reference));
 }

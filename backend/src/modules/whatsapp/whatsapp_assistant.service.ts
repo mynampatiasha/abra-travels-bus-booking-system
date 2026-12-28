@@ -197,7 +197,8 @@ export class WhatsAppAssistantService {
   ): Promise<InboundOutcome> {
     const seconds = Number(message.timestamp);
     const sentAt = Number.isFinite(seconds) && seconds > 0 ? new Date(seconds * 1000) : now;
-    const user = await this.users.findByPhone(phone);
+    // The WhatsApp assistant serves customers: only the customer account of this number counts
+    const user = await this.users.findByPhone(phone, 'CUSTOMER');
     const customer =
       user &&
       user.userType === 'CUSTOMER' &&

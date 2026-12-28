@@ -6,7 +6,7 @@ import { type Connection, type Types } from 'mongoose';
  * tracking, and cannot be rated yet.
  */
 
-const RUNNING = ['BOARDING', 'DEPARTED', 'IN_TRANSIT', 'DELAYED'];
+export const RUNNING_TRIPS: readonly string[] = ['BOARDING', 'DEPARTED', 'IN_TRANSIT', 'DELAYED'];
 /** A driver who never presses "End trip" must not leave the trip running for ever. */
 export const FORGOTTEN_TRIP_AFTER_MS = 48 * 3_600_000;
 
@@ -22,7 +22,7 @@ export function isTripOver(trip: EndingTrip, now: Date): boolean {
   const due = trip.arrivalAt ?? trip.departureAt;
   if (!due) return false;
   const expected = new Date(due).getTime() + (trip.delayMinutes ?? 0) * 60_000;
-  const grace = RUNNING.includes(trip.status) ? FORGOTTEN_TRIP_AFTER_MS : 0;
+  const grace = RUNNING_TRIPS.includes(trip.status) ? FORGOTTEN_TRIP_AFTER_MS : 0;
   return expected + grace <= now.getTime();
 }
 

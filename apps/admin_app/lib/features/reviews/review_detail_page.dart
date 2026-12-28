@@ -59,7 +59,10 @@ class _ReviewBodyState extends ConsumerState<_ReviewBody> {
     setState(() => _busy = true);
     try {
       await action();
-      ref.invalidate(reviewDetailProvider(widget.id));
+      ref
+        ..invalidate(reviewDetailProvider(widget.id))
+        // One file less may be waiting: the number in the menu goes with it.
+        ..invalidate(navBadgeCountsProvider);
       if (done != null) messenger.success(done);
     } on Object catch (error) {
       messenger.error(failureText(_l10n, error));
@@ -177,7 +180,14 @@ class _ReviewBodyState extends ConsumerState<_ReviewBody> {
   );
 
   Future<void> _approve() async {
-    final name = '${widget.view['companyName']}';
+    // A bus file is about the bus, not the company that owns it.
+    final busName = <String>[
+      for (final key in const <String>['busRegistrationNumber', 'busName'])
+        if ('${widget.view[key] ?? ''}'.isNotEmpty) '${widget.view[key]}',
+    ].join(' - ');
+    final name = widget.view['subjectType'] == 'BUS' && busName.isNotEmpty
+        ? 'bus $busName'
+        : '${widget.view['companyName']}';
     final confirmed = await showAbraConfirmDialog(
       context,
       title: _l10n.text(AdminStrings.revApproveTitle, <String, Object?>{
@@ -220,6 +230,22 @@ class _ReviewBodyState extends ConsumerState<_ReviewBody> {
     }
   }
 
+  /// "BANK_PROOF" as staff know it: "Bank account proof".
+  String _documentName(String key) {
+    for (final item in <JsonMap>[
+      ..._list(widget.view['documents']),
+      ..._list(widget.view['checklist']),
+    ]) {
+      if (item['key'] == key && '${item['name'] ?? ''}'.isNotEmpty) {
+        return '${item['name']}';
+      }
+    }
+    final words = key.replaceAll('_', ' ').toLowerCase();
+    return words.isEmpty
+        ? words
+        : '${words[0].toUpperCase()}${words.substring(1)}';
+  }
+
   String _historyText(JsonMap entry) {
     const keys = <String, String>{
       'CREATED': AdminStrings.revHistCreated,
@@ -234,7 +260,7 @@ class _ReviewBodyState extends ConsumerState<_ReviewBody> {
     final text = key == null
         ? '${entry['action']}'
         : _l10n.text(key, <String, Object?>{
-            'doc': '${entry['documentTypeKey'] ?? ''}',
+            'doc': _documentName('${entry['documentTypeKey'] ?? ''}'),
           });
     final note = entry['note'];
     return note == null ? text : '$text: $note';

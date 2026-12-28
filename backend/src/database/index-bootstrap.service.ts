@@ -1,6 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
-import { type Connection } from 'mongoose';
+import { type Connection, type Model } from 'mongoose';
+import {
+  LEGACY_USER_IDENTITY_INDEX_NAMES,
+  USER_IDENTITY_INDEXES,
+  USER_MODEL,
+} from '../modules/users/schemas/user.schema';
 
 export interface IndexBootstrapReport {
   models: string[];
@@ -29,7 +34,25 @@ export class IndexBootstrapService {
 
     for (const model of Object.values(this.connection.models)) {
       try {
-        await model.createIndexes();
+        const deferred = await this.deferredIndexNames(model);
+        if (deferred.length === 0) {
+          await model.createIndexes();
+        } else {
+          // A fresh array: Mongoose consumes the list it is given
+          const toCreate = model.schema
+            .indexes()
+            .filter(([, options]) => !deferred.includes(String(options.name ?? '')));
+          if (toCreate.length > 0) {
+            // Mongoose's own option (Model.createIndexes → ensureIndexes); not in its typings
+            await model.createIndexes({ toCreate } as unknown as Parameters<
+              typeof model.createIndexes
+            >[0]);
+          }
+          this.logger.warn(
+            { model: model.modelName, indexes: deferred },
+            'Indexes waiting for their migration (npm run migrate:user-identity-indexes); not created at start-up',
+          );
+        }
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         throw new Error(`Index creation failed for model ${model.modelName}: ${reason}`, {
@@ -53,5 +76,27 @@ export class IndexBootstrapService {
 
     this.logger.log({ models: report.models.length }, 'MongoDB indexes ensured');
     return report;
+  }
+
+  /**
+   * Indexes that only their migration may create. The per-account-kind identity indexes of
+   * `users` replace older, stricter ones: while an old one is still in the database, the new ones
+   * are left to the migration, which checks the data first and swaps them in one go. A new,
+   * empty database has no old index and gets the new ones at once.
+   */
+  private async deferredIndexNames(model: Model<unknown>): Promise<string[]> {
+    if (model.modelName !== USER_MODEL) return [];
+    let existing: string[];
+    try {
+      const indexes = (await model.collection.indexes()) as Array<{ name?: string }>;
+      existing = indexes.map((index) => String(index.name));
+    } catch (error) {
+      // The collection does not exist yet: nothing old to replace
+      if ((error as { codeName?: string; code?: number }).code === 26) return [];
+      if ((error as { codeName?: string }).codeName === 'NamespaceNotFound') return [];
+      throw error;
+    }
+    const legacyPresent = LEGACY_USER_IDENTITY_INDEX_NAMES.some((name) => existing.includes(name));
+    return legacyPresent ? USER_IDENTITY_INDEXES.map((index) => index.name) : [];
   }
 }

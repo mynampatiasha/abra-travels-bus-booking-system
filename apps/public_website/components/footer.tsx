@@ -44,7 +44,7 @@ export function Footer({ locale: fallback = 'en', contact, unpublished = [] }: F
         {contacts.map(([icon, label, value, href]) => {
           const inner = (
             <>
-              <span className="foot-icon">
+              <span className={`foot-icon ic-${icon}`}>
                 <SocialIcon name={icon} />
               </span>
               <span className="grow">

@@ -11,7 +11,7 @@ import { AppConfigService } from '../../config/app-config.service';
 import { phoneNumberSchema } from '../../common/validation/contact-identifiers';
 import { AuthenticatedOnly } from '../../common/decorators/authenticated-only.decorator';
 import { CurrentActor } from '../../common/decorators/current-actor.decorator';
-import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
+import { type AuthenticatedUserActor, type UserType } from '../../common/request-context/request-actor';
 import { OtpService } from './services/otp.service';
 import { PublicEndpoint } from '../../common/decorators/public-endpoint.decorator';
 import { ApiException } from '../../common/errors/api-exception';
@@ -20,7 +20,8 @@ import { createZodDto } from '../../common/pipes/zod-dto.factory';
 import { TransactionRunner } from '../../database/transaction-runner.service';
 import { OutboxService } from '../../events/outbox.service';
 import { WelcomeOfferService } from '../coupons/welcome_offer.service';
-import { USER_MODEL, type User } from '../users/schemas/user.schema';
+import { identityHoldingStatusFilter, USER_MODEL, type User } from '../users/schemas/user.schema';
+import { identityTakenMessage } from '../users/identity-rules';
 import { type StoredUser } from '../users/repositories/user.repository';
 import { CustomersService } from '../customers/services/customers.service';
 import { OPERATOR_MODEL, type Operator } from '../operators/schemas/operator.schema';
@@ -211,12 +212,11 @@ export class GoogleSignInService {
   async clientPhone(input: ClientPhoneDto, client: ReturnType<typeof clientRequestInfo>) {
     await this.throttle.assertIpAllowed(client.ip);
     await this.otp.verify(input.phone, 'SIGN_IN', input.code);
-    let user = await this.users.findOne({ phone: input.phone }).lean<StoredUser>();
-    if (user && user.userType !== 'OPERATOR_STAFF')
-      throw new ApiException(
-        'PERMISSION_DENIED',
-        'This phone belongs to a different account. Sign in to your client account and link an unused phone.',
-      );
+    // The operator portal signs in to the operator account of this phone only; the same phone may
+    // also be a customer or driver account of the same person. Deleted accounts are not found.
+    let user = await this.users
+      .findOne({ phone: input.phone, userType: 'OPERATOR_STAFF', ...identityHoldingStatusFilter() })
+      .lean<StoredUser>();
     if (!user) {
       try {
         user = await this.transactions.run((session) =>
@@ -247,6 +247,15 @@ export class GoogleSignInService {
   async linkPhone(actor: AuthenticatedUserActor, input: LinkClientPhoneDto) {
     await this.methods(actor);
     await this.otp.verify(input.phone, 'SIGN_IN', input.code);
+    // Only another operator account blocks the phone: a customer or driver account may share it
+    const taken = await this.users.exists({
+      phone: input.phone,
+      userType: 'OPERATOR_STAFF',
+      _id: { $ne: new Types.ObjectId(actor.userId) },
+      ...identityHoldingStatusFilter(),
+    });
+    if (taken)
+      throw new ApiException('ALREADY_REGISTERED', identityTakenMessage('phone', 'OPERATOR_STAFF'));
     try {
       await this.users.updateOne(
         { _id: actor.userId },
@@ -256,7 +265,7 @@ export class GoogleSignInService {
       if ((error as { code?: number }).code === 11000)
         throw new ApiException(
           'ALREADY_REGISTERED',
-          'That phone is already linked to another account.',
+          identityTakenMessage('phone', 'OPERATOR_STAFF'),
         );
       throw error;
     }
@@ -278,6 +287,8 @@ export class GoogleSignInService {
         'INVALID_CREDENTIALS',
         'This account already has a different identity for this provider.',
       );
+    // Another account of the same kind (not deleted) with this identity. A customer account of the
+    // same person may use the same Google or Apple sign-in.
     const owner = await this.users.findOne({
       $or: [
         { firebaseUid: identity.uid },
@@ -285,12 +296,14 @@ export class GoogleSignInService {
         { appleFirebaseUid: identity.uid },
         { email: identity.email },
       ],
+      userType: user.userType,
+      ...identityHoldingStatusFilter(),
       _id: { $ne: user._id },
     });
     if (owner)
       throw new ApiException(
         'ALREADY_REGISTERED',
-        'That identity belongs to another account. Accounts cannot be merged here.',
+        'That identity belongs to another operator account. Accounts cannot be merged here.',
       );
     try {
       const result = await this.users.updateOne(
@@ -324,24 +337,23 @@ export class GoogleSignInService {
       input.idToken,
       provider === 'apple' ? 'apple.com' : 'google.com',
     );
-    const userType = input.audience === 'CLIENT' ? 'OPERATOR_STAFF' : 'CUSTOMER';
+    const userType: UserType = input.audience === 'CLIENT' ? 'OPERATOR_STAFF' : 'CUSTOMER';
     const providerField = provider === 'google' ? 'googleFirebaseUid' : 'appleFirebaseUid';
-    let user = await this.users
-      .findOne({
-        $or: [
-          { firebaseUid: identity.uid },
-          { [providerField]: identity.uid },
-          { email: identity.email },
-        ],
-      })
-      .lean<StoredUser>();
+    // Only the account of the app's kind: audience CUSTOMER finds or creates the customer account
+    // even when the same Google/Apple login or email also has an operator account, and CLIENT the
+    // operator account. Deleted accounts are not found. The account already linked to this
+    // identity wins over one that only has the same email.
+    const sameKind = { userType, ...identityHoldingStatusFilter() };
+    let user =
+      (await this.users
+        .findOne({
+          $or: [{ firebaseUid: identity.uid }, { [providerField]: identity.uid }],
+          ...sameKind,
+        })
+        .lean<StoredUser>()) ??
+      (await this.users.findOne({ email: identity.email, ...sameKind }).lean<StoredUser>());
     if (user) {
       this.issuer.assertCanSignIn(user);
-      if (user.userType !== userType)
-        throw new ApiException(
-          'PERMISSION_DENIED',
-          'Use the sign-in page for your existing account.',
-        );
       const existingIdentity =
         user[providerField] ?? (user.authProvider === provider ? user.firebaseUid : undefined);
       if (existingIdentity && existingIdentity !== identity.uid)

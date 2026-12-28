@@ -503,6 +503,17 @@ abstract final class CustomerStrings {
   static const refundFailedRetrying = 'refundFailedRetrying';
   static const refundRejected = 'refundRejected';
   static const refundBack = 'refundBack';
+  static const refundSentTitle = 'refundSentTitle';
+  static const refundSentLine = 'refundSentLine';
+  static const refundWaitingApproval = 'refundWaitingApproval';
+  static const refundApprovedOn = 'refundApprovedOn';
+  static const refundNotApproved = 'refundNotApproved';
+  static const refundGatewayRef = 'refundGatewayRef';
+  static const refundGatewayRefCopy = 'refundGatewayRefCopy';
+  static const refundGatewayRefCopied = 'refundGatewayRefCopied';
+  static const refundShareGatewayMessage = 'refundShareGatewayMessage';
+  static const tdCancelled = 'tdCancelled';
+  static const tdCancelledLine = 'tdCancelledLine';
 
   static const timelineDone = 'timelineDone';
   static const timelineNow = 'timelineNow';
@@ -1344,6 +1355,17 @@ abstract final class CustomerStrings {
     refundFailedRetrying,
     refundRejected,
     refundBack,
+    refundSentTitle,
+    refundSentLine,
+    refundWaitingApproval,
+    refundApprovedOn,
+    refundNotApproved,
+    refundGatewayRef,
+    refundGatewayRefCopy,
+    refundGatewayRefCopied,
+    refundShareGatewayMessage,
+    tdCancelled,
+    tdCancelledLine,
     timelineDone,
     timelineNow,
     timelineNext,

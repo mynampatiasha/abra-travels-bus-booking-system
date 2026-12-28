@@ -208,19 +208,23 @@ export class SessionsService {
     return this.repository.revoke(sessionId, userId, reason, new Date(), dbSession);
   }
 
-  /** Logout with only a refresh token (the access token may already have expired). Idempotent. */
-  async revokeByRefreshToken(refreshToken: unknown): Promise<void> {
+  /**
+   * Logout with only a refresh token (the access token may already have expired). Idempotent.
+   * Answers with the id of the session it ended, or null when there was nothing to end.
+   */
+  async revokeByRefreshToken(refreshToken: unknown): Promise<string | null> {
     const parsed = parseRefreshToken(refreshToken);
-    if (!parsed) return;
+    if (!parsed) return null;
     const session = await this.repository.findById(parsed.sessionId);
     // Only the holder of the current token may end the session
-    if (!session || session.refreshTokenHash !== parsed.secretHash) return;
+    if (!session || session.refreshTokenHash !== parsed.secretHash) return null;
     await this.repository.revoke(
       parsed.sessionId,
       session.userId.toHexString(),
       'LOGOUT',
       new Date(),
     );
+    return parsed.sessionId;
   }
 
   revokeAllForUser(

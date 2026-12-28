@@ -127,7 +127,7 @@ describe('Notifications e2e', () => {
       const list = await mine(owner);
       expect(list[0]?.title).toBe('Documents need fixing');
       expect(list[0]?.body).toContain('GST: The image is blurred');
-      expect(list[0]?.data.route).toMatch(/^\/onboarding\//);
+      expect(list[0]?.data.route).toBe('/kyc');
       expect(await mine(otherOwner)).toEqual([]);
       expect(await mine(reviewer)).toHaveLength(1);
 
@@ -358,7 +358,7 @@ describe('Notifications e2e', () => {
 
       const message = await heard;
       expect(message.title).toBe('Company approved');
-      expect(message.data.route).toMatch(/^\/onboarding\//);
+      expect(message.data.route).toBe('/kyc');
       await new Promise((resolve) => setTimeout(resolve, 300));
       expect(strangerHeard).toBe(false);
     });

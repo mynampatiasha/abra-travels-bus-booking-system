@@ -19,6 +19,8 @@ import '../../core/widgets/portal_kpi_card.dart';
 import '../../core/widgets/portal_filter_bar.dart';
 import '../../core/widgets/portal_table_style.dart';
 import '../bookings/client_bookings_screen.dart' show money, readable;
+import '../dashboard/portal_dashboard_scope.dart';
+import 'dashboard_fare_panel.dart';
 
 /*
  * Earnings and settlements (plan E.16): the operator's own settlements from the server. The
@@ -154,9 +156,12 @@ String _cycleText(String key) {
 String _minus(int paise) => paise == 0 ? money(0) : '- ${money(paise)}';
 
 class ClientEarningsScreen extends ConsumerStatefulWidget {
-  const ClientEarningsScreen({this.initialOpenId, super.key});
+  const ClientEarningsScreen({this.initialOpenId, this.scope, super.key});
 
   final String? initialOpenId;
+
+  /// The dashboard's filters, when one of its cards opened the page.
+  final PortalDashboardScope? scope;
 
   @override
   ConsumerState<ClientEarningsScreen> createState() => _ClientEarningsScreenState();
@@ -165,6 +170,7 @@ class ClientEarningsScreen extends ConsumerStatefulWidget {
 class _ClientEarningsScreenState extends ConsumerState<ClientEarningsScreen> {
   final _search = TextEditingController();
   EarningsQuery _query = const EarningsQuery();
+  late PortalDashboardScope? _scope = widget.scope;
 
   @override
   void initState() {
@@ -249,6 +255,8 @@ class _ClientEarningsScreenState extends ConsumerState<ClientEarningsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
+          if (_scope case final scope?)
+            DashboardFarePanel(scope: scope, onClose: () => setState(() => _scope = null)),
           // Search (asked of the server), ✕ Clear, then Export CSV.
           PortalFilterBar(
             search: TextField(
@@ -406,10 +414,17 @@ class _EarningDialogState extends ConsumerState<_EarningDialog> {
             final lines = (s['lines'] as List<Object?>? ?? const <Object?>[]).whereType<Map<String, Object?>>().toList();
             final queries = (s['queries'] as List<Object?>? ?? const <Object?>[]).whereType<Map<String, Object?>>().toList();
             final hold = s['hold'] as Map<String, Object?>?;
+            int linePaise(Map<String, Object?> l, String key) => (l[key] as num?)?.toInt() ?? 0;
+            final couponShare = lines.fold(0, (sum, l) => sum + linePaise(l, 'couponSharePaise'));
             final abraRefunds = (s['platformRefunds'] as List<Object?>? ?? const <Object?>[]).whereType<Map<String, Object?>>().toList();
             final rows = <(String, String)>[
               ('Cycle', _cycleText('${s['cycleKey']}')),
               ('Status', readable('${s['status']}')),
+              // Why the gross is less than the seats were sold for.
+              if (couponShare > 0) ...<(String, String)>[
+                ('Seat fare', money(paise('grossPaise') + couponShare)),
+                ('Coupon (your share)', _minus(couponShare)),
+              ],
               ('Gross (fare of these bookings, before refunds)', money(paise('grossPaise'))),
               ('Abra commission', _minus(paise('commissionPaise'))),
               ('Refunds you bore', _minus(paise('refundsPaise'))),
@@ -459,6 +474,7 @@ class _EarningDialogState extends ConsumerState<_EarningDialog> {
                         DataColumn(label: Text('PNR')),
                         DataColumn(label: Text('Route')),
                         DataColumn(label: Text('Fare')),
+                        DataColumn(label: Text('Coupon share')),
                         DataColumn(label: Text('Commission')),
                         DataColumn(label: Text('Refund')),
                         DataColumn(label: Text('You get')),
@@ -468,7 +484,8 @@ class _EarningDialogState extends ConsumerState<_EarningDialog> {
                           DataRow(cells: <DataCell>[
                             DataCell(Text('${l['kind'] == 'REFUND' ? 'Refund paid by you · ' : ''}${l['pnr']}')),
                             DataCell(Text('${l['route'] ?? ''}')),
-                            DataCell(Text(money((l['farePaise'] as num?)?.toInt() ?? 0))),
+                            DataCell(Text(money(linePaise(l, 'farePaise') + linePaise(l, 'couponSharePaise')))),
+                            DataCell(Text(linePaise(l, 'couponSharePaise') == 0 ? '-' : _minus(linePaise(l, 'couponSharePaise')))),
                             DataCell(Text(money((l['commissionPaise'] as num?)?.toInt() ?? 0))),
                             DataCell(Text(money((l['refundPaise'] as num?)?.toInt() ?? 0))),
                             DataCell(Text(money((l['operatorGetsPaise'] as num?)?.toInt() ?? 0))),

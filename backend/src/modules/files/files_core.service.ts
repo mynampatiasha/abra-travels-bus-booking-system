@@ -2,11 +2,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import { type Readable } from 'node:stream';
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { type ClientSession, type Model, Schema, Types } from 'mongoose';
+import { type ClientSession, type Model, type QueryFilter, Schema, Types } from 'mongoose';
 import { ApiException } from '../../common/errors/api-exception';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
 import { type ScopeFields } from '../../database/data-scope.policy';
-import { ScopedRepository, type StoredDocument } from '../../database/scoped-repository.base';
+import {
+  type RepositoryOptions,
+  ScopedRepository,
+  type StoredDocument,
+} from '../../database/scoped-repository.base';
 import { displayNameOf, type IncomingFile } from './services/files.service';
 import { detectMimeType } from './storage/file-signature';
 import { FILE_STORAGE, type FileStorage } from './storage/file-storage';
@@ -123,6 +127,39 @@ export class ProofFileRepository extends ScopedRepository<ProofFile> {
 
   constructor(@InjectModel(PROOF_FILE_MODEL) model: Model<ProofFile>) {
     super(model);
+  }
+
+  protected override async scopedFilter(
+    filter: QueryFilter<ProofFile> = {},
+    session?: ClientSession,
+  ): Promise<QueryFilter<ProofFile>> {
+    const actor = this.currentActor();
+    if (actor.actorType === 'USER' && actor.dataScope.type === 'ASSIGNED_RECORDS') {
+      return { $and: [{ uploadedBy: actor.userId }, filter] } as QueryFilter<ProofFile>;
+    }
+    return super.scopedFilter(filter, session);
+  }
+
+  override async insertOne(
+    document: Partial<ProofFile>,
+    options: RepositoryOptions = {},
+  ): Promise<ProofFileRecord> {
+    const actor = this.currentActor();
+    if (actor.actorType === 'USER' && actor.dataScope.type === 'ASSIGNED_RECORDS') {
+      const uploadedById =
+        typeof document.uploadedBy === 'string'
+          ? document.uploadedBy
+          : document.uploadedBy && typeof document.uploadedBy.toHexString === 'function'
+            ? document.uploadedBy.toHexString()
+            : undefined;
+      if (!uploadedById || uploadedById !== actor.userId) {
+        throw new ApiException('PERMISSION_DENIED', 'The record is outside your data scope');
+      }
+      const created = new this.model(document);
+      await created.save({ session: options.session });
+      return created.toObject() as ProofFileRecord;
+    }
+    return super.insertOne(document, options);
   }
 
   /** A proof that was shared with this person, outside the scope they otherwise have. */

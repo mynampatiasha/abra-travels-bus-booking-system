@@ -163,6 +163,11 @@ abstract final class AbraStrings {
   static const commonAccount = 'commonAccount';
   static const commonNotifications = 'commonNotifications';
   static const commonUnreadNotifications = 'commonUnreadNotifications';
+  static const commonOpen = 'commonOpen';
+  static const pushNoticeJustNow = 'pushNoticeJustNow';
+  static const pushNoticeMarkRead = 'pushNoticeMarkRead';
+  static const pushNoticeMore = 'pushNoticeMore';
+  static const pushNoticeFallbackTitle = 'pushNoticeFallbackTitle';
 
   static const Set<String> all = <String>{
     commonOk,
@@ -292,5 +297,10 @@ abstract final class AbraStrings {
     commonAccount,
     commonNotifications,
     commonUnreadNotifications,
+    commonOpen,
+    pushNoticeJustNow,
+    pushNoticeMarkRead,
+    pushNoticeMore,
+    pushNoticeFallbackTitle,
 };
 }

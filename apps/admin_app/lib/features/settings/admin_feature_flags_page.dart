@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_permissions/shared_permissions.dart';
@@ -8,6 +9,17 @@ import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 import '../../shell/admin_refresh_provider.dart';
+
+/// The maintenance times are typed and shown in India time; the server keeps the exact moment.
+String _shownTime(String? moment) =>
+    moment == null || moment.isEmpty ? '' : formatIndiaYmdHm(moment);
+
+/// "2026-12-26 22:15" in India time as the exact moment the server stores.
+String _momentOf(String shown) => shown.isEmpty
+    ? ''
+    : DateTime.parse('${shown.replaceFirst(' ', 'T')}Z')
+          .subtract(indiaUtcOffset)
+          .toIso8601String();
 
 /// One feature switch as returned by GET /admin/feature-flags.
 class FeatureFlag {
@@ -150,12 +162,20 @@ class _AdminFeatureFlagsPageState extends ConsumerState<AdminFeatureFlagsPage> {
           _maintenance = maint;
           if (quiet && before != null) {
             followServerValue(_maintMsgCtrl, before.message, maint.message);
-            followServerValue(_startsCtrl, before.from, maint.from);
-            followServerValue(_endsCtrl, before.to, maint.to);
+            followServerValue(
+              _startsCtrl,
+              _shownTime(before.from),
+              _shownTime(maint.from),
+            );
+            followServerValue(
+              _endsCtrl,
+              _shownTime(before.to),
+              _shownTime(maint.to),
+            );
           } else {
             _maintMsgCtrl.text = maint.message;
-            _startsCtrl.text = maint.from ?? '';
-            _endsCtrl.text = maint.to ?? '';
+            _startsCtrl.text = _shownTime(maint.from);
+            _endsCtrl.text = _shownTime(maint.to);
           }
           _loading = false;
         });
@@ -224,8 +244,8 @@ class _AdminFeatureFlagsPageState extends ConsumerState<AdminFeatureFlagsPage> {
         setState(() {
           _maintenance = updated;
           if (message != null) _maintMsgCtrl.text = updated.message;
-          if (from != null) _startsCtrl.text = updated.from ?? '';
-          if (to != null) _endsCtrl.text = updated.to ?? '';
+          if (from != null) _startsCtrl.text = _shownTime(updated.from);
+          if (to != null) _endsCtrl.text = _shownTime(updated.to);
         });
         if (successMessage != null) {
           AbraToast.success(context, successMessage);
@@ -508,6 +528,7 @@ class _AdminFeatureFlagsPageState extends ConsumerState<AdminFeatureFlagsPage> {
                                 : null,
                             decoration: InputDecoration(
                               labelText: 'Starts',
+                              helperText: 'India time',
                               hintText: 'YYYY-MM-DD HH:mm',
                               border: const OutlineInputBorder(),
                               suffixIcon: !canEdit
@@ -536,6 +557,7 @@ class _AdminFeatureFlagsPageState extends ConsumerState<AdminFeatureFlagsPage> {
                                 : null,
                             decoration: InputDecoration(
                               labelText: 'Ends',
+                              helperText: 'India time',
                               hintText: 'YYYY-MM-DD HH:mm',
                               border: const OutlineInputBorder(),
                               suffixIcon: !canEdit
@@ -791,8 +813,8 @@ class _AdminFeatureFlagsPageState extends ConsumerState<AdminFeatureFlagsPage> {
 
     _updateMaintenance(
       message: _maintMsgCtrl.text.trim(),
-      from: starts,
-      to: ends,
+      from: _momentOf(starts),
+      to: _momentOf(ends),
       reason: 'Updated maintenance window',
       successMessage: 'Saved',
     );

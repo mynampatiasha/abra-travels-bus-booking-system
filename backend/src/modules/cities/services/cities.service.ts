@@ -24,10 +24,13 @@ export class CitiesService {
     query: string | undefined,
     language: string | undefined,
     limit: number,
+    all = false,
   ): Promise<CityView[]> {
     const found = query
       ? await this.cities.searchByName(query, language, limit)
-      : await this.cities.popular(limit);
+      : all
+        ? await this.cities.active(limit)
+        : await this.cities.popular(limit);
     return found.map((city) => this.viewOf(city, language));
   }
 

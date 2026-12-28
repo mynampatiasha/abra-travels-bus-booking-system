@@ -204,6 +204,111 @@ describe('event router: who is staff', () => {
   });
 });
 
+describe('event router: new customer feedback', () => {
+  const role = (key: string, permissionKeys: string[]) => ({ _id: id(), key, permissionKeys });
+  const [reads, other, abra] = [
+    role('OPERATOR_MANAGER', ['ratings.read']),
+    role('BOOKING_STAFF', ['bookings.read']),
+    role('SUPPORT', ['ratings.read', 'offers.read']),
+  ];
+  const person = (userType: string, held: { _id: Types.ObjectId }, extra: Record<string, unknown>) => ({
+    _id: id(),
+    userType,
+    roleIds: [held._id],
+    email: 'someone@mail.test',
+    phone: '+919800000009',
+    ...extra,
+  });
+  const otherOperator = id();
+  const all = { dataScope: { type: 'ALL', operatorIds: [] } };
+  const only = (operator: Types.ObjectId) => ({
+    dataScope: { type: 'SELECTED_OPERATORS', operatorIds: [operator] },
+  });
+  const manager = person('OPERATOR_STAFF', reads!, { operatorId, ...only(operatorId) });
+  const counter = person('OPERATOR_STAFF', other!, { operatorId, ...only(operatorId) });
+  const rival = person('OPERATOR_STAFF', reads!, { operatorId: otherOperator, ...only(otherOperator) });
+  const support = person('STAFF', abra!, all);
+  const limited = person('STAFF', abra!, only(operatorId));
+  const elsewhere = person('STAFF', abra!, only(otherOperator));
+  const noRight = person('STAFF', other!, all);
+  const everybody = [manager, counter, rival, support, limited, elsewhere, noRight];
+
+  async function route(type: string, payload: Record<string, unknown>) {
+    const kit = setup();
+    const roles = { findAll: jest.fn().mockResolvedValue([reads, other, abra]) };
+    const users = {
+      findActiveByRoleIds: (roleIds: Types.ObjectId[], filter?: { operatorId?: Types.ObjectId }) =>
+        Promise.resolve(
+          everybody.filter(
+            (user) =>
+              user.roleIds.some((held) => roleIds.some((wanted) => wanted.equals(held))) &&
+              (!filter?.operatorId ||
+                filter.operatorId.equals((user as { operatorId?: Types.ObjectId }).operatorId ?? id())),
+          ),
+        ),
+    };
+    const router = new EventRouter(
+      kit.registry as never,
+      kit.dispatcher as never,
+      kit.live as never,
+      kit.messages as never,
+      roles as never,
+      users as never,
+      { pdfForBooking: jest.fn() } as never,
+    );
+    new CoreEventRulesRegistration(router).onModuleInit();
+    await router.handle(event(type, payload));
+    const told = new Map(kit.delivered().map(([who, content]) => [String(who.userId), content]));
+    return { ...kit, told };
+  }
+
+  const submitted = (stars: number) =>
+    route('rating.submitted', {
+      ratingId: 'r1',
+      operatorId: operatorId.toHexString(),
+      operatorName: 'Alpha Lines',
+      pnr: 'ABR9Z4K1PQ',
+      route: 'A to B',
+      stars,
+    });
+
+  it.each([5, 4, 3])('%i stars: only the operator\'s people who may read ratings', async (stars) => {
+    const { told } = await submitted(stars);
+    expect([...told.keys()]).toEqual([String(manager._id)]);
+    expect(told.get(String(manager._id))).toMatchObject({
+      title: 'New customer feedback',
+      body: `${stars} of 5 stars for A to B (ABR9Z4K1PQ).`,
+      data: { route: '/ratings?open=ABR9Z4K1PQ' },
+    });
+  });
+
+  it.each([2, 1])('%i stars: also the Abra staff who may read this operator\'s ratings', async (stars) => {
+    const { told } = await submitted(stars);
+    expect([...told.keys()].sort()).toEqual([manager, support, limited].map((user) => String(user._id)).sort());
+    expect(told.get(String(support._id))).toMatchObject({
+      title: 'Low customer rating',
+      body: `Alpha Lines: ${stars} of 5 stars for A to B (ABR9Z4K1PQ).`,
+    });
+  });
+
+  it('leaves every other staff notice as it was: all staff with the permission, whatever their operators', async () => {
+    const { told } = await route('offer.requested', { operatorId: operatorId.toHexString(), code: 'SAVE10' });
+    expect([...told.keys()].sort()).toEqual([support, limited, elsewhere].map((user) => String(user._id)).sort());
+    const limitedRules = CORE_EVENT_RULES.filter((rule) =>
+      rule.notices?.some((notice) => notice.to.some((to) => to.kind === 'staff' && to.withinScope)),
+    );
+    expect(limitedRules.map((rule) => rule.event)).toEqual(['rating.submitted']);
+  });
+
+  it('sends no WhatsApp and no email', async () => {
+    const { dispatcher, messages } = await submitted(1);
+    expect(messages.send).not.toHaveBeenCalled();
+    for (const call of dispatcher.deliver.mock.calls) {
+      expect([...(call[2] as { covered: Set<string> }).covered].sort()).toEqual(['EMAIL', 'WHATSAPP']);
+    }
+  });
+});
+
 describe('event router: messages', () => {
   const confirmed = (extra: Record<string, unknown> = {}) =>
     event('booking.confirmed', {
@@ -264,6 +369,33 @@ describe('event router: messages', () => {
     expect(messages.send).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'REFUND_PAID', channel: 'WHATSAPP' }),
     );
+    // The notice says it was sent, not that the bank paid it
+    const notices = JSON.stringify(dispatcher.deliver.mock.calls);
+    expect(notices).toContain('Refund sent');
+    expect(notices).toContain('Your bank may take 5 to 7 working days');
+    expect(notices).not.toContain('is completed');
+  });
+
+  it('names the bus operator when the operator cancelled, and only then', async () => {
+    for (const [cancelledBy, key] of [
+      ['OPERATOR', 'booking_cancelled_operator'],
+      ['CUSTOMER', 'booking_cancelled'],
+      ['ADMIN', 'booking_cancelled'],
+    ]) {
+      const { router, sent } = setup();
+      await router.handle(
+        event('booking.cancelled', {
+          bookingId: 'b1',
+          customerId: customerA._id.toHexString(),
+          contactName: 'Asha',
+          contactPhone: '+919800000002',
+          pnr: 'ABR123',
+          route: 'A to B',
+          cancelledBy,
+        }),
+      );
+      expect(sent().map(([input]) => input.template?.key)).toEqual([key]);
+    }
   });
 
   it('counts a failed message as a failure to retry', async () => {

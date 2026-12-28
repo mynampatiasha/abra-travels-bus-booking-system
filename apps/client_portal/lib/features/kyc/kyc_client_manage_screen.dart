@@ -7,6 +7,7 @@ import 'package:shared_core/shared_core.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:shared_network/shared_network.dart';
+import 'package:shared_notifications/shared_notifications.dart';
 import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
 
@@ -1200,6 +1201,23 @@ class BusKycScreen extends ConsumerStatefulWidget {
 }
 
 class _BusKycScreenState extends ConsumerState<BusKycScreen> {
+  StreamSubscription<NotificationItem>? _arrivals;
+
+  @override
+  void initState() {
+    super.initState();
+    // Abra's answer arrives as a notification: show the new state with it.
+    _arrivals = ref.read(notificationCenterProvider).arrivals.listen((_) {
+      if (mounted) ref.invalidate(busKycProvider(widget.busId));
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_arrivals?.cancel());
+    super.dispose();
+  }
+
   final Map<String, Object?> _answers = <String, Object?>{};
   String? _loadedId;
   bool _editing = false;

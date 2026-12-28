@@ -26,6 +26,13 @@ export interface CustomerMessageTemplate {
   subject: string;
   /** The full message: WhatsApp body, email body and log copy. Absent for SMS-only templates. */
   text?: string;
+  /** Email body and log copy when they differ from the words Meta approved for WhatsApp. */
+  emailText?: string;
+  /**
+   * The approved template sent on WhatsApp until Meta approves this one. It must have the same
+   * variables in the same order.
+   */
+  whatsAppUntilApproved?: string;
   /** The short SMS version (DLT). Absent when the template is never sent by SMS. */
   sms?: string;
   /**
@@ -115,6 +122,26 @@ export const CUSTOMER_MESSAGE_TEMPLATES = [
     sms: 'Abra Travels: PNR {pnr} cancelled. Refund {refundAmountText} in 5-7 working days. -ABRA',
   },
   {
+    // The bus operator cancelled this one booking; to be created in Meta
+    key: 'booking_cancelled_operator',
+    kind: 'BOOKING_CANCELLED',
+    category: 'UTILITY',
+    whatsAppUntilApproved: 'booking_cancelled',
+    subject: 'Booking cancelled by the bus operator: {pnr}',
+    text: [
+      "Hi {contactName}, we're sorry. The bus operator has cancelled your booking.",
+      '',
+      '🎫 *PNR:* {pnr}',
+      '📍 *Route:* {route}',
+      '📅 *Departure:* {departureText}',
+      '💰 *Full refund:* {refundAmountText}',
+      '',
+      "We'll notify you when your refund is sent. You can check your booking details in the Abra Travels app.",
+      SIGN_OFF,
+    ].join('\n'),
+    sms: 'Abra Travels: PNR {pnr} cancelled by the bus operator. Refund {refundAmountText} in 5-7 working days. -ABRA',
+  },
+  {
     key: 'refund_processed',
     kind: 'REFUND_PAID',
     category: 'UTILITY',
@@ -126,7 +153,18 @@ export const CUSTOMER_MESSAGE_TEMPLATES = [
       '🎫 *PNR:* {pnr}',
       '*Reference number:* {reference}',
       '',
+      // Meta's approved words: change them only together with the template in WhatsApp Manager
       'It may take 1–3 working days to reflect in your account, depending on your bank.',
+      SIGN_OFF,
+    ].join('\n'),
+    emailText: [
+      'Hi {contactName}, your refund has been sent to your bank ✅',
+      '',
+      '💰 *Refund amount:* {amountText}',
+      '🎫 *PNR:* {pnr}',
+      '*Reference number:* {reference}',
+      '',
+      'It can take 5 to 7 working days to show in your account, depending on your bank.',
       SIGN_OFF,
     ].join('\n'),
     sms: 'Abra Travels: Refund {amountText} for PNR {pnr} processed. Ref {reference} -ABRA',
@@ -544,6 +582,8 @@ export const META_TEMPLATE_PARAMETERS: Readonly<Record<string, readonly string[]
     'amountText',
   ],
   booking_cancelled: ['contactName', 'pnr', 'route', 'departureText', 'refundAmountText'],
+  // To be created in Meta; `booking_cancelled` is sent until then
+  booking_cancelled_operator: ['contactName', 'pnr', 'route', 'departureText', 'refundAmountText'],
   refund_processed: ['contactName', 'amountText', 'pnr', 'reference'],
   payment_failed: ['contactName', 'amountText', 'route', 'reason', 'holdMinutes'],
   bus_delayed: ['contactName', 'route', 'pnr', 'minutes', 'reason', 'newDepartureTime'],
@@ -636,6 +676,29 @@ export function dltTemplateBody(text: string): string {
   return text.replace(PLACEHOLDER, '{#var#}');
 }
 
+/** Switch for the new WhatsApp/email trip feedback template with Rate us button (OFF by default). */
+export function isRateLinkEnabled(): boolean {
+  return process.env.WHATSAPP_RATE_LINK_ENABLED === 'true';
+}
+
+export const TRIP_COMPLETED_FEEDBACK_V2_TEXT = [
+  "🎉 *You've arrived, {contactName}!*",
+  '',
+  'Your journey on *{route}* is complete. Thank you for travelling with us! 🚌💙',
+  '',
+  '*How was your trip?*',
+  '⭐ ⭐ ⭐ ⭐ ⭐',
+  '',
+  'Tap *Rate us* below. It takes less than a minute, and your feedback helps us make every journey better. 🙏',
+  '',
+  SIGN_OFF,
+].join('\n');
+
+const TRIP_COMPLETED_FEEDBACK_V2_EMAIL_TEXT = TRIP_COMPLETED_FEEDBACK_V2_TEXT.replace(
+  'Tap *Rate us* below.',
+  'Rate your trip here: {rateUrl}.',
+).replace(/\*/g, '');
+
 /** What is sent for one template and one event, on every channel the template has. */
 export interface FilledCustomerMessage {
   key: string;
@@ -643,6 +706,8 @@ export interface FilledCustomerMessage {
   subject: string;
   /** Full text: email body, log copy, and the body of the general WhatsApp template. */
   text: string;
+  /** Plain email body when it differs from WhatsApp (e.g. full link instead of button prompt). */
+  emailText?: string;
   /** The values of WhatsApp `{{1}}, {{2}}, ...` for the template's own approved version. */
   whatsAppParameters: string[];
   whatsAppButtonParameter?: string;
@@ -658,12 +723,18 @@ const forParameter = (value: string): string => value.replace(/\s+/g, ' ').trim(
 export function fillCustomerMessage(
   key: CustomerTemplateKey,
   payload: Record<string, unknown>,
+  options?: { rateLinkEnabled?: boolean },
 ): FilledCustomerMessage {
   const template = customerTemplate(key);
-  const text = template.text ?? template.sms ?? '';
-  // Static "Visit Website" buttons take no parameter; only the login code has one
-  const button =
-    template.category === 'AUTHENTICATION' && template.buttonField
+  const useRateLink =
+    key === 'trip_completed_feedback' && (options?.rateLinkEnabled ?? isRateLinkEnabled());
+  const text = useRateLink
+    ? TRIP_COMPLETED_FEEDBACK_V2_TEXT
+    : (template.text ?? template.sms ?? '');
+  // Static "Visit Website" buttons take no parameter; only the login code (and rate link when ON) has one
+  const button = useRateLink
+    ? valueOf(payload.rateToken)
+    : template.category === 'AUTHENTICATION' && template.buttonField
       ? valueOf(payload[template.buttonField])
       : '';
   return {
@@ -671,6 +742,11 @@ export function fillCustomerMessage(
     kind: template.kind,
     subject: fillTemplate(template.subject, payload).slice(0, 200),
     text: fillTemplate(text, payload),
+    ...(useRateLink
+      ? { emailText: fillTemplate(TRIP_COMPLETED_FEEDBACK_V2_EMAIL_TEXT, payload) }
+      : template.emailText
+        ? { emailText: fillTemplate(template.emailText, payload) }
+        : {}),
     whatsAppParameters: fieldsOf(text).map((field) => forParameter(valueOf(payload[field])) || '-'),
     ...(button ? { whatsAppButtonParameter: button } : {}),
     whatsAppDocument: 'document' in template && template.document === true,

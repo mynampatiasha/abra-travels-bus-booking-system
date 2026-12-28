@@ -322,6 +322,36 @@ describe('Booking held seats e2e (abra_supply_test)', () => {
     }
   });
 
+  it('keeps a seat the operator marked for ladies for women only, and no other seat', async () => {
+    const main = tripId;
+    tripId = new Types.ObjectId();
+    const layoutId = new Types.ObjectId();
+    const layouts = context.connection.collection('seat_layouts');
+    const place = (seatNumber: string, col: number, isLadies = false) => ({ seatNumber, deck: 1, row: 0, col, type: 'SEAT', isLadies });
+    await layouts.insertOne({ _id: layoutId, busId: new Types.ObjectId(), operatorId, version: 1, map: ['SS_LS'], seats: [place('1', 0), place('2', 1), place('3', 3, true), place('4', 4)] });
+    await trips().insertOne({ _id: tripId, operatorId, status: 'SCHEDULED', departureAt: new Date(Date.now() + 86_400_000), bus: { berthType: 'SEATER' }, seatLayoutVersionId: layoutId, boardingPoints: [], droppingPoints: [] });
+    await seats().insertMany(
+      ['1', '2', '3', '4'].map((seatNumber) => ({ tripId, operatorId, seatNumber, deck: 'LOWER', seatType: 'SEATER', status: 'AVAILABLE', pricePaise: 10_000 })),
+    );
+    const man = (seat: string) => ({ ...passenger(seat, 'Ravi Rao'), gender: 'MALE' });
+    try {
+      const marked = await hold(ben, ['3']);
+      const refused = await book(ben, { lockId: marked.lockId, passengers: [man('3')], contact }).expect(400);
+      expect(JSON.stringify(refused.body)).toContain('Seat 3 is for women only');
+      await book(ben, { lockId: marked.lockId, passengers: [passenger('3', 'Meera Rao')], contact }).expect(201);
+      // A seat that is neither marked nor beside a woman stays open to everyone
+      const plain = await hold(anna, ['1']);
+      await book(anna, { lockId: plain.lockId, passengers: [man('1')], contact }).expect(201);
+    } finally {
+      await layouts.deleteOne({ _id: layoutId });
+      await seats().deleteMany({ tripId });
+      await trips().deleteMany({ _id: tripId });
+      await context.connection.collection('seat_lock_groups').deleteMany({ tripId });
+      await context.connection.collection('bookings').deleteMany({ tripId });
+      tripId = main;
+    }
+  });
+
   it('makes booking references that are easy to read out', () => {
     const seen = new Set(Array.from({ length: 200 }, () => newPnr()));
     expect(seen.size).toBe(200);

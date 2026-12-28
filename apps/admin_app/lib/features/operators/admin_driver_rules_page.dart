@@ -317,6 +317,7 @@ class _State extends ConsumerState<AdminDriverRulesPage> with SingleTickerProvid
               items: const [
                 DropdownMenuItem(value: 'DAILY', child: Text('Every day')),
                 DropdownMenuItem(value: 'WEEKLY', child: Text('Every week')),
+                DropdownMenuItem(value: 'MONTHLY', child: Text('Every month')),
                 DropdownMenuItem(value: 'EVENT', child: Text('When it happens')),
               ],
               onChanged: (v) => setLocal(() => freq = v ?? freq),
@@ -463,7 +464,7 @@ class _State extends ConsumerState<AdminDriverRulesPage> with SingleTickerProvid
               key: Key('report-type-${r['id']}'),
               child: ExpansionTile(
                 title: Text('${r['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text(r['freq'] == 'DAILY' ? 'Every day' : r['freq'] == 'WEEKLY' ? 'Every week' : 'When it happens'),
+                subtitle: Text(r['freq'] == 'DAILY' ? 'Every day' : r['freq'] == 'WEEKLY' ? 'Every week' : r['freq'] == 'MONTHLY' ? 'Every month' : 'When it happens'),
                 children: [
                   for (final q in ((r['fields'] as List?) ?? const <Object?>[]).whereType<Map<dynamic, dynamic>>().map((m) => m.cast<String, dynamic>()))
                     ListTile(

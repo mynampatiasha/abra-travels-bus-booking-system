@@ -26,7 +26,8 @@ const DAY = 24 * HOUR;
  *   B1 CONFIRMED   operator B, trip T3 (Vijayawada to Guntur)  amount 10 001  commission   999
  *   X1 FAILED      operator B (not a sale)                      amount 99 999
  *   OLD CONFIRMED  operator A, 10 days ago (only in 30 days)    amount 40 000  commission 4 000
- * 7 days: 4 bookings, gross 110 001, commission 10 999.  30 days: 5 bookings, gross 150 001, commission 14 999.
+ * A booking cancelled in full is a sale but is not counted as a booking (since 26 Dec 2026).
+ * 7 days: 3 bookings, gross 110 001, commission 10 999.  30 days: 4 bookings, gross 150 001, commission 14 999.
  */
 describe('Admin dashboard and reports e2e (D.1, D.32)', () => {
   let context: AuthTestContext;
@@ -191,11 +192,12 @@ describe('Admin dashboard and reports e2e (D.1, D.32)', () => {
     it('number cards for 7 days match the seeded transactions', async () => {
       const view = dataOf<any>(await get('/admin/dashboard?range=7d', admin).expect(200));
       const card = (key: string) => view.cards.find((c: any) => c.key === key);
-      expect(card('bookings').value).toBe(4);
+      // A3 was cancelled in full: it is not counted as a booking
+      expect(card('bookings').value).toBe(3);
       expect(card('gross').value).toBe(110_001);
       expect(card('commission').value).toBe(10_999);
       expect(card('operators').value).toBe(2);
-      expect(card('trips').value).toBe(1);
+      expect(card('trips').value).toBe(2); // T1 and T2 left in these 7 days, neither was cancelled
       expect(card('live').value).toBe(1);
       expect(card('refunds').value).toBe(1);
       // trips that left in 7 days: T1 30/40 and T2 10/40 -> 40/80 = 50 %
@@ -231,16 +233,19 @@ describe('Admin dashboard and reports e2e (D.1, D.32)', () => {
         route: 'Vijayawada to Guntur',
         bookings: 3,
         grossPaise: 90_001,
+        netPaise: 90_001,
       });
       expect(view.topOperators[0]).toMatchObject({
         operator: 'Krishna Coaches',
-        bookings: 3,
+        bookings: 2,
         grossPaise: 100_000,
       });
+      // Paid bookings only: a failed payment is no booking and has its own line above
       expect(view.bookingStatus).toEqual(
         expect.arrayContaining([
-          { status: 'CONFIRMED', count: 2 },
-          { status: 'FAILED', count: 1 },
+          { status: 'CONFIRMED', label: 'Upcoming', count: 2 },
+          { status: 'COMPLETED', label: 'Completed', count: 1 },
+          { status: 'CANCELLED', label: 'Cancelled', count: 1 },
         ]),
       );
       expect(Array.isArray(view.latestActivity)).toBe(true);
@@ -249,7 +254,7 @@ describe('Admin dashboard and reports e2e (D.1, D.32)', () => {
     it('export is a CSV file of the same numbers', async () => {
       const res = await get('/admin/dashboard/export?range=7d', admin).expect(200);
       expect(res.headers['content-type']).toContain('text/csv');
-      expect(res.text).toContain('"Gross sales","1100.01","Rs"');
+      expect(res.text).toContain('"Sales after refunds","1100.01","₹"');
     });
 
     it('Support and Accounts may look; operators and customers may not; a bad range is refused', async () => {
@@ -265,7 +270,14 @@ describe('Admin dashboard and reports e2e (D.1, D.32)', () => {
     it('sales: rows are the paid bookings; totals and the day chart add up', async () => {
       const report = dataOf<any>(await get('/admin/reports/sales?range=7d', admin).expect(200));
       expect(report.rows.map((r: any) => r.pnr).sort()).toEqual(['A1', 'A2', 'A3', 'B1']);
-      expect(report.totals).toEqual({ bookings: 4, grossPaise: 110_001, commissionPaise: 10_999 });
+      expect(report.totals).toEqual({
+        bookings: 3,
+        cancelled: 1,
+        grossPaise: 110_001,
+        refundedPaise: 0,
+        netPaise: 110_001,
+        commissionPaise: 10_999,
+      });
       expect(report.byDay.reduce((s: number, d: any) => s + d.grossPaise, 0)).toBe(110_001);
       const searched = dataOf<any>(
         await get('/admin/reports/sales?range=7d&search=godavari', admin).expect(200),
@@ -277,7 +289,7 @@ describe('Admin dashboard and reports e2e (D.1, D.32)', () => {
       const ops = dataOf<any>(await get('/admin/reports/operators?range=30d', admin).expect(200));
       const a = ops.rows.find((r: any) => r.operator === 'Krishna Coaches');
       expect(a).toMatchObject({
-        bookings: 4,
+        bookings: 3,
         salesPaise: 140_000,
         cancelled: 1,
         commissionPaise: 14_000,

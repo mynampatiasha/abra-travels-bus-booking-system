@@ -20,6 +20,7 @@ import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
 import { LivePublisher } from '../realtime/live_updates_channel.service';
 import { TRIP_MODEL, type Trip } from '../trips/schemas/trip.schema';
 import { TripStartHookService } from './trip_start_hook.service';
+import { assertNotTooEarly } from './trip_time_rules';
 import { isUserCrewOfTrip } from '../drivers/driver_identity';
 
 export interface DelayTripInput {
@@ -94,6 +95,7 @@ export class TripOperationsCoreService {
     if (trip.status !== 'SCHEDULED' && trip.status !== 'DELAYED') {
       throw new ApiException('VALIDATION_FAILED', `Cannot start boarding for a trip in ${trip.status} status.`);
     }
+    assertNotTooEarly(trip, 'BOARDING');
 
     const now = new Date();
     const prevStatus = trip.status;
@@ -156,6 +158,7 @@ export class TripOperationsCoreService {
         `Trip must be in BOARDING status before it can depart. Current status: ${trip.status}.`,
       );
     }
+    if (!trip.departedAt) assertNotTooEarly(trip, 'START');
 
     const hookResult = await this.tripStartHook.canStartTrip(tripId, driverId);
     if (!hookResult.allowed) {
@@ -213,6 +216,8 @@ export class TripOperationsCoreService {
     if (trip.status === 'CANCELLED' || trip.status === 'ARRIVED') {
       throw new ApiException('VALIDATION_FAILED', `Cannot start a trip in ${trip.status} status.`);
     }
+    // A trip already on the road that only resumes after a delay is not asked again
+    if (!trip.departedAt) assertNotTooEarly(trip, 'START');
 
     if (trip.status === 'BOARDING' || trip.status === 'DELAYED') {
       const hookResult = await this.tripStartHook.canStartTrip(tripId, driverId);

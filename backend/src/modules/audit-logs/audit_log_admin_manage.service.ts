@@ -162,6 +162,8 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'safety.sos.resolved': 'Resolved an SOS alert',
   'safety.sos.false-alarm': 'Marked an SOS alert as false alarm',
   'safety.sos.note': 'Added a note to an SOS alert',
+  'safety.sos.operator-handling': 'Operator is handling an SOS alert',
+  'safety.sos.operator-update': 'Operator added an update to an SOS alert',
   'safety.settings.updated': 'Changed safety settings',
   'settings.approvers-updated': 'Chose who is told about KYC, bank and SOS',
   'safety.team.added': 'Added a member to the safety team',

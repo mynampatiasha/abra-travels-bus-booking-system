@@ -581,9 +581,15 @@ describe('Settlements and payouts (e2e, abra_phase6_test)', () => {
     });
 
     it('the detail has the lines and the rule; the statement is a PDF', async () => {
-      const detail = dataOf<{ lines: Array<{ pnr: string; kind: string }>; rule: string; netPaise: number; history: Array<{ by: string }> }>(await get(ownerA, `/client/settlements/${aSettlement}`).expect(200));
+      const detail = dataOf<{ lines: Array<{ pnr: string; kind: string; farePaise: number; seatFarePaise: number; couponSharePaise: number }>; rule: string; netPaise: number; history: Array<{ by: string }> }>(await get(ownerA, `/client/settlements/${aSettlement}`).expect(200));
       expect(detail.netPaise).toBe(380_000);
       expect(detail.lines).toHaveLength(5); // 4 bookings + 1 refund
+      // The fare, the coupon share and the commission are shown apart and add up
+      for (const line of detail.lines.filter((l) => l.kind === 'BOOKING')) {
+        expect(line.seatFarePaise).toBeGreaterThan(0);
+        expect(line.couponSharePaise).toBeGreaterThanOrEqual(0);
+        expect(line.seatFarePaise - line.couponSharePaise).toBe(line.farePaise);
+      }
       expect(detail.rule).toContain('net = gross - commission - refunds');
       expect(detail.history.every((h) => h.by === '')).toBe(true); // staff ids are not shown to the operator
       const pdf = await get(ownerA, `/client/settlements/${aSettlement}/statement.pdf`).buffer(true).parse((res, cb) => {

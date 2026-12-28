@@ -114,6 +114,8 @@ class ClientFareItem {
     this.till,
     required this.status,
     required this.customerPaysWeekday,
+    required this.customerPaysWeekend,
+    required this.customerPaysFestival,
   });
 
   final String id;
@@ -128,8 +130,18 @@ class ClientFareItem {
   final String? till;
   final String status;
   final CustomerPaysBreakdownData customerPaysWeekday;
+  final CustomerPaysBreakdownData customerPaysWeekend;
+  final CustomerPaysBreakdownData customerPaysFestival;
 
   factory ClientFareItem.fromJson(Map<String, dynamic> json) {
+    // The server works out what the customer pays (live Admin rates); the fare alone if it did not
+    CustomerPaysBreakdownData paysOf(String key, String fareKey) {
+      final raw = json[key];
+      if (raw is Map<String, dynamic>) return CustomerPaysBreakdownData.fromJson(raw);
+      final fare = (json[fareKey] as num?)?.toInt() ?? 0;
+      return CustomerPaysBreakdownData(fare: fare, cm: 0, gst: 0, fee: 0, total: fare);
+    }
+
     return ClientFareItem(
       id: json['id'] as String? ?? '',
       operatorId: json['operatorId'] as String? ?? '',
@@ -142,15 +154,9 @@ class ClientFareItem {
       from: json['from'] as String? ?? '',
       till: json['till'] as String?,
       status: json['status'] as String? ?? 'ACTIVE',
-      customerPaysWeekday: json['customerPaysWeekday'] is Map<String, dynamic>
-          ? CustomerPaysBreakdownData.fromJson(json['customerPaysWeekday'] as Map<String, dynamic>)
-          : CustomerPaysBreakdownData(
-              fare: (json['weekday'] as num?)?.toInt() ?? 0,
-              cm: 0,
-              gst: 0,
-              fee: 0,
-              total: (json['weekday'] as num?)?.toInt() ?? 0,
-            ),
+      customerPaysWeekday: paysOf('customerPaysWeekday', 'weekday'),
+      customerPaysWeekend: paysOf('customerPaysWeekend', 'weekend'),
+      customerPaysFestival: paysOf('customerPaysFestival', 'festival'),
     );
   }
 }
@@ -227,6 +233,8 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
         'Weekend (Rs)',
         'Festival (Rs)',
         'Customer Pays Weekday (Rs)',
+        'Customer Pays Weekend (Rs)',
+        'Customer Pays Festival (Rs)',
         'Status',
         'Valid From',
       ],
@@ -235,7 +243,9 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
         3: AbraExcelType.money,
         4: AbraExcelType.money,
         5: AbraExcelType.money,
-        7: AbraExcelType.date,
+        6: AbraExcelType.money,
+        7: AbraExcelType.money,
+        9: AbraExcelType.date,
       },
       rows: <List<Object?>>[
         for (final f in fares)
@@ -246,6 +256,8 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
             f.weekend / 100.0,
             f.festival / 100.0,
             f.customerPaysWeekday.total / 100.0,
+            f.customerPaysWeekend.total / 100.0,
+            f.customerPaysFestival.total / 100.0,
             f.status,
             f.from,
           ],
@@ -390,6 +402,8 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
                             DataColumn(label: Text('Weekend')),
                             DataColumn(label: Text('Festival')),
                             DataColumn(label: Text('Customer pays (weekday)')),
+                            DataColumn(label: Text('Customer pays (weekend)')),
+                            DataColumn(label: Text('Customer pays (festival)')),
                             DataColumn(label: Text('Status')),
                             DataColumn(label: Text('Actions')),
                           ],
@@ -401,6 +415,8 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
                               DataCell(Text(formatRs(f.weekend))),
                               DataCell(Text(formatRs(f.festival))),
                               DataCell(Text(formatRs(f.customerPaysWeekday.total), style: const TextStyle(fontWeight: FontWeight.w800, color: AbraColors.tealDark))),
+                              DataCell(Text(formatRs(f.customerPaysWeekend.total), style: const TextStyle(fontWeight: FontWeight.w800, color: AbraColors.tealDark))),
+                              DataCell(Text(formatRs(f.customerPaysFestival.total), style: const TextStyle(fontWeight: FontWeight.w800, color: AbraColors.tealDark))),
                               DataCell(PortalStatusChip(status: f.status)),
                               DataCell(
                                 Row(
@@ -557,6 +573,9 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
           }
           final rates = pricingRates;
           final calc = rates?.compute(weekday);
+          // The same calculation for the other two days, shown under the weekday breakdown
+          final calcWeekend = rates?.compute(weekend);
+          final calcFestival = rates?.compute(festival);
 
           return AlertDialog(
             title: Text(isEdit ? 'Edit fare' : 'New fare'),
@@ -607,7 +626,7 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
                     TextField(
                       controller: weekdayCtrl,
                       keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Weekday fare (Rs) *', prefixText: 'Rs '),
+                      decoration: const InputDecoration(labelText: 'Weekday fare (₹) *', prefixText: '₹ '),
                       onChanged: (v) {
                         setDState(() {
                           weekday = (int.tryParse(v) ?? 0) * 100;
@@ -618,7 +637,7 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
                     TextField(
                       controller: weekendCtrl,
                       keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Weekend fare (Rs) *', prefixText: 'Rs '),
+                      decoration: const InputDecoration(labelText: 'Weekend fare (₹) *', prefixText: '₹ '),
                       onChanged: (v) {
                         setDState(() {
                           weekend = (int.tryParse(v) ?? 0) * 100;
@@ -629,7 +648,7 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
                     TextField(
                       controller: festivalCtrl,
                       keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Festival fare (Rs) *', prefixText: 'Rs '),
+                      decoration: const InputDecoration(labelText: 'Festival fare (₹) *', prefixText: '₹ '),
                       onChanged: (v) {
                         setDState(() {
                           festival = (int.tryParse(v) ?? 0) * 100;
@@ -715,6 +734,14 @@ class _ClientFaresScreenState extends ConsumerState<ClientFaresScreen> {
                                 Text(formatRs(calc.total), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: AbraColors.tealDark)),
                               ],
                             ),
+                            if (calcWeekend != null && calcFestival != null) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                'Weekend: ${formatRs(calcWeekend.total)} · Festival: ${formatRs(calcFestival.total)}',
+                                key: const Key('fare-customer-pays-other-days'),
+                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: AbraColors.tealDark),
+                              ),
+                            ],
                           ],
                         ],
                       ),

@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb;
+    show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
 
 /// Where this browser or phone stands on showing notifications.
 enum PushPermission {
@@ -62,6 +62,23 @@ abstract final class AbraFirebaseConfig {
       'BPZ2Voyr7V1RNKE41hXL6u3fvaYetvzB5cHsT6KdobjP5BJlKLv4pPKEMystw4eLo4nqaPSiRm66QdHoM9L46tM';
 }
 
+/// Tells an iPhone what to do with a push that arrives while the app is open:
+/// show nothing itself, because the app shows its own card for the same
+/// notification and the person must see it once. iOS remembers this setting, so
+/// it is always sent. Android and the web have no such setting.
+@visibleForTesting
+Future<void> useOwnCardWhileOpen({
+  required String platform,
+  required Future<void> Function({bool alert, bool badge, bool sound}) set,
+}) async {
+  if (platform != 'IOS') return;
+  try {
+    await set(alert: false, badge: false, sound: false);
+  } on Object {
+    // iOS shows nothing by itself unless it was told to.
+  }
+}
+
 /// Firebase Cloud Messaging. On the web it needs `web/firebase-messaging-sw.js`
 /// next to `index.html`, which shows the message while the app is closed.
 class FirebaseDevicePush implements DevicePush {
@@ -73,6 +90,7 @@ class FirebaseDevicePush implements DevicePush {
   final FirebaseOptions options;
   final String vapidKey;
   String? _token;
+  var _openAppSet = false;
 
   @override
   String get platform => kIsWeb
@@ -86,7 +104,15 @@ class FirebaseDevicePush implements DevicePush {
     if (Firebase.apps.isEmpty) {
       await Firebase.initializeApp(options: kIsWeb ? options : null);
     }
-    return FirebaseMessaging.instance;
+    final messaging = FirebaseMessaging.instance;
+    if (!_openAppSet) {
+      _openAppSet = true;
+      await useOwnCardWhileOpen(
+        platform: platform,
+        set: messaging.setForegroundNotificationPresentationOptions,
+      );
+    }
+    return messaging;
   }
 
   @override

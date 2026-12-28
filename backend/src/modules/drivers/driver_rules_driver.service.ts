@@ -9,6 +9,7 @@ import { AuditLogService } from '../audit-logs/services/audit-log.service';
 import { BOOKING_MODEL, type BookingRow } from '../bookings/bookings_customer.service';
 import { EffectivePermissionsService } from '../rbac/services/effective-permissions.service';
 import { TripOperationsCoreService } from '../trip-operations/trip_operations_core.service';
+import { assertNotTooEarly, endTripWarning } from '../trip-operations/trip_time_rules';
 import { TRIP_MODEL, type Trip } from '../trips/schemas/trip.schema';
 import { applicableItems } from './driver_rules_effective';
 import { type SubmitChecklistDto } from './dto/driver_rules.dto';
@@ -304,6 +305,8 @@ export class DriverRulesDriverService {
         'This trip has already left or is closed, so "Before you start" can no longer be sent.',
       );
     }
+    // Refused here too, so the bus owner is not told about checks of a trip that cannot start yet
+    assertNotTooEarly(trip, 'START');
 
     const { pre } = await this.getRulesForOperator(trip.operatorId);
     const applicable = applicableItems(pre, trip);
@@ -517,6 +520,10 @@ export class DriverRulesDriverService {
       .lean<TripCheck>()
       .exec();
 
+    const position = await this.connection
+      .collection<{ latitude: number; longitude: number; recordedAt: Date }>('live_tracking')
+      .findOne({ tripId: trip._id });
+
     return {
       tripId: trip._id.toHexString(),
       tripCode: trip.tripCode ?? '',
@@ -524,7 +531,19 @@ export class DriverRulesDriverService {
       busRegistration: trip.bus?.registrationNumber ?? '',
       items: applicable,
       existingCheck,
+      startOdometer: await this.startOdometerOf(trip._id),
+      // The app asks "End this trip now?" when this is set
+      endWarning: endTripWarning(trip, position),
     };
+  }
+
+  /** The reading given in "Before you start", when there is one. */
+  private async startOdometerOf(tripId: Types.ObjectId): Promise<number | undefined> {
+    const pre = await this.tripChecks
+      .findOne({ tripId, kind: 'PRE' })
+      .lean<{ odometer?: number | null }>()
+      .exec();
+    return pre?.odometer ?? undefined;
   }
 
   async submitEndTripChecklist(
@@ -582,6 +601,15 @@ export class DriverRulesDriverService {
         level,
         files: ans.files ?? [],
       });
+    }
+
+    const startOdometer = await this.startOdometerOf(trip._id);
+    if (dto.odometer !== undefined && startOdometer !== undefined && dto.odometer < startOdometer) {
+      const problem = `The end reading (${dto.odometer} km) is lower than the start reading (${startOdometer} km).`;
+      if (!dto.odometerConfirmed) {
+        throw new ApiException('VALIDATION_FAILED', `${problem} Please check it.`);
+      }
+      warnings.push(`${problem} The captain says the start reading was wrong.`);
     }
 
     const result = warnings.length ? 'WARNINGS' : 'PASSED';

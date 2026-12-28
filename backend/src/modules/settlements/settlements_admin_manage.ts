@@ -43,6 +43,8 @@ export class SettlementListQueryDto extends createZodDto(
   }),
 ) {}
 
+export class SettlementSummaryQueryDto extends createZodDto(z.object({ operatorId: objectIdString.optional() })) {}
+
 export class SettlementExportQueryDto extends createZodDto(
   z
     .object({
@@ -141,9 +143,9 @@ export class SettlementsAdminController {
 
   @Get('summary')
   @RequirePermission('settlements.read')
-  @ApiOperation({ summary: 'The number cards on top of the page', description: 'Requires settlements.read. Still to pay, paid this cycle, waiting for approval, on hold.' })
-  summary() {
-    return this.settlements.summary();
+  @ApiOperation({ summary: 'The number cards on top of the page', description: 'Requires settlements.read. Still to pay, paid this cycle, waiting for approval, on hold. Filter: operatorId.' })
+  summary(@Query() query: SettlementSummaryQueryDto) {
+    return this.settlements.summary(query.operatorId);
   }
 
   // ----- static routes before :id -----

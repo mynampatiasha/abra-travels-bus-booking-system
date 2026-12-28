@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import { FieldEncryptionService } from '../../../common/crypto/field-encryption.service';
 import { ApiException } from '../../../common/errors/api-exception';
 import { configOf } from '../../../common/rate-limit/tests/in-memory-rate-limiter.fixture';
+import { type UserType } from '../../../common/request-context/request-actor';
 import { type StoredUser } from '../../users/repositories/user.repository';
 import { type UsersService } from '../../users/services/users.service';
 import {
@@ -56,19 +57,42 @@ export class InMemoryUsers {
       : Promise.reject(new ApiException('RESOURCE_NOT_FOUND', 'User not found'));
   }
 
-  findByPhone(phone: string): Promise<StoredUser | null> {
-    return Promise.resolve([...this.users.values()].find((user) => user.phone === phone) ?? null);
+  /** Like UserRepository.findIdentityHolders: never a deleted account; only these kinds if set. */
+  private holders(
+    field: 'email' | 'phone',
+    value: string,
+    userTypes: readonly UserType[] | undefined,
+  ): StoredUser[] {
+    return [...this.users.values()].filter(
+      (user) =>
+        user[field] === value &&
+        user.status !== 'DEACTIVATED' &&
+        (userTypes === undefined || userTypes.includes(user.userType)),
+    );
   }
 
-  /** Same normalisation as UsersService.findByLoginIdentifier: email if it has '@', else phone. */
-  findByLoginIdentifier(identifier: string): Promise<StoredUser | null> {
-    const all = [...this.users.values()];
+  findAccountsByPhone(phone: string, userTypes?: readonly UserType[]): Promise<StoredUser[]> {
+    return Promise.resolve(this.holders('phone', phone, userTypes));
+  }
+
+  findByPhone(phone: string, userType: UserType): Promise<StoredUser | null> {
+    return Promise.resolve(this.holders('phone', phone, [userType])[0] ?? null);
+  }
+
+  /** Same normalisation as UsersService.findAccountsByLoginIdentifier: email if it has '@'. */
+  findAccountsByLoginIdentifier(
+    identifier: string,
+    userTypes?: readonly UserType[],
+  ): Promise<StoredUser[]> {
     if (identifier.includes('@')) {
-      const email = normalizeEmail(identifier);
-      return Promise.resolve(all.find((user) => user.email === email) ?? null);
+      return Promise.resolve(this.holders('email', normalizeEmail(identifier), userTypes));
     }
     const phone = normalizePhoneNumber(identifier);
-    return Promise.resolve(phone ? (all.find((user) => user.phone === phone) ?? null) : null);
+    return Promise.resolve(phone ? this.holders('phone', phone, userTypes) : []);
+  }
+
+  async findByLoginIdentifier(identifier: string, userType: UserType): Promise<StoredUser | null> {
+    return (await this.findAccountsByLoginIdentifier(identifier, [userType]))[0] ?? null;
   }
 
   setPassword(id: string, passwordHash: string): Promise<void> {

@@ -82,8 +82,11 @@ export class FleetBridge {
     return `${base}/#/sso?token=${encodeURIComponent(token)}`;
   }
 
-  /** Whether Fleet knows this email and password as an active admin. */
-  async isFleetAdmin(email: string, password: string): Promise<boolean> {
+  /**
+   * Whether Fleet knows this email and password as an active admin. `null`: Fleet gave no answer
+   * (switched off, too slow, an error), so nothing is known about the password.
+   */
+  async isFleetAdmin(email: string, password: string): Promise<boolean | null> {
     if (!this.enabled) return false;
     try {
       const base = (this.config.get('FLEET_API_URL') ?? '').replace(/\/+$/, '');
@@ -96,11 +99,12 @@ export class FleetBridge {
         body: JSON.stringify({ email, password }),
         signal: AbortSignal.timeout(FLEET_TIMEOUT_MS),
       });
-      if (!response.ok) return false;
+      if (!response.ok) return null;
       const body = (await response.json()) as { success?: unknown; data?: { ok?: unknown } };
-      return body.success === true && body.data?.ok === true;
+      if (typeof body.data?.ok !== 'boolean') return null;
+      return body.success === true && body.data.ok;
     } catch {
-      return false;
+      return null;
     }
   }
 }
@@ -117,6 +121,14 @@ export class PortalSignInService {
 
   private fleetFlag(userId: string): string {
     return this.limiter.key('auth', 'portal', 'fleet', userId);
+  }
+
+  private fleetTicketKey(ticketId: string): string {
+    return this.limiter.key('auth', 'portal', 'fleet-ticket', ticketId);
+  }
+
+  private fleetTicketUsedKey(ticketId: string): string {
+    return this.limiter.key('auth', 'portal', 'fleet-ticket-used', ticketId);
   }
 
   /**
@@ -163,18 +175,20 @@ export class PortalSignInService {
     if (!user.email) {
       throw new ApiException('PERMISSION_DENIED', 'You cannot open the Fleet system from here.');
     }
-    const pass = await this.accessTokens.issuePortalLaunch(user.email, 'FLEET');
+    const pass = await this.accessTokens.issuePortalLaunch(user.email, 'FLEET', true);
     return { url: this.bridge.launchUrl(pass.token) };
   }
 
   /**
    * For an admin who exists only in Fleet: the email and password are checked with Fleet. The
-   * answer for a wrong password is the same as for an unknown email.
+   * answer for a wrong password is the same as for an unknown email. When Fleet does not answer,
+   * that is said (SERVICE_UNAVAILABLE) and not counted as a wrong password. Returns a short-lived,
+   * single-use ticket so the select page can be shown before exchanging it for a one-minute pass.
    */
   async fleetOnly(
     input: { identifier: string; password: string },
     client: ClientRequestInfo,
-  ): Promise<{ url: string }> {
+  ): Promise<{ ticket: string; email: string; expiresInSeconds: number }> {
     if (!this.bridge.enabled || !input.identifier.includes('@')) {
       throw new ApiException(
         'INVALID_CREDENTIALS',
@@ -185,7 +199,14 @@ export class PortalSignInService {
     const email = normalizeEmail(input.identifier);
     const identifier = `fleet:${email}`;
     await this.throttle.assertNotLocked('password', identifier);
-    if (!(await this.bridge.isFleetAdmin(email, input.password))) {
+    const accepted = await this.bridge.isFleetAdmin(email, input.password);
+    if (accepted === null) {
+      throw new ApiException(
+        'SERVICE_UNAVAILABLE',
+        'Corporate Travels cannot be reached right now. Try again in a few minutes.',
+      );
+    }
+    if (!accepted) {
       await this.throttle.recordFailure('password', identifier);
       throw new ApiException(
         'INVALID_CREDENTIALS',
@@ -193,19 +214,63 @@ export class PortalSignInService {
       );
     }
     await this.throttle.recordSuccess('password', identifier);
-    const pass = await this.accessTokens.issuePortalLaunch(email, 'FLEET');
+    // The app asks the Abra Travels sign-in first, which counted this person as a failed try. With
+    // no account here for this email there was nothing to guess, so those tries are forgotten;
+    // otherwise a few correct sign-ins in a row would lock them. If an account exists, its count stays.
+    if ((await this.users.findAccountsByLoginIdentifier(email, undefined)).length === 0) {
+      await this.throttle.clear('password', email);
+    }
+    const ticket = await this.accessTokens.issueFleetTicket(email);
+    await this.limiter.setFlag(this.fleetTicketKey(ticket.ticketId), ticket.expiresInSeconds);
+    return { ticket: ticket.token, email, expiresInSeconds: ticket.expiresInSeconds };
+  }
+
+  /** Exchanges a Fleet-only ticket once for a one-minute Fleet launch URL. */
+  async fleetLaunch(ticketStr: string, client: ClientRequestInfo): Promise<{ url: string }> {
+    if (!this.bridge.enabled) {
+      throw new ApiException('UNAUTHENTICATED', 'Authentication is required');
+    }
+    await this.throttle.assertIpAllowed(client.ip);
+    const ticket = await this.accessTokens.verifyFleetTicket(ticketStr);
+    const activeKey = this.fleetTicketKey(ticket.ticketId);
+    const usedKey = this.fleetTicketUsedKey(ticket.ticketId);
+    const active = (await this.limiter.secondsRemaining(activeKey)) > 0;
+    const first = await this.limiter.setFlag(usedKey, ticket.expiresInSeconds + 10, true);
+    await this.limiter.clear(activeKey);
+    if (!active || !first) {
+      throw new ApiException('UNAUTHENTICATED', 'Authentication is required');
+    }
+    const pass = await this.accessTokens.issuePortalLaunch(ticket.email, 'FLEET', false);
     return { url: this.bridge.launchUrl(pass.token) };
+  }
+
+  /** Cancels a pending Fleet-only ticket when the user signs out on the select page. */
+  async fleetCancel(ticketStr: string): Promise<{ cancelled: true }> {
+    try {
+      const ticket = await this.accessTokens.verifyFleetTicket(ticketStr);
+      await this.limiter.setFlag(
+        this.fleetTicketUsedKey(ticket.ticketId),
+        ticket.expiresInSeconds + 10,
+        true,
+      );
+      await this.limiter.clear(this.fleetTicketKey(ticket.ticketId));
+    } catch {
+      // Expired or invalid tickets are already unusable.
+    }
+    return { cancelled: true };
   }
 
   /**
    * Called by the Fleet system with a pass. Answers with the email the pass was made for, once:
    * the same pass is refused the second time. Only for a caller that knows the shared secret.
+   * abraAccess says whether the person is signed in to Abra Travels too, so Fleet offers its
+   * "Switch to Abra Travels" button only to them.
    */
   async verifyLaunch(
     token: string,
     secret: string | undefined,
     client: ClientRequestInfo,
-  ): Promise<{ email: string }> {
+  ): Promise<{ email: string; abraAccess: boolean }> {
     if (!this.bridge.enabled || !sameSecret(secret, this.bridge.secret)) {
       throw new ApiException('UNAUTHENTICATED', 'Authentication is required');
     }
@@ -220,7 +285,7 @@ export class PortalSignInService {
       true,
     );
     if (!first) throw new ApiException('UNAUTHENTICATED', 'Authentication is required');
-    return { email: pass.email };
+    return { email: pass.email, abraAccess: pass.abraAccess === true };
   }
 }
 
@@ -232,6 +297,7 @@ class FleetOnlyDto extends createZodDto(
   }),
 ) {}
 class VerifyLaunchDto extends createZodDto(z.object({ token: z.string().min(20).max(2000) })) {}
+class FleetTicketDto extends createZodDto(z.object({ ticket: z.string().min(20).max(2000) })) {}
 
 @ApiTags('authentication')
 @Controller()
@@ -279,12 +345,40 @@ export class PortalController {
     summary: 'Sign in an admin who exists only in the Fleet system',
     description:
       'Public, throttled like the password sign-in. Checks the email and password with the Fleet ' +
-      'system and answers with a one-minute launch address. INVALID_CREDENTIALS otherwise.',
+      'system and answers with a short-lived, single-use ticket for the select page.',
+  })
+  @ApiResponse({ status: 200, description: '{ ticket, email, expiresInSeconds }' })
+  @ApiResponse({ status: 401, description: 'INVALID_CREDENTIALS' })
+  fleetOnly(
+    @Body() body: FleetOnlyDto,
+    @Req() request: Request,
+  ): Promise<{ ticket: string; email: string; expiresInSeconds: number }> {
+    return this.portal.fleetOnly(body, clientRequestInfo(request));
+  }
+
+  @Post('auth/portal/fleet-launch')
+  @PublicEndpoint()
+  @HttpCode(200)
+  @ZodApiBody(FleetTicketDto)
+  @ApiOperation({
+    summary: 'Exchange a Fleet-only ticket once for a one-minute launch address',
   })
   @ApiResponse({ status: 200, description: '{ url }' })
-  @ApiResponse({ status: 401, description: 'INVALID_CREDENTIALS' })
-  fleetOnly(@Body() body: FleetOnlyDto, @Req() request: Request): Promise<{ url: string }> {
-    return this.portal.fleetOnly(body, clientRequestInfo(request));
+  @ApiResponse({ status: 401, description: 'UNAUTHENTICATED' })
+  fleetLaunch(@Body() body: FleetTicketDto, @Req() request: Request): Promise<{ url: string }> {
+    return this.portal.fleetLaunch(body.ticket, clientRequestInfo(request));
+  }
+
+  @Post('auth/portal/fleet-cancel')
+  @PublicEndpoint()
+  @HttpCode(200)
+  @ZodApiBody(FleetTicketDto)
+  @ApiOperation({
+    summary: 'Cancel a pending Fleet-only ticket on sign-out',
+  })
+  @ApiResponse({ status: 200, description: '{ cancelled: true }' })
+  fleetCancel(@Body() body: FleetTicketDto): Promise<{ cancelled: true }> {
+    return this.portal.fleetCancel(body.ticket);
   }
 
   @Post('auth/portal/verify-launch')
@@ -297,13 +391,13 @@ export class PortalController {
       'Server to server. Needs the shared secret in X-Portal-Secret. Answers with the email the ' +
       'pass was made for; the same pass is refused the second time.',
   })
-  @ApiResponse({ status: 200, description: '{ email }' })
+  @ApiResponse({ status: 200, description: '{ email, abraAccess }' })
   @ApiResponse({ status: 401, description: 'UNAUTHENTICATED' })
   verifyLaunch(
     @Body() body: VerifyLaunchDto,
     @Headers('x-portal-secret') secret: string | undefined,
     @Req() request: Request,
-  ): Promise<{ email: string }> {
+  ): Promise<{ email: string; abraAccess: boolean }> {
     return this.portal.verifyLaunch(body.token, secret, clientRequestInfo(request));
   }
 }

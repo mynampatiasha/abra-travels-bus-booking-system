@@ -13,34 +13,115 @@ import {
   type ReportType,
   type ReportView,
 } from './dashboard_admin_manage.service';
-import { DASHBOARD_RANGES, REPORT_RANGES } from './report_ranges';
+import {
+  DASHBOARD_RANGES,
+  inclusiveDaysBetween,
+  indiaDay,
+  isValidYmd,
+  MAX_DASHBOARD_DAYS,
+  REPORT_RANGES,
+} from './report_ranges';
+
+const ymdSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD date format.');
+const objectIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid identifier.');
+
+/** `from` and `to` come together, are real days, in order, not in the future and at most 2 years. */
+function checkDays(val: { from?: string | undefined; to?: string | undefined }, ctx: z.RefinementCtx): void {
+  if ((val.from && !val.to) || (!val.from && val.to)) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'Provide both from and to dates.',
+      path: [val.from ? 'to' : 'from'],
+    });
+    return;
+  }
+  if (val.from && val.to) {
+    if (!isValidYmd(val.from)) {
+      ctx.addIssue({ code: 'custom', message: 'Invalid from date.', path: ['from'] });
+      return;
+    }
+    if (!isValidYmd(val.to)) {
+      ctx.addIssue({ code: 'custom', message: 'Invalid to date.', path: ['to'] });
+      return;
+    }
+    if (val.from > val.to) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'from date must be on or before to date.',
+        path: ['from'],
+      });
+      return;
+    }
+    const today = indiaDay(new Date());
+    if (val.to > today) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'to date cannot be in the future.',
+        path: ['to'],
+      });
+      return;
+    }
+    if (inclusiveDaysBetween(val.from, val.to) > MAX_DASHBOARD_DAYS) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `Date range cannot exceed ${MAX_DASHBOARD_DAYS} days.`,
+        path: ['from'],
+      });
+    }
+  }
+}
+
+/** The dashboard's filters, for a report opened from it. `from` and `to` win over `range`. */
+const reportScopeShape = {
+  range: z.enum(REPORT_RANGES).default('30d'),
+  from: ymdSchema.optional(),
+  to: ymdSchema.optional(),
+  operatorId: objectIdSchema.optional(),
+  routeId: objectIdSchema.optional(),
+  busType: z.string().trim().min(1).max(60).optional(),
+};
 
 export class DashboardQueryDto extends createZodDto(
-  z.object({ range: z.enum(DASHBOARD_RANGES).default('7d') }),
+  z
+    .object({
+      range: z.enum(DASHBOARD_RANGES).optional(),
+      from: ymdSchema.optional(),
+      to: ymdSchema.optional(),
+      operatorId: objectIdSchema.optional(),
+      routeId: objectIdSchema.optional(),
+      busType: z.string().trim().min(1).max(60).optional(),
+    })
+    .superRefine(checkDays),
 ) {}
 
 export class ReportQueryDto extends createZodDto(
-  z.object({
-    range: z.enum(REPORT_RANGES).default('30d'),
-    search: z.string().trim().max(100).optional(),
-  }),
+  z
+    .object({
+      ...reportScopeShape,
+      search: z.string().trim().max(100).optional(),
+    })
+    .superRefine(checkDays),
 ) {}
 
 export class ReportExportQueryDto extends createZodDto(
-  z.object({
-    type: z.enum(REPORT_TYPES),
-    range: z.enum(REPORT_RANGES).default('30d'),
-    search: z.string().trim().max(100).optional(),
-    /** Excel opens the CSV file; there is no separate xlsx writer. */
-    format: z.enum(['csv', 'xlsx']).default('csv'),
-  }),
+  z
+    .object({
+      type: z.enum(REPORT_TYPES),
+      ...reportScopeShape,
+      search: z.string().trim().max(100).optional(),
+      /** Excel opens the CSV file; there is no separate xlsx writer. */
+      format: z.enum(['csv', 'xlsx']).default('csv'),
+    })
+    .superRefine(checkDays),
 ) {}
 
 export class ReportRowsQueryDto extends createZodDto(
-  z.object({
-    range: z.enum(REPORT_RANGES).default('30d'),
-    key: z.string().trim().min(1, 'Choose a row.').max(200),
-  }),
+  z
+    .object({
+      ...reportScopeShape,
+      key: z.string().trim().min(1, 'Choose a row.').max(200),
+    })
+    .superRefine(checkDays),
 ) {}
 
 const typeOf = (value: string): ReportType => {
@@ -70,23 +151,26 @@ export class DashboardAdminManageController {
   @ApiOperation({
     summary:
       'Number cards, items that need attention, charts, top routes and operators, latest activity',
+    description:
+      'Accepts from/to (YYYY-MM-DD, Asia/Kolkata, inclusive) or legacy range (today, 7d, 30d), plus optional operatorId, routeId, and busType.',
   })
   view(@Query() query: DashboardQueryDto): Promise<DashboardView> {
-    return this.dashboard.dashboard(query.range);
+    return this.dashboard.dashboard(query);
   }
 
   @Get('export')
   @RequirePermission('bookings.read')
-  @ApiOperation({ summary: 'The dashboard numbers as a CSV file' })
+  @ApiOperation({
+    summary: 'The dashboard numbers as a CSV file for the active date range and filters',
+    description:
+      'Accepts the same from/to (or range), operatorId, routeId, and busType query parameters as GET /admin/dashboard.',
+  })
   async export(
     @Query() query: DashboardQueryDto,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
-    return csvFile(
-      response,
-      `dashboard-${query.range}.csv`,
-      await this.dashboard.dashboardCsv(query.range),
-    );
+    const { csv, filename } = await this.dashboard.dashboardCsv(query);
+    return csvFile(response, filename, csv);
   }
 }
 
@@ -108,8 +192,8 @@ export class ReportsAdminManageController {
   ): Promise<StreamableFile> {
     return csvFile(
       response,
-      `report-${query.type}-${query.range}.csv`,
-      await this.reports.reportCsv(query.type, query.range, query.search),
+      `report-${query.type}-${query.from && query.to ? `${query.from}-to-${query.to}` : query.range}.csv`,
+      await this.reports.reportCsv(query.type, query, query.search),
     );
   }
 
@@ -117,10 +201,10 @@ export class ReportsAdminManageController {
   @RequirePermission('reports.read')
   @ApiOperation({
     summary:
-      'Sales, operators, routes, cancellations, refunds, occupancy or commission for 7, 30 or 90 days',
+      'Sales, operators, routes, cancellations, refunds, occupancy or commission for 7, 30 or 90 days, or from/to with the dashboard filters',
   })
   report(@Param('type') type: string, @Query() query: ReportQueryDto): Promise<ReportView> {
-    return this.reports.report(typeOf(type), query.range, query.search);
+    return this.reports.report(typeOf(type), query, query.search);
   }
 
   @Get(':type/rows')
@@ -130,7 +214,7 @@ export class ReportsAdminManageController {
     @Param('type') type: string,
     @Query() query: ReportRowsQueryDto,
   ): Promise<Array<Record<string, string | number | null>>> {
-    return this.reports.reportRows(typeOf(type), query.range, query.key);
+    return this.reports.reportRows(typeOf(type), query, query.key);
   }
 
   @Get(':type/export')
@@ -147,7 +231,7 @@ export class ReportsAdminManageController {
     return csvFile(
       response,
       `report-${kind}-rows.csv`,
-      await this.reports.reportRowsCsv(kind, query.range, query.key),
+      await this.reports.reportRowsCsv(kind, query, query.key),
     );
   }
 }

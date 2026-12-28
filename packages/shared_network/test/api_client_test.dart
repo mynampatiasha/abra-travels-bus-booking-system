@@ -95,7 +95,8 @@ void main() {
         expect(request.header('Accept-Language'), 'kn');
         expect(request.header('Idempotency-Key'), 'idem-1');
         expect(request.header('X-Abra-Client'), isNull);
-        expect(request.header('X-Abra-App'), isNull);
+        // Mobile apps name themselves too: the server picks this app's account
+        expect(request.header('X-Abra-App'), 'customer');
       },
     );
 

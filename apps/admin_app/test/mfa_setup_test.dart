@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_network/shared_network.dart';
 
-import 'admin_app_test.dart' show seeded, signIn, tapOn;
+import 'admin_app_test.dart' show chooseAbraTravels, seeded, signIn, tapOn;
 import 'support/test_admin.dart';
 
 void main() {
@@ -52,6 +52,7 @@ void main() {
 
     await tapOn(tester, find.text('I have saved them, continue'));
     await tester.pumpAndSettle();
+    await chooseAbraTravels(tester);
     expect(find.byType(AdminShell), findsOneWidget);
   });
 }

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { type ClientSession, type Types } from 'mongoose';
 import { ApiException } from '../../../common/errors/api-exception';
+import { type UserType } from '../../../common/request-context/request-actor';
 import {
   normalizeEmail,
   normalizePhoneNumber,
@@ -76,15 +77,49 @@ export class UsersService {
     return this.repository.findById(id, { session });
   }
 
-  findByPhone(phone: string, session?: ClientSession): Promise<StoredUser | null> {
-    return this.repository.findByPhone(phone, { session });
+  /**
+   * The accounts (not deleted) with this phone, of the given kinds; every kind when `userTypes`
+   * is undefined. One phone may have one account per kind.
+   */
+  findAccountsByPhone(
+    phone: string,
+    userTypes: readonly UserType[] | undefined,
+    session?: ClientSession,
+  ): Promise<StoredUser[]> {
+    return this.repository.findIdentityHolders('phone', phone, userTypes, { session });
   }
 
-  /** Sign-in identifier: an email address or a phone number. Unknown formats find nothing. */
-  findByLoginIdentifier(identifier: string): Promise<StoredUser | null> {
-    if (identifier.includes('@')) return this.repository.findByEmail(normalizeEmail(identifier));
+  /** The account of this kind (not deleted) with this phone, or null. */
+  async findByPhone(
+    phone: string,
+    userType: UserType,
+    session?: ClientSession,
+  ): Promise<StoredUser | null> {
+    const [user] = await this.findAccountsByPhone(phone, [userType], session);
+    return user ?? null;
+  }
+
+  /**
+   * Sign-in identifier: an email address or a phone number. The accounts (not deleted) of the
+   * given kinds, every kind when undefined. Unknown formats find nothing.
+   */
+  findAccountsByLoginIdentifier(
+    identifier: string,
+    userTypes: readonly UserType[] | undefined,
+  ): Promise<StoredUser[]> {
+    if (identifier.includes('@')) {
+      return this.repository.findIdentityHolders('email', normalizeEmail(identifier), userTypes);
+    }
     const phone = normalizePhoneNumber(identifier);
-    return phone ? this.repository.findByPhone(phone) : Promise.resolve(null);
+    return phone
+      ? this.repository.findIdentityHolders('phone', phone, userTypes)
+      : Promise.resolve([]);
+  }
+
+  /** The account of this kind (not deleted) for an email or phone, or null. */
+  async findByLoginIdentifier(identifier: string, userType: UserType): Promise<StoredUser | null> {
+    const [user] = await this.findAccountsByLoginIdentifier(identifier, [userType]);
+    return user ?? null;
   }
 
   /** Throws RESOURCE_NOT_FOUND for a missing user (callers pass the authenticated user id). */
@@ -123,7 +158,7 @@ export class UsersService {
       if (!isDuplicateKeyError(error)) throw error;
       throw new ApiException(
         'ALREADY_REGISTERED',
-        'An account already exists for this phone number or email',
+        'A customer account already exists for this phone number or email',
       );
     }
   }
@@ -176,7 +211,10 @@ export class UsersService {
       });
     } catch (error) {
       if (!isDuplicateKeyError(error)) throw error;
-      throw new ApiException('ALREADY_REGISTERED', 'An account already exists for this phone number');
+      throw new ApiException(
+        'ALREADY_REGISTERED',
+        'A driver account already exists for this phone number',
+      );
     }
   }
 
@@ -278,7 +316,7 @@ export class UsersService {
       );
     } catch (error) {
       if (!isDuplicateKeyError(error)) throw error;
-      throw new ApiException('ALREADY_REGISTERED', 'An account already exists for this email');
+      throw new ApiException('ALREADY_REGISTERED', 'A staff account already exists for this email');
     }
   }
 
@@ -319,7 +357,10 @@ export class UsersService {
       );
     } catch (error) {
       if (!isDuplicateKeyError(error)) throw error;
-      throw new ApiException('ALREADY_REGISTERED', 'An account already exists for this email');
+      throw new ApiException(
+        'ALREADY_REGISTERED',
+        'An operator account already exists for this email',
+      );
     }
   }
 

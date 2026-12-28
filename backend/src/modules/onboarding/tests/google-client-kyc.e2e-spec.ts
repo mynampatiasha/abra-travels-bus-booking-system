@@ -57,13 +57,20 @@ describe('Google client KYC journey', () => {
     await world.call(owner, 'post', `/onboarding/submissions/${id}/submit`).expect(400);
   });
 
-  it('rejects invalid tokens and cross-app account use without a second user', async () => {
+  it('rejects invalid tokens; the customer app gets its own customer account for the same Google login', async () => {
     verifier.mockRejectedValueOnce(
       new ApiException('INVALID_CREDENTIALS', 'Invalid Firebase token'),
     );
     await login().expect(401);
-    await login('CUSTOMER').expect(403);
-    expect(await world.context.users.countDocuments({ email })).toBe(1);
+    // One person may also be a customer: CUSTOMER makes a separate customer account and never
+    // returns or changes the operator account
+    const customer = dataOf<Tokens>(await login('CUSTOMER').expect(200));
+    expect(customer.user.userType).toBe('CUSTOMER');
+    expect(customer.user.id).not.toBe(owner.tokens.user.id);
+    expect(await world.context.users.countDocuments({ email, userType: 'OPERATOR_STAFF' })).toBe(1);
+    expect(await world.context.users.countDocuments({ email, userType: 'CUSTOMER' })).toBe(1);
+    // The operator app still gets the operator account
+    expect(dataOf<Tokens>(await login().expect(200)).user.id).toBe(owner.tokens.user.id);
   });
 
   it('asks admin-configured questions and validates their answers before exposing conditional documents', async () => {
@@ -212,7 +219,7 @@ describe('Google client KYC journey', () => {
       await world.call(owner, 'get', '/notifications').expect(200),
     );
     expect(
-      notices.some((n) => n.type === 'onboarding.approved' && n.data.route === `/onboarding/${id}`),
+      notices.some((n) => n.type === 'onboarding.approved' && n.data.route === '/kyc'),
     ).toBe(true);
   });
 
@@ -516,7 +523,7 @@ describe('Google client KYC journey', () => {
       .expect(200);
     const again = { tokens: dataOf<Tokens>(result) };
     expect(again.tokens.user.id).toBe(owner.tokens.user.id);
-    expect(await world.context.users.countDocuments({ email })).toBe(1);
+    expect(await world.context.users.countDocuments({ email, userType: 'OPERATOR_STAFF' })).toBe(1);
     expect(await world.context.connection.collection('onboarding_submissions').countDocuments({ operatorId: new Types.ObjectId(operatorId) })).toBe(1);
     await world.call(again, 'get', '/catalogue/buses').expect(200);
   });
@@ -570,9 +577,13 @@ describe('Google client KYC journey', () => {
     await world.call(viaOld, 'get', '/catalogue/buses').expect(403);
   });
 
-  it('a phone number that belongs to another account cannot be linked', async () => {
-    const taken = (await world.context.users.findOne({ phone: { $exists: true }, _id: { $ne: owner.tokens.user.id } }).lean())!
+  it('a phone number that belongs to another operator account cannot be linked', async () => {
+    // The previous test started a second operator account with the old number
+    const taken = (await world.context.users.findOne({ phone: { $exists: true }, userType: 'OPERATOR_STAFF', status: 'ACTIVE', _id: { $ne: owner.tokens.user.id } }).lean())!
       .phone!;
+    // That number was sent a code a moment ago; a test does not wait out the pause
+    const limiter = world.context.app.get(RateLimiterService);
+    await limiter.clear(limiter.key('otp', 'cooldown', 'SIGN_IN', sha256Hex(taken).slice(0, 32)));
     await world.call(undefined, 'post', '/auth/otp/send', { phone: taken }).expect(200);
     const refused = await world.call(owner, 'post', '/client/kyc/login-methods/phone', {
       phone: taken,

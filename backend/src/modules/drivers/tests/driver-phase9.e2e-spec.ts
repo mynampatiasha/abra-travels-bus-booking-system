@@ -301,6 +301,12 @@ describe('Phase 9 driver rules, checklists and reports e2e (abra_phase9_test)', 
 
     it('End of trip saves the end check and ends the trip', async () => {
       const list = dataOf<any>(await get(driver, `/driver/trips/${tripId.toHexString()}/end-checklist`).expect(200));
+      expect(list.startOdometer).toBe(1000);
+      // Seven hours before the planned arrival: the app asks first
+      expect(list.endWarning.plannedArrivalText).toBeTruthy();
+      const low = await post(driver, `/driver/trips/${tripId.toHexString()}/end-checklist`, { odometer: 900, items: goodAnswers(list.items) }).expect(400);
+      expect(messageOf(low)).toContain('lower than the start reading (1000 km)');
+      expect((await context.connection.collection('trips').findOne({ _id: tripId }))?.status).toBe('IN_TRANSIT');
       const res = dataOf<any>(
         await post(driver, `/driver/trips/${tripId.toHexString()}/end-checklist`, { odometer: 1450, items: goodAnswers(list.items) }).expect(200),
       );

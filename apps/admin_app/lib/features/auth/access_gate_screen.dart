@@ -6,6 +6,7 @@ import 'package:shared_ui/shared_ui.dart';
 import '../../app/providers.dart';
 import '../../core/failure_text.dart';
 import '../../l10n/admin_strings.dart';
+import 'first_password_screen.dart';
 import 'mfa_setup_screen.dart';
 
 /// Shown to a signed-in user who cannot be given the management screens:
@@ -30,6 +31,7 @@ class AccessGateScreen extends ConsumerWidget {
         onAction: signOut,
       ),
       AccessLevel.mfaSetupRequired => const MfaSetupScreen(),
+      AccessLevel.passwordChangeRequired => const FirstPasswordScreen(),
       AccessLevel.failed => AbraStateView(
         kind: AbraStateKind.error,
         title: l10n.text(AdminStrings.accessPermissionsFailedTitle),

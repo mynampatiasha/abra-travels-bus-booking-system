@@ -16,6 +16,8 @@ class AbraRatingsLabels {
     required this.markCompleteAction,
     required this.followUpCompleted,
     required this.followUpPending,
+    this.followUpNotNeeded = 'No follow-up needed',
+    this.loadMoreAction = 'Load more',
     required this.followUpDialogTitle,
     required this.followUpNoteLabel,
     required this.confirmComplete,
@@ -41,6 +43,8 @@ class AbraRatingsLabels {
   final String markCompleteAction;
   final String followUpCompleted;
   final String followUpPending;
+  final String followUpNotNeeded;
+  final String loadMoreAction;
   final String followUpDialogTitle;
   final String followUpNoteLabel;
   final String confirmComplete;
@@ -112,6 +116,8 @@ class AbraRatingItem {
   final DateTime createdAt;
 
   bool get isCompleted => followUpStatus == 'COMPLETED';
+  bool get isPending => followUpStatus == 'PENDING';
+  bool get isNoFollowUpNeeded => followUpStatus == 'NO_FOLLOW_UP_NEEDED';
 }
 
 class AbraRatingsSummary {
@@ -172,6 +178,23 @@ class AbraRatingsPageData {
   final int total;
 }
 
+/// Shows one review, with "Mark complete" for people who may; ends when it is closed.
+Future<void> showAbraRating(
+  BuildContext context, {
+  required AbraRatingItem item,
+  required AbraRatingsLabels labels,
+  required bool canManage,
+  required Future<void> Function(String ratingId, String? note) onMarkComplete,
+  bool showOperatorName = false,
+}) => AbraRatingsBoard._showReviewDialog(
+  context,
+  item,
+  labels: labels,
+  canManage: canManage,
+  onMarkComplete: onMarkComplete,
+  showOperatorName: showOperatorName,
+);
+
 /// Shared ratings view for admin app and operator portal:
 /// average out of 5 with stars, 5..1 star breakdown, date filter, and review rows
 /// with `View` and `Mark complete`.
@@ -184,10 +207,15 @@ class AbraRatingsBoard extends StatelessWidget {
     required this.fromDate,
     required this.toDate,
     required this.selectedStar,
+    this.selectedFollowUpStatus,
     required this.onPickDateRange,
     required this.onClearFilters,
     required this.onSelectStar,
+    this.onSelectFollowUpStatus,
     required this.onMarkComplete,
+    this.hasMore = false,
+    this.loadingMore = false,
+    this.onLoadMore,
     this.showOperatorName = false,
     this.header,
   });
@@ -201,10 +229,15 @@ class AbraRatingsBoard extends StatelessWidget {
   final DateTime? fromDate;
   final DateTime? toDate;
   final int? selectedStar;
+  final String? selectedFollowUpStatus;
   final Future<void> Function() onPickDateRange;
   final VoidCallback onClearFilters;
   final ValueChanged<int?> onSelectStar;
+  final ValueChanged<String?>? onSelectFollowUpStatus;
   final Future<void> Function(String ratingId, String? note) onMarkComplete;
+  final bool hasMore;
+  final bool loadingMore;
+  final VoidCallback? onLoadMore;
   final bool showOperatorName;
 
   static String _formatDateTime(DateTime dt) {
@@ -234,8 +267,15 @@ class AbraRatingsBoard extends StatelessWidget {
     return '${dt.year}-$m-$d';
   }
 
-  void _showReviewDialog(BuildContext context, AbraRatingItem item) {
-    showDialog<void>(
+  static Future<void> _showReviewDialog(
+    BuildContext context,
+    AbraRatingItem item, {
+    required AbraRatingsLabels labels,
+    required bool canManage,
+    required Future<void> Function(String ratingId, String? note) onMarkComplete,
+    required bool showOperatorName,
+  }) async {
+    final complete = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(item.routeName),
@@ -307,12 +347,9 @@ class AbraRatingsBoard extends StatelessWidget {
           ),
         ),
         actions: [
-          if (canManage && !item.isCompleted)
+          if (canManage && item.isPending)
             FilledButton(
-              onPressed: () {
-                Navigator.of(dialogContext).pop();
-                _showCompleteDialog(context, item);
-              },
+              onPressed: () => Navigator.of(dialogContext).pop(true),
               child: Text(labels.markCompleteAction),
             ),
           TextButton(
@@ -322,26 +359,35 @@ class AbraRatingsBoard extends StatelessWidget {
         ],
       ),
     );
+    if (complete == true && context.mounted) {
+      await _showCompleteDialog(context, item, labels, onMarkComplete);
+    }
   }
 
-  Future<void> _showCompleteDialog(
+  static Future<void> _showCompleteDialog(
     BuildContext context,
     AbraRatingItem item,
+    AbraRatingsLabels labels,
+    Future<void> Function(String ratingId, String? note) onMarkComplete,
   ) async {
-    final note = await showDialog<String?>(
+    await showDialog<bool>(
       context: context,
-      builder: (_) => _CompleteFollowUpDialog(labels: labels),
+      barrierDismissible: false,
+      builder: (_) => _CompleteFollowUpDialog(
+        labels: labels,
+        onSubmit: (note) => onMarkComplete(item.id, note),
+      ),
     );
-    if (note != null) {
-      await onMarkComplete(item.id, note.trim().isEmpty ? null : note.trim());
-    }
   }
 
   @override
   Widget build(BuildContext context) {
     final summary = data.summary;
     final hasFilter =
-        fromDate != null || toDate != null || selectedStar != null;
+        fromDate != null ||
+        toDate != null ||
+        selectedStar != null ||
+        selectedFollowUpStatus != null;
     final dateText = (fromDate != null && toDate != null)
         ? '${_shortDate(fromDate!)} → ${_shortDate(toDate!)}'
         : '${labels.fromDate} – ${labels.toDate}';
@@ -408,6 +454,20 @@ class AbraRatingsBoard extends StatelessWidget {
                 label: Text('$selectedStar ★'),
                 onSelected: (_) => onSelectStar(null),
               ),
+            if (onSelectFollowUpStatus != null) ...[
+              for (final opt in <({String? value, String label})>[
+                (value: null, label: labels.allStarsFilter),
+                (value: 'PENDING', label: labels.followUpPending),
+                (value: 'COMPLETED', label: labels.followUpCompleted),
+                (value: 'NO_FOLLOW_UP_NEEDED', label: labels.followUpNotNeeded),
+              ])
+                ChoiceChip(
+                  key: Key('ratings-followup-${opt.value ?? 'ALL'}'),
+                  selected: selectedFollowUpStatus == opt.value,
+                  label: Text(opt.label),
+                  onSelected: (_) => onSelectFollowUpStatus!(opt.value),
+                ),
+            ],
             if (hasFilter)
               TextButton(
                 key: const Key('ratings-clear-filters'),
@@ -493,16 +553,36 @@ class AbraRatingsBoard extends StatelessWidget {
                                   .bodySmall
                                   ?.copyWith(color: AbraColors.textSecondary),
                             ),
-                          Text(
-                            item.isCompleted
-                                ? labels.followUpCompleted
-                                : labels.followUpPending,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
                               color: item.isCompleted
-                                  ? AbraColors.tealDark
-                                  : AbraColors.orangeDark,
+                                  ? AbraColors.teal.withValues(alpha: 0.12)
+                                  : item.isNoFollowUpNeeded
+                                  ? AbraColors.textSecondary.withValues(
+                                      alpha: 0.10,
+                                    )
+                                  : AbraColors.orangeContainer,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              item.isCompleted
+                                  ? labels.followUpCompleted
+                                  : item.isNoFollowUpNeeded
+                                  ? labels.followUpNotNeeded
+                                  : labels.followUpPending,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: item.isCompleted
+                                    ? AbraColors.tealDark
+                                    : item.isNoFollowUpNeeded
+                                    ? AbraColors.textSecondary
+                                    : AbraColors.orangeDark,
+                              ),
                             ),
                           ),
                         ],
@@ -539,17 +619,24 @@ class AbraRatingsBoard extends StatelessWidget {
                             constraints: const BoxConstraints(minHeight: 48),
                             child: OutlinedButton(
                               key: Key('rating-view-${item.id}'),
-                              onPressed: () => _showReviewDialog(context, item),
+                              onPressed: () => _showReviewDialog(
+                                context,
+                                item,
+                                labels: labels,
+                                canManage: canManage,
+                                onMarkComplete: onMarkComplete,
+                                showOperatorName: showOperatorName,
+                              ),
                               child: Text(labels.viewAction),
                             ),
                           ),
-                          if (canManage && !item.isCompleted)
+                          if (canManage && item.isPending)
                             ConstrainedBox(
                               constraints: const BoxConstraints(minHeight: 48),
                               child: FilledButton(
                                 key: Key('rating-complete-${item.id}'),
                                 onPressed: () =>
-                                    _showCompleteDialog(context, item),
+                                    _showCompleteDialog(context, item, labels, onMarkComplete),
                                 child: Text(labels.markCompleteAction),
                               ),
                             ),
@@ -557,6 +644,23 @@ class AbraRatingsBoard extends StatelessWidget {
                       ),
                     ],
                   ),
+                ),
+              ),
+            ),
+          if (hasMore && onLoadMore != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: AbraSpacing.sm),
+              child: Center(
+                child: OutlinedButton(
+                  key: const Key('ratings-load-more'),
+                  onPressed: loadingMore ? null : onLoadMore,
+                  child: loadingMore
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Text(labels.loadMoreAction),
                 ),
               ),
             ),
@@ -679,9 +783,13 @@ class _BreakdownBlock extends StatelessWidget {
 }
 
 class _CompleteFollowUpDialog extends StatefulWidget {
-  const _CompleteFollowUpDialog({required this.labels});
+  const _CompleteFollowUpDialog({
+    required this.labels,
+    required this.onSubmit,
+  });
 
   final AbraRatingsLabels labels;
+  final Future<void> Function(String? note) onSubmit;
 
   @override
   State<_CompleteFollowUpDialog> createState() =>
@@ -690,6 +798,8 @@ class _CompleteFollowUpDialog extends StatefulWidget {
 
 class _CompleteFollowUpDialogState extends State<_CompleteFollowUpDialog> {
   final TextEditingController _controller = TextEditingController();
+  bool _submitting = false;
+  String? _error;
 
   @override
   void dispose() {
@@ -697,29 +807,92 @@ class _CompleteFollowUpDialogState extends State<_CompleteFollowUpDialog> {
     super.dispose();
   }
 
+  String _errorMessage(Object error) {
+    final raw = '$error'.trim();
+    if (raw.isEmpty) return 'Could not save follow-up. Please try again.';
+    return raw.replaceFirst(RegExp(r'^Exception:\s*'), '');
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    final trimmed = _controller.text.trim();
+    try {
+      await widget.onSubmit(trimmed.isEmpty ? null : trimmed);
+      if (mounted) Navigator.of(context).pop(true);
+    } on Object catch (err) {
+      if (mounted) {
+        setState(() {
+          _submitting = false;
+          _error = _errorMessage(err);
+        });
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
       scrollable: true,
       title: Text(widget.labels.followUpDialogTitle),
-      content: TextField(
-        controller: _controller,
-        maxLines: 3,
-        maxLength: 500,
-        decoration: InputDecoration(
-          labelText: widget.labels.followUpNoteLabel,
-          border: const OutlineInputBorder(),
-        ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_error != null) ...[
+            Container(
+              padding: const EdgeInsets.all(10),
+              margin: const EdgeInsets.only(bottom: 12),
+              decoration: BoxDecoration(
+                color: AbraColors.danger.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: AbraColors.danger.withValues(alpha: 0.35),
+                ),
+              ),
+              child: Text(
+                _error!,
+                style: const TextStyle(
+                  color: AbraColors.danger,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+          TextField(
+            controller: _controller,
+            enabled: !_submitting,
+            maxLines: 3,
+            maxLength: 500,
+            decoration: InputDecoration(
+              labelText: widget.labels.followUpNoteLabel,
+              border: const OutlineInputBorder(),
+            ),
+          ),
+        ],
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(false),
           child: Text(widget.labels.cancel),
         ),
         FilledButton(
           key: const Key('rating-confirm-complete'),
-          onPressed: () => Navigator.of(context).pop(_controller.text),
-          child: Text(widget.labels.confirmComplete),
+          onPressed: _submitting ? null : _submit,
+          child: _submitting
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : Text(widget.labels.confirmComplete),
         ),
       ],
     );

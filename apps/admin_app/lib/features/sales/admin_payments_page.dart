@@ -7,6 +7,7 @@ import 'package:shared_ui/shared_ui.dart';
 
 import '../../core/async_value_view.dart';
 import '../../core/browser_files.dart';
+import '../dashboard/dashboard_scope.dart';
 import 'sales_api.dart';
 import 'sales_widgets.dart';
 
@@ -15,7 +16,10 @@ const _paymentStatuses = <String>['CREATED', 'SUCCESS', 'FAILED'];
 /// Admin Payments: what was paid for which booking, and what was sent back. Read only; the list
 /// and the file come from the server.
 class AdminPaymentsPage extends ConsumerStatefulWidget {
-  const AdminPaymentsPage({super.key});
+  const AdminPaymentsPage({this.scope, super.key});
+
+  /// The dashboard's filters, when "Failed payments" opened the page.
+  final DashboardScope? scope;
 
   @override
   ConsumerState<AdminPaymentsPage> createState() => _AdminPaymentsPageState();
@@ -23,7 +27,16 @@ class AdminPaymentsPage extends ConsumerStatefulWidget {
 
 class _AdminPaymentsPageState extends ConsumerState<AdminPaymentsPage> {
   final _search = TextEditingController();
-  SalesQuery _query = const SalesQuery();
+  late SalesQuery _query = switch (widget.scope) {
+    null => const SalesQuery(),
+    final scope => SalesQuery(
+      status: 'FAILED',
+      from: scope.from,
+      to: scope.to,
+      operatorId: scope.operatorId,
+      extra: scope.extraFilters,
+    ),
+  };
 
   @override
   void dispose() {
@@ -100,6 +113,7 @@ class _AdminPaymentsPageState extends ConsumerState<AdminPaymentsPage> {
                 ),
               ],
               chips: <AbraFilterChipData>[
+                if (_query.extra.isNotEmpty) ...?widget.scope?.chips(showDays: false),
                 if (_query.search.trim().isNotEmpty)
                   AbraFilterChipData('Search', _query.search.trim()),
                 if (_query.from.isNotEmpty)

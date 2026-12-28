@@ -34,6 +34,8 @@ export const statementFixture: SettlementStatementData = {
       route: 'Hyderabad to Bengaluru',
       paymentsPaise: 176_000,
       farePaise: 176_000,
+      seatFarePaise: 176_000,
+      couponSharePaise: 0,
       commissionPaise: 16_000,
       refundPaise: 0,
       operatorGetsPaise: 160_000,
@@ -105,6 +107,28 @@ describe('the settlement statement PDF', () => {
     expect(text).not.toMatch(/\bRs\b/);
   }, 30_000);
 
+  it('shows the seat fare, the coupon share and the commission apart, without changing the net', async () => {
+    const pdf = await renderSettlementStatementPdf(
+      {
+        ...statementFixture,
+        grossPaise: 44_800,
+        commissionPaise: 9_600,
+        netPaise: 35_200,
+        lines: [
+          { ...statementFixture.lines[0]!, farePaise: 44_800, seatFarePaise: 89_600, couponSharePaise: 44_800, commissionPaise: 9_600, operatorGetsPaise: 35_200 },
+        ],
+      },
+      now,
+    );
+    const text = pdfText(pdf);
+    expect(text).toContain('Seat fare');
+    expect(text).toContain('₹896.00');
+    expect(text).toContain('Coupon (your share)');
+    expect(text).toContain('- ₹448.00');
+    expect(text).toContain('- ₹96.00');
+    expect(text).toContain('₹352.00');
+  }, 30_000);
+
   it('a refund paid by the operator, an unpaid Abra refund, negatives and no payment yet', async () => {
     const pdf = await renderSettlementStatementPdf(
       {
@@ -118,7 +142,7 @@ describe('the settlement statement PDF', () => {
         netPaise: 1_24_571_78,
         lines: [
           ...statementFixture.lines,
-          { id: 'l2', kind: 'REFUND', pnr: 'ABRQQ11', route: 'Pune to Goa', paymentsPaise: 0, farePaise: 0, commissionPaise: -4_000, refundPaise: 44_000, operatorGetsPaise: -40_000, refundNo: 'RF-1' },
+          { id: 'l2', kind: 'REFUND', pnr: 'ABRQQ11', route: 'Pune to Goa', paymentsPaise: 0, farePaise: 0, seatFarePaise: 0, couponSharePaise: 0, commissionPaise: -4_000, refundPaise: 44_000, operatorGetsPaise: -40_000, refundNo: 'RF-1' },
         ],
         platformRefunds: [{ ...statementFixture.platformRefunds[0]!, status: 'PENDING', seatIds: ['2', '3'] }],
       },

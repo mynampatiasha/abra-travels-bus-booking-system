@@ -12,6 +12,7 @@ abstract final class AdminStrings {
   static const signInEmailInvalid = 'signInEmailInvalid';
   static const signInPasswordRequired = 'signInPasswordRequired';
   static const signInErrorCredentials = 'signInErrorCredentials';
+  static const signInErrorFleetOffline = 'signInErrorFleetOffline';
   static const signInErrorLocked = 'signInErrorLocked';
   static const signInErrorDisabled = 'signInErrorDisabled';
   static const sessionEndedNotice = 'sessionEndedNotice';
@@ -1248,6 +1249,8 @@ abstract final class AdminStrings {
   static const ratingsMarkComplete = 'ratingsMarkComplete';
   static const ratingsFollowUpCompleted = 'ratingsFollowUpCompleted';
   static const ratingsFollowUpPending = 'ratingsFollowUpPending';
+  static const ratingsFollowUpNotNeeded = 'ratingsFollowUpNotNeeded';
+  static const ratingsLoadMore = 'ratingsLoadMore';
   static const ratingsFollowUpDialogTitle = 'ratingsFollowUpDialogTitle';
   static const ratingsFollowUpNoteLabel = 'ratingsFollowUpNoteLabel';
   static const ratingsFollowUpConfirm = 'ratingsFollowUpConfirm';
@@ -1270,6 +1273,7 @@ abstract final class AdminStrings {
     signInEmailInvalid,
     signInPasswordRequired,
     signInErrorCredentials,
+    signInErrorFleetOffline,
     signInErrorLocked,
     signInErrorDisabled,
     sessionEndedNotice,
@@ -2499,6 +2503,8 @@ abstract final class AdminStrings {
     ratingsMarkComplete,
     ratingsFollowUpCompleted,
     ratingsFollowUpPending,
+    ratingsFollowUpNotNeeded,
+    ratingsLoadMore,
     ratingsFollowUpDialogTitle,
     ratingsFollowUpNoteLabel,
     ratingsFollowUpConfirm,

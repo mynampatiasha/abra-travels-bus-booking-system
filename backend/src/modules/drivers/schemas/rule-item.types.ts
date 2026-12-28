@@ -18,7 +18,7 @@ export interface RuleItem {
 }
 
 export type ReportFieldType = 'text' | 'number' | 'yesno' | 'choice' | 'photo' | 'file' | 'auto';
-export type ReportFrequency = 'DAILY' | 'WEEKLY' | 'EVENT';
+export type ReportFrequency = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'EVENT';
 
 export interface ReportTypeField {
   id: string;
@@ -343,6 +343,23 @@ export const DEFAULT_REPORTS: ReportType[] = [
       { id: 'checks', label: 'Trip checklists', type: 'auto', auto: 'checks' },
       { id: 'rest_days', label: 'Rest days taken', type: 'number', required: true },
       { id: 'issues', label: 'Problems this week', type: 'text' },
+      { id: 'comments', label: 'Your comments', type: 'text', required: true },
+    ],
+  },
+  {
+    id: 'monthly',
+    name: 'Monthly report',
+    freq: 'MONTHLY',
+    dueTime: '22:00',
+    dueDay: '',
+    active: true,
+    fields: [
+      { id: 'summary', label: 'This month', type: 'auto', auto: 'month' },
+      { id: 'ontime', label: 'On time', type: 'auto', auto: 'ontime' },
+      { id: 'sos', label: 'SOS alerts', type: 'auto', auto: 'sos' },
+      { id: 'checks', label: 'Trip checklists', type: 'auto', auto: 'checks' },
+      { id: 'rest_days', label: 'Rest days taken', type: 'number', required: true },
+      { id: 'issues', label: 'Problems this month', type: 'text' },
       { id: 'comments', label: 'Your comments', type: 'text', required: true },
     ],
   },

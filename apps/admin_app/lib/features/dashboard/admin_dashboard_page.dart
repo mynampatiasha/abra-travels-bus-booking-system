@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_models/shared_models.dart';
@@ -11,6 +12,7 @@ import '../../core/browser_files.dart';
 import '../../routing/admin_routes.dart';
 import '../../shell/admin_refresh_provider.dart';
 import 'dashboard_detail_overlay.dart';
+import 'dashboard_scope.dart';
 import 'insights_api.dart';
 
 /// Dashboard (master plan D.1): number cards, what needs attention, bookings
@@ -30,24 +32,180 @@ class AdminDashboardPage extends ConsumerStatefulWidget {
   ConsumerState<AdminDashboardPage> createState() => _AdminDashboardPageState();
 }
 
+enum _DatePreset {
+  today('today', 'Today'),
+  week('week', 'This Week'),
+  month('month', 'This Month'),
+  lastmonth('lastmonth', 'Last Month'),
+  quarter('quarter', 'This Quarter'),
+  lastquarter('lastquarter', 'Last Quarter'),
+  fy('fy', 'This Financial Year'),
+  lastfy('lastfy', 'Last Financial Year'),
+  custom('custom', 'Custom Range');
+
+  const _DatePreset(this.key, this.label);
+  final String key;
+  final String label;
+}
+
+DateTime _indiaToday() {
+  final ist = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+  return DateTime(ist.year, ist.month, ist.day);
+}
+
+String _ymd(DateTime d) =>
+    '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+DateTime _parseYmd(String s) {
+  final parts = s.split('-').map(int.parse).toList();
+  return DateTime(parts[0], parts[1], parts[2]);
+}
+
+const List<String> _monthsShort = <String>[
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+String _niceDate(DateTime d) =>
+    '${d.day} ${_monthsShort[d.month - 1]} ${d.year}';
+
+(DateTime, DateTime) _presetRange(_DatePreset preset, DateTime today) {
+  final y = today.year;
+  final m = today.month;
+  final qStart = ((m - 1) ~/ 3) * 3 + 1;
+  final fyStart = m >= 4 ? y : y - 1;
+  return switch (preset) {
+    _DatePreset.today => (today, today),
+    _DatePreset.week => (
+      today.subtract(Duration(days: (today.weekday - 1) % 7)),
+      today,
+    ),
+    _DatePreset.month => (DateTime(y, m, 1), today),
+    _DatePreset.lastmonth => (DateTime(y, m - 1, 1), DateTime(y, m, 0)),
+    _DatePreset.quarter => (DateTime(y, qStart, 1), today),
+    _DatePreset.lastquarter => (
+      DateTime(y, qStart - 3, 1),
+      DateTime(y, qStart, 0),
+    ),
+    _DatePreset.fy => (DateTime(fyStart, 4, 1), today),
+    _DatePreset.lastfy => (DateTime(fyStart - 1, 4, 1), DateTime(fyStart, 3, 31)),
+    _DatePreset.custom => (DateTime(y, m, 1), today),
+  };
+}
+
 class _AdminDashboardPageState extends ConsumerState<AdminDashboardPage> {
-  String _range = '7d';
+  late _DatePreset _preset = _DatePreset.month;
+  late String _fromDay;
+  late String _toDay;
+  String? _operatorId;
+  String? _routeId;
+  String? _busType;
+  DashboardFilterOptions _filterOptions = const DashboardFilterOptions();
+
   late final bool _allowed = ref
       .read(accessProvider)
       .can(PermissionKeys.bookingsRead);
-  late Future<DashboardData> _future = _load();
+  late Future<DashboardData> _future;
+
+  /// Counts the questions sent: a late answer to an older one changes nothing.
+  int _asked = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    final (f, t) = _presetRange(_DatePreset.month, _indiaToday());
+    _fromDay = _ymd(f);
+    _toDay = _ymd(t);
+    _future = _load();
+  }
 
   /// Roles without bookings.read still land here: a plain note, and no server call.
-  Future<DashboardData> _load() => _allowed
-      ? ref.read(insightsApiProvider).dashboard(_range)
-      : Future<DashboardData>.error(_NoAccess());
+  Future<DashboardData> _load() async {
+    if (!_allowed) {
+      return Future<DashboardData>.error(_NoAccess());
+    }
+    final asked = ++_asked;
+    final data = await ref.read(insightsApiProvider).dashboard(
+      from: _fromDay,
+      to: _toDay,
+      operatorId: _operatorId,
+      routeId: _routeId,
+      busType: _busType,
+    );
+    if (mounted && asked == _asked) {
+      setState(() => _filterOptions = data.filterOptions);
+    }
+    return data;
+  }
 
-  void _setRange(String range) => setState(() {
-    _range = range;
-    _future = _load();
-  });
+  void _reload() => setState(() => _future = _load());
 
-  /// Pull-to-refresh (mobile) keeps the chosen range.
+  void _selectPreset(_DatePreset preset) {
+    setState(() {
+      _preset = preset;
+      if (preset != _DatePreset.custom) {
+        final (f, t) = _presetRange(preset, _indiaToday());
+        _fromDay = _ymd(f);
+        _toDay = _ymd(t);
+      }
+      _future = _load();
+    });
+  }
+
+  void _clearFilters() {
+    final (f, t) = _presetRange(_DatePreset.month, _indiaToday());
+    setState(() {
+      _preset = _DatePreset.month;
+      _fromDay = _ymd(f);
+      _toDay = _ymd(t);
+      _operatorId = null;
+      _routeId = null;
+      _busType = null;
+      _future = _load();
+    });
+  }
+
+  Future<void> _pickDate({required bool isFrom}) async {
+    final today = _indiaToday();
+    final current = _parseYmd(isFrom ? _fromDay : _toDay);
+    final first = isFrom ? DateTime(today.year - 2, 1, 1) : _parseYmd(_fromDay);
+    final initial = current.isBefore(first)
+        ? first
+        : (current.isAfter(today) ? today : current);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: first,
+      lastDate: today,
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (isFrom) {
+        _fromDay = _ymd(picked);
+        if (_fromDay.compareTo(_toDay) > 0) {
+          _toDay = _fromDay;
+        }
+      } else {
+        _toDay = _ymd(picked);
+        if (_fromDay.compareTo(_toDay) > 0) {
+          _fromDay = _toDay;
+        }
+      }
+      _future = _load();
+    });
+  }
+
+  /// Pull-to-refresh (mobile) keeps the chosen filters.
   Future<void> _refresh() async {
     setState(() => _future = _load());
     try {
@@ -59,13 +217,64 @@ class _AdminDashboardPageState extends ConsumerState<AdminDashboardPage> {
 
   Future<void> _export() async {
     try {
-      final bytes = await ref.read(insightsApiProvider).dashboardCsv(_range);
-      downloadBytesFile('dashboard-$_range.csv', bytes, mimeType: 'text/csv');
+      final bytes = await ref.read(insightsApiProvider).dashboardCsv(
+        from: _fromDay,
+        to: _toDay,
+        operatorId: _operatorId,
+        routeId: _routeId,
+        busType: _busType,
+      );
+      downloadBytesFile(
+        'dashboard-$_fromDay-to-$_toDay.csv',
+        bytes,
+        mimeType: 'text/csv',
+      );
     } on Object catch (error) {
       if (mounted) {
         AbraToast.error(context, problemText(error));
       }
     }
+  }
+
+  DashboardScope get _filterState {
+    String? opName;
+    if (_operatorId != null) {
+      for (final o in _filterOptions.operators) {
+        if (o.id == _operatorId) {
+          opName = o.name;
+          break;
+        }
+      }
+    }
+    String? rtName;
+    if (_routeId != null) {
+      for (final r in _filterOptions.routes) {
+        if (r.id == _routeId) {
+          rtName = r.name;
+          break;
+        }
+      }
+    }
+    String? btName;
+    if (_busType != null) {
+      for (final b in _filterOptions.busTypes) {
+        if (b.key == _busType) {
+          btName = b.name;
+          break;
+        }
+      }
+    }
+    return DashboardScope(
+      card: '',
+      from: _fromDay,
+      to: _toDay,
+      operatorId: _operatorId ?? '',
+      operatorName: opName ?? '',
+      routeId: _routeId ?? '',
+      routeName: rtName ?? '',
+      busType: _busType ?? '',
+      busTypeName: btName ?? '',
+    );
   }
 
   @override
@@ -77,6 +286,16 @@ class _AdminDashboardPageState extends ConsumerState<AdminDashboardPage> {
   Widget _refreshable(BuildContext context) {
     final tone = _Tone.of(context);
     final narrow = MediaQuery.sizeOf(context).width < 600;
+    final fs = _filterState;
+    final fromD = _parseYmd(_fromDay);
+    final toD = _parseYmd(_toDay);
+    final days = toD.difference(fromD).inDays + 1;
+    final extras = <String>[
+      if (fs.operatorName.isNotEmpty) fs.operatorName,
+      if (fs.routeName.isNotEmpty) fs.routeName,
+      if (fs.busTypeName.isNotEmpty) fs.busTypeName,
+    ];
+
     return Scaffold(
       backgroundColor: tone.background,
       body: RefreshIndicator(
@@ -90,58 +309,55 @@ class _AdminDashboardPageState extends ConsumerState<AdminDashboardPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: AbraSpacing.md,
-                    runSpacing: AbraSpacing.sm,
-                    children: <Widget>[
-                      Wrap(
-                        spacing: AbraSpacing.sm,
-                        runSpacing: AbraSpacing.sm,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: <Widget>[
-                          for (final r in const <(String, String)>[
-                            ('today', 'Today'),
-                            ('7d', '7 days'),
-                            ('30d', '30 days'),
-                          ])
-                            ChoiceChip(
-                              key: Key('range-${r.$1}'),
-                              showCheckmark: false,
-                              label: Text(r.$2),
-                              selected: _range == r.$1,
-                              selectedColor: AbraColors.blue,
-                              backgroundColor: tone.surface,
-                              side: BorderSide(
-                                color: _range == r.$1
-                                    ? AbraColors.blue
-                                    : tone.border,
-                              ),
-                              labelStyle: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: _range == r.$1
-                                    ? Colors.white
-                                    : tone.body,
-                              ),
-                              onSelected: (_) => _setRange(r.$1),
+                  _FilterBar(
+                    tone: tone,
+                    preset: _preset,
+                    fromDay: _fromDay,
+                    toDay: _toDay,
+                    operatorId: _operatorId,
+                    routeId: _routeId,
+                    busType: _busType,
+                    options: _filterOptions,
+                    onPresetChanged: _selectPreset,
+                    onPickFrom: () => _pickDate(isFrom: true),
+                    onPickTo: () => _pickDate(isFrom: false),
+                    onOperatorChanged: (v) {
+                      _operatorId = v;
+                      _reload();
+                    },
+                    onRouteChanged: (v) {
+                      _routeId = v;
+                      _reload();
+                    },
+                    onBusTypeChanged: (v) {
+                      _busType = v;
+                      _reload();
+                    },
+                    onClear: _clearFilters,
+                    onExport: _export,
+                  ),
+                  const SizedBox(height: 10),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    child: Text.rich(
+                      TextSpan(
+                        style: TextStyle(fontSize: 13, color: tone.muted),
+                        children: <InlineSpan>[
+                          const TextSpan(text: 'Showing '),
+                          TextSpan(
+                            text: '${_niceDate(fromD)} – ${_niceDate(toD)}',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: tone.title,
                             ),
+                          ),
+                          TextSpan(
+                            text:
+                                ' ($days ${days == 1 ? 'day' : 'days'}) · ${extras.isEmpty ? 'all operators' : extras.join(' · ')} · compared with the $days ${days == 1 ? 'day' : 'days'} before',
+                          ),
                         ],
                       ),
-                      OutlinedButton.icon(
-                        key: const Key('dashboard-export'),
-                        onPressed: _export,
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: tone.body,
-                          side: BorderSide(color: tone.border),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        icon: const Icon(Icons.download, size: 18),
-                        label: const Text('Export'),
-                      ),
-                    ],
+                    ),
                   ),
                   const SizedBox(height: AbraSpacing.lg),
                   FutureBuilder<DashboardData>(
@@ -165,7 +381,7 @@ class _AdminDashboardPageState extends ConsumerState<AdminDashboardPage> {
                               ),
                               const SizedBox(height: 12),
                               FilledButton(
-                                onPressed: () => _setRange(_range),
+                                onPressed: _reload,
                                 child: const Text('Try again'),
                               ),
                             ],
@@ -176,7 +392,7 @@ class _AdminDashboardPageState extends ConsumerState<AdminDashboardPage> {
                           !snapshot.hasData) {
                         return const _Skeleton();
                       }
-                      return _Body(data: snapshot.data!);
+                      return _Body(data: snapshot.data!, filters: fs);
                     },
                   ),
                 ],
@@ -193,6 +409,515 @@ class _NoAccess implements Exception {
   @override
   String toString() =>
       'Your role does not include the dashboard numbers. Use the menu to open your pages.';
+}
+
+// ---------------------------------------------------------------------------
+// Filter bar (matches approved design)
+// ---------------------------------------------------------------------------
+
+class _FilterBar extends StatelessWidget {
+  const _FilterBar({
+    required this.tone,
+    required this.preset,
+    required this.fromDay,
+    required this.toDay,
+    required this.operatorId,
+    required this.routeId,
+    required this.busType,
+    required this.options,
+    required this.onPresetChanged,
+    required this.onPickFrom,
+    required this.onPickTo,
+    required this.onOperatorChanged,
+    required this.onRouteChanged,
+    required this.onBusTypeChanged,
+    required this.onClear,
+    required this.onExport,
+  });
+
+  final _Tone tone;
+  final _DatePreset preset;
+  final String fromDay;
+  final String toDay;
+  final String? operatorId;
+  final String? routeId;
+  final String? busType;
+  final DashboardFilterOptions options;
+  final ValueChanged<_DatePreset> onPresetChanged;
+  final VoidCallback onPickFrom;
+  final VoidCallback onPickTo;
+  final ValueChanged<String?> onOperatorChanged;
+  final ValueChanged<String?> onRouteChanged;
+  final ValueChanged<String?> onBusTypeChanged;
+  final VoidCallback onClear;
+  final VoidCallback onExport;
+
+  @override
+  Widget build(BuildContext context) {
+    final narrow = MediaQuery.sizeOf(context).width < 620;
+    return Container(
+      decoration: BoxDecoration(
+        color: tone.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: tone.border),
+      ),
+      padding: const EdgeInsets.all(12),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          _DateRangeDropdown(
+            tone: tone,
+            selected: preset,
+            onChanged: onPresetChanged,
+          ),
+          if (preset == _DatePreset.custom) ...<Widget>[
+            _LabeledField(
+              tone: tone,
+              label: 'From',
+              child: InkWell(
+                key: const Key('filter-from'),
+                borderRadius: BorderRadius.circular(10),
+                onTap: onPickFrom,
+                child: Container(
+                  height: 40,
+                  constraints: BoxConstraints(minWidth: narrow ? 120 : 140),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  alignment: Alignment.centerLeft,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        _niceDate(_parseYmd(fromDay)),
+                        style: TextStyle(fontSize: 13.5, color: tone.title),
+                      ),
+                      const SizedBox(width: 6),
+                      Icon(Icons.calendar_today, size: 14, color: tone.muted),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Text('–', style: TextStyle(color: tone.muted)),
+            _LabeledField(
+              tone: tone,
+              label: 'To',
+              child: InkWell(
+                key: const Key('filter-to'),
+                borderRadius: BorderRadius.circular(10),
+                onTap: onPickTo,
+                child: Container(
+                  height: 40,
+                  constraints: BoxConstraints(minWidth: narrow ? 120 : 140),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  alignment: Alignment.centerLeft,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        _niceDate(_parseYmd(toDay)),
+                        style: TextStyle(fontSize: 13.5, color: tone.title),
+                      ),
+                      const SizedBox(width: 6),
+                      Icon(Icons.calendar_today, size: 14, color: tone.muted),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+          _SelectField(
+            key: const Key('filter-operator'),
+            tone: tone,
+            label: 'Operator',
+            allLabel: 'All operators',
+            value: operatorId,
+            items: <({String value, String label})>[
+              for (final o in options.operators) (value: o.id, label: o.name),
+            ],
+            onChanged: onOperatorChanged,
+          ),
+          _SelectField(
+            key: const Key('filter-route'),
+            tone: tone,
+            label: 'Route',
+            allLabel: 'All routes',
+            value: routeId,
+            items: <({String value, String label})>[
+              for (final r in options.routes) (value: r.id, label: r.name),
+            ],
+            onChanged: onRouteChanged,
+          ),
+          _SelectField(
+            key: const Key('filter-bus-type'),
+            tone: tone,
+            label: 'Bus type',
+            allLabel: 'All bus types',
+            value: busType,
+            items: <({String value, String label})>[
+              for (final b in options.busTypes) (value: b.key, label: b.name),
+            ],
+            onChanged: onBusTypeChanged,
+          ),
+          TextButton(
+            key: const Key('filter-clear'),
+            onPressed: onClear,
+            style: TextButton.styleFrom(
+              foregroundColor: AbraColors.blue,
+              minimumSize: const Size(0, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              textStyle: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            child: const Text('✕ Clear'),
+          ),
+          OutlinedButton.icon(
+            key: const Key('dashboard-export'),
+            onPressed: onExport,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AbraColors.blue,
+              side: const BorderSide(color: AbraColors.blue),
+              minimumSize: const Size(0, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+              textStyle: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            icon: const Icon(Icons.download, size: 17),
+            label: const Text('Export'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LabeledField extends StatelessWidget {
+  const _LabeledField({
+    required this.tone,
+    required this.label,
+    required this.child,
+    this.focused = false,
+  });
+
+  final _Tone tone;
+  final String label;
+  final Widget child;
+  final bool focused;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      clipBehavior: Clip.none,
+      children: <Widget>[
+        Container(
+          decoration: BoxDecoration(
+            color: tone.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: focused ? AbraColors.blue : tone.border,
+            ),
+          ),
+          child: child,
+        ),
+        Positioned(
+          top: -7,
+          left: 10,
+          child: Container(
+            color: tone.surface,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 11, color: tone.muted),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SelectField extends StatelessWidget {
+  const _SelectField({
+    required this.tone,
+    required this.label,
+    required this.allLabel,
+    required this.value,
+    required this.items,
+    required this.onChanged,
+    super.key,
+  });
+
+  final _Tone tone;
+  final String label;
+  final String allLabel;
+  final String? value;
+  final List<({String value, String label})> items;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final validValue =
+        value != null && items.any((item) => item.value == value)
+            ? value
+            : null;
+    return _LabeledField(
+      tone: tone,
+      label: label,
+      child: DropdownButtonHideUnderline(
+        child: ButtonTheme(
+          alignedDropdown: true,
+          child: DropdownButton<String?>(
+            value: validValue,
+            isDense: true,
+            borderRadius: BorderRadius.circular(12),
+            dropdownColor: tone.surface,
+            icon: Icon(Icons.arrow_drop_down, color: tone.muted),
+            style: TextStyle(fontSize: 14, color: tone.title),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            items: <DropdownMenuItem<String?>>[
+              DropdownMenuItem<String?>(
+                value: null,
+                child: Text(allLabel),
+              ),
+              for (final item in items)
+                DropdownMenuItem<String?>(
+                  value: item.value,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 220),
+                    child: Text(
+                      item.label,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+            ],
+            onChanged: onChanged,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DateRangeDropdown extends StatefulWidget {
+  const _DateRangeDropdown({
+    required this.tone,
+    required this.selected,
+    required this.onChanged,
+  });
+
+  final _Tone tone;
+  final _DatePreset selected;
+  final ValueChanged<_DatePreset> onChanged;
+
+  @override
+  State<_DateRangeDropdown> createState() => _DateRangeDropdownState();
+}
+
+class _DateRangeDropdownState extends State<_DateRangeDropdown> {
+  final LayerLink _link = LayerLink();
+  OverlayEntry? _entry;
+
+  bool get _open => _entry != null;
+
+  @override
+  void dispose() {
+    _entry?.remove();
+    _entry = null;
+    super.dispose();
+  }
+
+  void _toggle() {
+    if (_open) {
+      _close();
+    } else {
+      _show();
+    }
+  }
+
+  void _close() {
+    _entry?.remove();
+    _entry = null;
+    if (mounted) setState(() {});
+  }
+
+  void _show() {
+    final overlay = Overlay.of(context);
+    final tone = widget.tone;
+    _entry = OverlayEntry(
+      builder: (ctx) => CallbackShortcuts(
+        bindings: <ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.escape): _close,
+        },
+        child: Focus(
+          autofocus: true,
+          child: Stack(
+            children: <Widget>[
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: _close,
+                ),
+              ),
+              CompositedTransformFollower(
+                link: _link,
+                showWhenUnlinked: false,
+                offset: const Offset(0, 46),
+                child: Material(
+                  color: Colors.transparent,
+                  child: Container(
+                    width: 245,
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    decoration: BoxDecoration(
+                      color: tone.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: tone.border),
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: Colors.black.withAlpha(40),
+                          blurRadius: 24,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        for (final p in _DatePreset.values)
+                          _RadioMenuItem(
+                            key: Key('preset-${p.key}'),
+                            label: p.label,
+                            selected: p == widget.selected,
+                            tone: tone,
+                            onTap: () {
+                              _close();
+                              widget.onChanged(p);
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    overlay.insert(_entry!);
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tone = widget.tone;
+    return CompositedTransformTarget(
+      link: _link,
+      child: _LabeledField(
+        tone: tone,
+        label: 'Date range',
+        focused: _open,
+        child: InkWell(
+          key: const Key('date-range-dropdown'),
+          borderRadius: BorderRadius.circular(10),
+          onTap: _toggle,
+          child: Container(
+            constraints: const BoxConstraints(minWidth: 210, minHeight: 40),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const Text('📅', style: TextStyle(fontSize: 14)),
+                const SizedBox(width: 8),
+                Text(
+                  widget.selected.label,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: tone.title,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Text('▾', style: TextStyle(fontSize: 13, color: tone.muted)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RadioMenuItem extends StatelessWidget {
+  const _RadioMenuItem({
+    required this.label,
+    required this.selected,
+    required this.tone,
+    required this.onTap,
+    super.key,
+  });
+
+  final String label;
+  final bool selected;
+  final _Tone tone;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = selected
+        ? (tone.isDark ? _tint(AbraColors.blue, 0.22) : const Color(0xFFE8EEF8))
+        : Colors.transparent;
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        color: bg,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
+          children: <Widget>[
+            Container(
+              width: 16,
+              height: 16,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: selected ? AbraColors.blue : tone.muted,
+                  width: 2,
+                ),
+              ),
+              padding: const EdgeInsets.all(2),
+              child: selected
+                  ? const DecoratedBox(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: AbraColors.blue,
+                      ),
+                    )
+                  : null,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                  color: selected ? tone.title : tone.body,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -305,12 +1030,33 @@ String _when(String iso) {
 }
 
 String _dayLabel(String day) {
+  if (day.length == 7 && day[4] == '-') {
+    final y = int.tryParse(day.substring(0, 4));
+    final m = int.tryParse(day.substring(5, 7));
+    if (y != null && m != null && m >= 1 && m <= 12) {
+      return '${_monthsShort[m - 1]} ${y.toString().substring(2)}';
+    }
+  }
   final date = DateTime.tryParse(day);
   if (date == null) {
     return day.length > 6 ? day.substring(day.length - 5) : day;
   }
-  String two(int n) => n.toString().padLeft(2, '0');
-  return '${two(date.day)}/${two(date.month)}';
+  return '${date.day} ${_monthsShort[date.month - 1]}';
+}
+
+String _tipLabel(String day) {
+  if (day.length == 7 && day[4] == '-') {
+    final y = int.tryParse(day.substring(0, 4));
+    final m = int.tryParse(day.substring(5, 7));
+    if (y != null && m != null && m >= 1 && m <= 12) {
+      return '${_monthsShort[m - 1]} $y';
+    }
+  }
+  final date = DateTime.tryParse(day);
+  if (date != null) {
+    return _niceDate(date);
+  }
+  return day;
 }
 
 // ---------------------------------------------------------------------------
@@ -318,12 +1064,14 @@ String _dayLabel(String day) {
 // ---------------------------------------------------------------------------
 
 class _Body extends StatelessWidget {
-  const _Body({required this.data});
+  const _Body({required this.data, required this.filters});
 
   final DashboardData data;
+  final DashboardScope filters;
 
   @override
   Widget build(BuildContext context) {
+    final monthly = data.granularity == 'month';
     return LayoutBuilder(
       builder: (context, box) {
         final width = box.maxWidth;
@@ -356,33 +1104,36 @@ class _Body extends StatelessWidget {
                 for (final card in data.cards)
                   SizedBox(
                     width: cardWidth,
-                    child: _CardTile(card: card),
+                    child: _CardTile(card: card, filters: filters),
                   ),
               ],
             ),
             const SizedBox(height: 16),
-            _AttentionPanel(items: data.attention),
+            _AttentionPanel(items: data.attention, filters: filters),
             const SizedBox(height: 16),
             pair(
               _Panel(
-                title: 'Bookings over time',
+                title: monthly ? 'Bookings per month' : 'Bookings per day',
                 child: _BarChart(
                   points: data.byDay,
                   value: (p) => p.bookings,
                   topLabel: (p) => '${p.bookings}',
-                  tooltip: (p) => '${p.day}: ${p.bookings} bookings',
+                  tooltip: (p) =>
+                      '${_tipLabel(p.day)}\n${p.bookings} bookings · ${rupeesText(p.netPaise)}',
                   color: AbraColors.blue,
                 ),
               ),
               _Panel(
-                title: 'Sales after refunds and commission',
+                title: monthly
+                    ? 'Sales per month (after refunds & commission)'
+                    : 'Sales per day (after refunds & commission)',
                 child: _BarChart(
                   points: data.byDay,
                   value: (p) => p.netPaise,
                   inner: (p) => p.commissionPaise,
                   topLabel: (p) => rupeesText(p.netPaise),
                   tooltip: (p) =>
-                      '${p.day}: ${rupeesText(p.netPaise)} after refunds (paid ${rupeesText(p.grossPaise)}, refunded ${rupeesText(p.refundedPaise)}) · ${rupeesText(p.commissionPaise)} commission',
+                      '${_tipLabel(p.day)}\n${p.bookings} bookings · ${rupeesText(p.netPaise)} after refunds (paid ${rupeesText(p.grossPaise)}, refunded ${rupeesText(p.refundedPaise)}) · ${rupeesText(p.commissionPaise)} commission',
                   color: _green,
                   innerColor: const Color(0xFF0D9488),
                   legend: const <(String, Color)>[
@@ -417,8 +1168,9 @@ class _Body extends StatelessWidget {
                 child: _RankedList(
                   rows: data.topRoutes,
                   nameKey: 'route',
-                  onTap: (_) =>
-                      context.go('${AdminRoutes.reports}?type=routes'),
+                  onTap: (_) => context.go(
+                    filters.forCard('routes').link('${AdminRoutes.reports}?type=routes'),
+                  ),
                 ),
               ),
               _Panel(
@@ -426,8 +1178,9 @@ class _Body extends StatelessWidget {
                 child: _RankedList(
                   rows: data.topOperators,
                   nameKey: 'operator',
-                  onTap: (_) =>
-                      context.go('${AdminRoutes.reports}?type=operators'),
+                  onTap: (_) => context.go(
+                    filters.forCard('operators').link('${AdminRoutes.reports}?type=operators'),
+                  ),
                 ),
               ),
             ),
@@ -452,9 +1205,10 @@ class _Body extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class _CardTile extends StatefulWidget {
-  const _CardTile({required this.card});
+  const _CardTile({required this.card, required this.filters});
 
   final NumberCard card;
+  final DashboardScope filters;
 
   @override
   State<_CardTile> createState() => _CardTileState();
@@ -473,11 +1227,13 @@ class _CardTileState extends State<_CardTile> {
     final changeColor = up ? _green : _red;
     final changeText = change == null
         ? null
-        : '${up ? '+' : ''}$change${card.unit == 'percent' ? ' pts' : '%'}';
+        : '${up ? '▲' : '▼'} ${change.abs()}${card.unit == 'percent' ? ' pts' : '%'}';
     final note = <String>[
       if (change != null) 'vs previous',
       if (card.note.isNotEmpty) card.note,
     ].join(' · ');
+    final targetUrl =
+        widget.filters.forCard(card.key).link(card.goTo);
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
@@ -506,7 +1262,7 @@ class _CardTileState extends State<_CardTile> {
             onTap: () => showDashboardDetail(
               context,
               title: card.label,
-              goTo: card.goTo,
+              goTo: targetUrl,
               icon: look.icon,
               accent: look.color,
               headline: card.valueText,
@@ -633,12 +1389,12 @@ class _CardTileState extends State<_CardTile> {
 // Needs your attention
 // ---------------------------------------------------------------------------
 
-void _openAttention(BuildContext context, AttentionItem item) {
+void _openAttention(BuildContext context, AttentionItem item, DashboardScope filters) {
   final waiting = item.count > 0;
   showDashboardDetail(
     context,
     title: item.title,
-    goTo: item.goTo,
+    goTo: filters.forCard(item.key).link(item.goTo),
     icon: waiting ? Icons.warning_amber_rounded : Icons.check_circle_outline,
     accent: waiting ? _red : _green,
     headline: '${item.count}',
@@ -647,9 +1403,10 @@ void _openAttention(BuildContext context, AttentionItem item) {
 }
 
 class _AttentionPanel extends StatelessWidget {
-  const _AttentionPanel({required this.items});
+  const _AttentionPanel({required this.items, required this.filters});
 
   final List<AttentionItem> items;
+  final DashboardScope filters;
 
   @override
   Widget build(BuildContext context) {
@@ -692,7 +1449,7 @@ class _AttentionPanel extends StatelessWidget {
                           for (final item in waiting)
                             SizedBox(
                               width: w,
-                              child: _AttentionTile(item: item),
+                              child: _AttentionTile(item: item, filters: filters),
                             ),
                         ],
                       );
@@ -716,7 +1473,7 @@ class _AttentionPanel extends StatelessWidget {
                     spacing: 8,
                     runSpacing: 8,
                     children: <Widget>[
-                      for (final item in clear) _ClearChip(item: item),
+                      for (final item in clear) _ClearChip(item: item, filters: filters),
                     ],
                   ),
                 ],
@@ -727,9 +1484,10 @@ class _AttentionPanel extends StatelessWidget {
 }
 
 class _AttentionTile extends StatelessWidget {
-  const _AttentionTile({required this.item});
+  const _AttentionTile({required this.item, required this.filters});
 
   final AttentionItem item;
+  final DashboardScope filters;
 
   @override
   Widget build(BuildContext context) {
@@ -740,7 +1498,7 @@ class _AttentionTile extends StatelessWidget {
       child: InkWell(
         key: Key('attention-${item.key}'),
         borderRadius: BorderRadius.circular(12),
-        onTap: () => _openAttention(context, item),
+        onTap: () => _openAttention(context, item, filters),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
@@ -786,9 +1544,10 @@ class _AttentionTile extends StatelessWidget {
 }
 
 class _ClearChip extends StatelessWidget {
-  const _ClearChip({required this.item});
+  const _ClearChip({required this.item, required this.filters});
 
   final AttentionItem item;
+  final DashboardScope filters;
 
   @override
   Widget build(BuildContext context) {
@@ -799,7 +1558,7 @@ class _ClearChip extends StatelessWidget {
       child: InkWell(
         key: Key('attention-${item.key}'),
         customBorder: const StadiumBorder(),
-        onTap: () => _openAttention(context, item),
+        onTap: () => _openAttention(context, item, filters),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
           child: Row(

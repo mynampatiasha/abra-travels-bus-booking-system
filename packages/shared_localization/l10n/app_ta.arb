@@ -119,7 +119,6 @@
   "assistantWhatsappProposal": "நான் இதைச் செய்ய முடியும்: {proposal}. நீங்கள் உறுதிப்படுத்தும் வரை எதுவும் மாறாது.",
   "assistantWhatsappTextOnly": "என்னால் உரைச் செய்திகளை மட்டுமே படிக்க முடியும். உங்கள் கேள்வியைத் தட்டச்சு செய்யவும்.",
   "assistantWhatsappVoiceNotSupported": "குரல் குறிப்புகள் இன்னும் ஆதரிக்கப்படவில்லை. உங்கள் கேள்வியைத் தட்டச்சு செய்யவும்.",
-
   "commonViewTable": "அட்டவணை",
   "commonViewList": "பட்டியல்",
   "commonViewSwitchLabel": "இவ்வாறு காட்டு",
@@ -128,5 +127,10 @@
   "commonSwitchToDarkMode": "டார்க் மோடுக்கு மாறவும்",
   "commonAccount": "கணக்கு",
   "commonNotifications": "அறிவிப்புகள்",
-  "commonUnreadNotifications": "{count} படிக்காத அறிவிப்புகள்"
+  "commonUnreadNotifications": "{count} படிக்காத அறிவிப்புகள்",
+  "commonOpen": "திற",
+  "pushNoticeJustNow": "இப்போது",
+  "pushNoticeMarkRead": "படித்ததாகக் குறி",
+  "pushNoticeMore": "அறிவிப்புகளில் மேலும் +{count}",
+  "pushNoticeFallbackTitle": "அறிவிப்பு"
 }

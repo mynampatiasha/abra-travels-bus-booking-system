@@ -11,6 +11,7 @@ import { type AuthenticatedUserActor } from '../../common/request-context/reques
 import { ProofFilesService } from '../files/files_core.service';
 import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
 import { SessionsService, type SessionSummary } from '../sessions/services/sessions.service';
+import { assertIdentityFreeForRestore, identityTakenMessage } from '../users/identity-rules';
 import { USER_MODEL, type User, type UserStatus } from '../users/schemas/user.schema';
 import {
   assertNoUpcomingBookings,
@@ -211,10 +212,7 @@ export class CustomersAdminService {
         });
       } catch (error) {
         if (isDuplicateKeyError(error)) {
-          throw new ApiException(
-            'ALREADY_REGISTERED',
-            'This email is already used by another account.',
-          );
+          throw new ApiException('ALREADY_REGISTERED', identityTakenMessage('email', 'CUSTOMER'));
         }
         throw error;
       }
@@ -392,6 +390,8 @@ export class CustomersAdminService {
       entityType: 'customer',
       before: this.describe(before),
       apply: async (session) => {
+        // While it was deleted, its phone or email may have been used for a new customer account
+        await assertIdentityFreeForRestore(this.users, before, session);
         const saved = await this.saveUser(
           before._id,
           { $set: { status: 'ACTIVE' }, $inc: { permissionVersion: 1 } },

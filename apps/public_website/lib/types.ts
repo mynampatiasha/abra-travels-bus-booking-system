@@ -240,3 +240,43 @@ export interface GuideView {
   content: string;
   relatedRouteSlugs: string[];
 }
+
+export type PublicRatingTag =
+  | 'CLEANLINESS'
+  | 'PUNCTUALITY'
+  | 'STAFF_BEHAVIOUR'
+  | 'OVERALL_EXPERIENCE';
+
+export type PublicRatingStatus =
+  | 'FORM'
+  | 'RATED'
+  | 'EDIT_EXPIRED'
+  | 'TRIP_NOT_FINISHED'
+  | 'EXPIRED_OR_INVALID';
+
+export interface PublicRatingTripInfo {
+  firstName: string;
+  routeName: string;
+  departureAt: string | null;
+  operatorName: string;
+}
+
+export interface PublicRatingEntry {
+  stars: number;
+  tags: PublicRatingTag[];
+  comment: string | null;
+  editableUntil: string;
+  canEdit: boolean;
+}
+
+export interface PublicRatingState {
+  state: PublicRatingStatus;
+  trip?: PublicRatingTripInfo;
+  rating?: PublicRatingEntry;
+}
+
+export interface PublicRatingInput {
+  stars: number;
+  tags: PublicRatingTag[];
+  comment?: string;
+}

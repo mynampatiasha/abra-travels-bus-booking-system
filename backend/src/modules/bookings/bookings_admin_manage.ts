@@ -11,6 +11,7 @@ import { type AuthenticatedUserActor } from '../../common/request-context/reques
 import { exportController } from '../catalogue-shared/catalogue_export_manage';
 import { type ExportKind, readable } from '../catalogue-shared/catalogue_export_manage.service';
 import { RequirePermission } from '../rbac/decorators/require-permission.decorator';
+import { dashboardCardShape } from '../reports/dashboard_scope';
 import { type AdminBookingDetail, type AdminBookingRow, BookingsAdminService } from './bookings_admin_manage.service';
 import { BOOKING_STATUSES } from './bookings_customer.service';
 
@@ -19,6 +20,7 @@ export class BookingListQueryDto extends createZodDto(
     search: z.string().trim().max(100).optional(),
     status: z.enum(BOOKING_STATUSES).optional(),
     operatorId: objectIdString.optional(),
+    ...dashboardCardShape,
     ...dateRangeShape,
     ...pagingShape,
   }),
@@ -70,7 +72,8 @@ export class BookingsAdminController {
     summary: 'List bookings',
     description:
       'Requires bookings.read. Newest first. Filters: search (PNR, passenger name, phone, email), status, ' +
-      'operatorId, from and to (the day it was booked).',
+      'operatorId, from and to (the day it was booked). With dashboardCard the list is what that dashboard card ' +
+      'counted: paid bookings, India days, and also routeId, busId, busType and seatType.',
   })
   list(
     @CurrentActor() actor: AuthenticatedUserActor,

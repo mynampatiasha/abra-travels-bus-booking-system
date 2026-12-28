@@ -10,6 +10,7 @@ import '../../core/page_refresh.dart';
 import '../../l10n/customer_strings.dart';
 import '../../routing/app_routes.dart';
 import '../../routing/booking_reference.dart';
+import '../../shell/app_shell.dart';
 
 class CustomerMessage {
   const CustomerMessage({
@@ -24,7 +25,8 @@ class CustomerMessage {
     this.pnr,
   });
 
-  factory CustomerMessage.fromJson(Map<String, Object?> json) => CustomerMessage(
+  factory CustomerMessage.fromJson(Map<String, Object?> json) =>
+      CustomerMessage(
         id: json['id'] as String? ?? '',
         at: DateTime.tryParse(json['at'] as String? ?? '') ?? DateTime.now(),
         channel: json['channel'] as String? ?? 'WHATSAPP',
@@ -51,34 +53,37 @@ class CustomerMessage {
 
 final customerMessagesProvider =
     FutureProvider.autoDispose<List<CustomerMessage>>((ref) async {
-  final client = ref.watch(appDependenciesProvider).apiClient;
-  final response = await client.get(
-    'customer/messages',
-    query: const <String, Object?>{'pageSize': 50},
-  );
-  final payload = response.data;
-  final rawList = payload is Map && payload['items'] is List
-      ? payload['items'] as List
-      : payload is List
+      final client = ref.watch(appDependenciesProvider).apiClient;
+      final response = await client.get(
+        'customer/messages',
+        query: const <String, Object?>{'pageSize': 50},
+      );
+      final payload = response.data;
+      final rawList = payload is Map && payload['items'] is List
+          ? payload['items'] as List
+          : payload is List
           ? payload
           : const <Object?>[];
-  return rawList
-      .whereType<Map<Object?, Object?>>()
-      .map((item) => CustomerMessage.fromJson(Map<String, Object?>.from(item)))
-      .toList(growable: false);
-});
+      return rawList
+          .whereType<Map<Object?, Object?>>()
+          .map(
+            (item) => CustomerMessage.fromJson(Map<String, Object?>.from(item)),
+          )
+          .toList(growable: false);
+    });
 
 class MessagesArchiveScreen extends ConsumerWidget {
   const MessagesArchiveScreen({super.key});
 
-  static String _formatTime(DateTime time) {
+  static String _formatTime(DateTime at) {
     final now = DateTime.now();
+    final time = at.toLocal();
     final difference = now.difference(time);
     if (difference.inMinutes < 1) return 'Just now';
-    if (difference.inMinutes < 60) return 'm ago';
-    if (difference.inHours < 24) return 'h ago';
-    if (difference.inDays < 7) return 'd ago';
-    return '//';
+    if (difference.inMinutes < 60) return '${difference.inMinutes}m ago';
+    if (difference.inHours < 24) return '${difference.inHours}h ago';
+    if (difference.inDays < 7) return '${difference.inDays}d ago';
+    return '${time.day}/${time.month}/${time.year}';
   }
 
   static void _showDetails(
@@ -96,7 +101,9 @@ class MessagesArchiveScreen extends ConsumerWidget {
             try {
               final res = await client.get('customer/messages/${message.id}');
               if (res.data is Map) {
-                return CustomerMessage.fromJson(Map<String, Object?>.from(res.data as Map));
+                return CustomerMessage.fromJson(
+                  Map<String, Object?>.from(res.data as Map),
+                );
               }
               return message;
             } catch (_) {
@@ -113,8 +120,13 @@ class MessagesArchiveScreen extends ConsumerWidget {
                   const SizedBox(width: AbraSpacing.sm),
                   Expanded(
                     child: Text(
-                      data.subject.isNotEmpty ? data.subject : 'Message Details',
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      data.subject.isNotEmpty
+                          ? data.subject
+                          : 'Message Details',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -127,27 +139,27 @@ class MessagesArchiveScreen extends ConsumerWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (data.address.isNotEmpty) ...[
-                      const Text(
-                        'Sent to: ',
-                        style: TextStyle(
+                      Text(
+                        'Sent to: ${data.address}',
+                        style: const TextStyle(
                           fontSize: 12,
                           color: AbraColors.textSecondary,
                         ),
                       ),
                       const SizedBox(height: AbraSpacing.xs),
                     ],
-                    const Text(
-                      'Received: ',
-                      style: TextStyle(
+                    Text(
+                      'Received: ${_formatTime(data.at)}',
+                      style: const TextStyle(
                         fontSize: 12,
                         color: AbraColors.textSecondary,
                       ),
                     ),
                     if (data.bookingId != null) ...[
                       const SizedBox(height: AbraSpacing.xs),
-                      const Text(
-                        'Booking: ',
-                        style: TextStyle(
+                      Text(
+                        'Booking: ${data.pnr ?? data.bookingId}',
+                        style: const TextStyle(
                           fontSize: 12,
                           color: AbraColors.textSecondary,
                         ),
@@ -168,13 +180,20 @@ class MessagesArchiveScreen extends ConsumerWidget {
                   FilledButton.icon(
                     onPressed: () {
                       Navigator.of(dialogContext).pop();
-                      context.push(AppRoutes.myTripRate(bookingAddressPart(pnr: data.pnr, bookingId: data.bookingId!)));
+                      context.push(
+                        AppRoutes.myTripRate(
+                          bookingAddressPart(
+                            pnr: data.pnr,
+                            bookingId: data.bookingId!,
+                          ),
+                        ),
+                      );
                     },
                     icon: const Icon(Icons.star_rate_rounded, size: 18),
                     label: Text(
-                      AbraLocalizations.of(context).text(
-                        CustomerStrings.ratingMessageAction,
-                      ),
+                      AbraLocalizations.of(
+                        context,
+                      ).text(CustomerStrings.ratingMessageAction),
                     ),
                   ),
                 TextButton(
@@ -196,186 +215,196 @@ class MessagesArchiveScreen extends ConsumerWidget {
     Future<void> refresh() =>
         ref.refreshPage(context, [customerMessagesProvider]);
 
+    // The app's own bar shows the title; a second bar here would repeat it.
     return Scaffold(
-      appBar: AbraTopBar(
+      body: ShellPageTitle(
         title: l10n.text(CustomerStrings.messagesArchiveTitle),
         onRefresh: refresh,
-      ),
-      body: AbraPullToRefresh(
-        onRefresh: refresh,
-        child: AbraPageContainer(
-          maxWidth: AbraSizes.maxFormWidth * 1.3,
-          child: state.when(
-            skipLoadingOnReload: true,
-            skipError: true,
-            loading: () => const Center(
-              child: Padding(
-                padding: EdgeInsets.all(AbraSpacing.xxl),
-                child: CircularProgressIndicator(),
-              ),
-            ),
-            error: (err, stack) => Center(
-              child: Padding(
-                padding: const EdgeInsets.all(AbraSpacing.xl),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.error_outline_rounded,
-                      size: 48,
-                      color: AbraColors.danger,
-                    ),
-                    const SizedBox(height: AbraSpacing.md),
-                    Text(
-                      'Unable to load messages',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: AbraSpacing.sm),
-                    Text(
-                      err.toString(),
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AbraColors.textSecondary,
-                      ),
-                    ),
-                    const SizedBox(height: AbraSpacing.md),
-                    ElevatedButton(
-                      onPressed: () => ref.invalidate(customerMessagesProvider),
-                      child: const Text('Retry'),
-                    ),
-                  ],
+        child: AbraPullToRefresh(
+          onRefresh: refresh,
+          child: AbraPageContainer(
+            maxWidth: AbraSizes.maxFormWidth * 1.3,
+            child: state.when(
+              skipLoadingOnReload: true,
+              skipError: true,
+              loading: () => const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(AbraSpacing.xxl),
+                  child: CircularProgressIndicator(),
                 ),
               ),
-            ),
-            data: (messages) {
-              if (messages.isEmpty) {
-                return ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  children: const [
-                    SizedBox(height: 60),
-                    Center(
-                      child: Padding(
-                        padding: EdgeInsets.all(AbraSpacing.xl),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.mark_email_read_outlined,
-                              size: 56,
-                              color: AbraColors.textSecondary,
-                            ),
-                            SizedBox(height: AbraSpacing.md),
-                            Text(
-                              'No messages yet',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: AbraColors.textPrimary,
-                              ),
-                            ),
-                            SizedBox(height: AbraSpacing.xs),
-                            Text(
-                              'Copies of tickets and notifications sent to your WhatsApp or email will appear here.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: AbraColors.textSecondary,
-                              ),
-                            ),
-                          ],
+              error: (err, stack) => Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(AbraSpacing.xl),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        size: 48,
+                        color: AbraColors.danger,
+                      ),
+                      const SizedBox(height: AbraSpacing.md),
+                      Text(
+                        'Unable to load messages',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: AbraSpacing.sm),
+                      Text(
+                        err.toString(),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AbraColors.textSecondary,
                         ),
                       ),
-                    ),
-                  ],
-                );
-              }
-
-              return ListView.separated(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AbraSpacing.md,
-                  vertical: AbraSpacing.lg,
+                      const SizedBox(height: AbraSpacing.md),
+                      ElevatedButton(
+                        onPressed: () =>
+                            ref.invalidate(customerMessagesProvider),
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  ),
                 ),
-                itemCount: messages.length,
-                separatorBuilder: (_, _) => const SizedBox(height: AbraSpacing.sm),
-                itemBuilder: (context, index) {
-                  final m = messages[index];
-                  return AbraCard(
-                    child: InkWell(
-                      borderRadius: AbraRadius.medium,
-                      onTap: () => _showDetails(context, ref, m),
-                      child: Padding(
-                        padding: const EdgeInsets.all(AbraSpacing.xs),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                _ChannelBadge(channel: m.channel),
-                                const Spacer(),
-                                Text(
-                                  _formatTime(m.at),
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: AbraColors.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: AbraSpacing.sm),
-                            if (m.subject.isNotEmpty) ...[
+              ),
+              data: (messages) {
+                if (messages.isEmpty) {
+                  return ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    children: const [
+                      SizedBox(height: 60),
+                      Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(AbraSpacing.xl),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.mark_email_read_outlined,
+                                size: 56,
+                                color: AbraColors.textSecondary,
+                              ),
+                              SizedBox(height: AbraSpacing.md),
                               Text(
-                                m.subject,
-                                style: const TextStyle(
+                                'No messages yet',
+                                style: TextStyle(
+                                  fontSize: 16,
                                   fontWeight: FontWeight.bold,
-                                  fontSize: 15,
                                   color: AbraColors.textPrimary,
                                 ),
                               ),
-                              const SizedBox(height: AbraSpacing.xs),
-                            ],
-                            Text(
-                              m.body,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                color: AbraColors.textSecondary,
-                                height: 1.3,
-                              ),
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            if (m.bookingId != null &&
-                                m.bookingId!.isNotEmpty &&
-                                m.kind.toUpperCase() == 'TRIP_FEEDBACK') ...[
-                              const SizedBox(height: AbraSpacing.sm),
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(minHeight: 48),
-                                child: OutlinedButton.icon(
-                                  key: Key('rate-message-${m.id}'),
-                                  onPressed: () => context.push(
-                                    AppRoutes.myTripRate(bookingAddressPart(pnr: m.pnr, bookingId: m.bookingId!)),
-                                  ),
-                                  icon: const Icon(
-                                    Icons.star_rate_rounded,
-                                    size: 18,
-                                  ),
-                                  label: Text(
-                                    AbraLocalizations.of(context).text(
-                                      CustomerStrings.ratingMessageAction,
-                                    ),
-                                  ),
+                              SizedBox(height: AbraSpacing.xs),
+                              Text(
+                                'Copies of tickets and notifications sent to your WhatsApp or email will appear here.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: AbraColors.textSecondary,
                                 ),
                               ),
                             ],
-                          ],
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   );
-                },
-              );
-            },
+                }
+
+                return ListView.separated(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AbraSpacing.md,
+                    vertical: AbraSpacing.lg,
+                  ),
+                  itemCount: messages.length,
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(height: AbraSpacing.sm),
+                  itemBuilder: (context, index) {
+                    final m = messages[index];
+                    return AbraCard(
+                      child: InkWell(
+                        borderRadius: AbraRadius.medium,
+                        onTap: () => _showDetails(context, ref, m),
+                        child: Padding(
+                          padding: const EdgeInsets.all(AbraSpacing.xs),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  _ChannelBadge(channel: m.channel),
+                                  const Spacer(),
+                                  Text(
+                                    _formatTime(m.at),
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: AbraColors.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: AbraSpacing.sm),
+                              if (m.subject.isNotEmpty) ...[
+                                Text(
+                                  m.subject,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 15,
+                                    color: AbraColors.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: AbraSpacing.xs),
+                              ],
+                              Text(
+                                m.body,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: AbraColors.textSecondary,
+                                  height: 1.3,
+                                ),
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              if (m.bookingId != null &&
+                                  m.bookingId!.isNotEmpty &&
+                                  m.kind.toUpperCase() == 'TRIP_FEEDBACK') ...[
+                                const SizedBox(height: AbraSpacing.sm),
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    minHeight: 48,
+                                  ),
+                                  child: OutlinedButton.icon(
+                                    key: Key('rate-message-${m.id}'),
+                                    onPressed: () => context.push(
+                                      AppRoutes.myTripRate(
+                                        bookingAddressPart(
+                                          pnr: m.pnr,
+                                          bookingId: m.bookingId!,
+                                        ),
+                                      ),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.star_rate_rounded,
+                                      size: 18,
+                                    ),
+                                    label: Text(
+                                      AbraLocalizations.of(context).text(
+                                        CustomerStrings.ratingMessageAction,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -392,7 +421,11 @@ class _ChannelBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final upper = channel.toUpperCase();
     final (Color bg, Color fg, String label) = switch (upper) {
-      'WHATSAPP' => (const Color(0xFFDCFCE7), const Color(0xFF15803D), 'WhatsApp'),
+      'WHATSAPP' => (
+        const Color(0xFFDCFCE7),
+        const Color(0xFF15803D),
+        'WhatsApp',
+      ),
       'SMS' => (AbraColors.lightBlue, AbraColors.blueDark, 'SMS'),
       'EMAIL' => (const Color(0xFFFEF3C7), const Color(0xFFB45309), 'Email'),
       _ => (AbraColors.lightGray, AbraColors.textSecondary, channel),
@@ -403,17 +436,10 @@ class _ChannelBadge extends StatelessWidget {
         horizontal: AbraSpacing.sm,
         vertical: 2,
       ),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: AbraRadius.small,
-      ),
+      decoration: BoxDecoration(color: bg, borderRadius: AbraRadius.small),
       child: Text(
         label,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.bold,
-          color: fg,
-        ),
+        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: fg),
       ),
     );
   }

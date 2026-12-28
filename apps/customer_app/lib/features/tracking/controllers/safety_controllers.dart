@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/tracking_models.dart';
@@ -38,6 +40,9 @@ class EmergencyContactsController
   }
 }
 
+/// How often an open sharing screen checks whether family opened the link.
+const sharePollEvery = Duration(seconds: 15);
+
 /// The sharing of a trip: the link, who has it, and starting and stopping.
 final shareStateProvider = AsyncNotifierProvider.autoDispose
     .family<ShareController, ShareState, String>(ShareController.new);
@@ -48,8 +53,26 @@ class ShareController extends AsyncNotifier<ShareState> {
   final String bookingId;
 
   @override
-  Future<ShareState> build() =>
-      ref.read(sharingRepositoryProvider).state(bookingId);
+  Future<ShareState> build() {
+    final timer = Timer.periodic(sharePollEvery, (_) => _check());
+    ref.onDispose(timer.cancel);
+    return ref.read(sharingRepositoryProvider).state(bookingId);
+  }
+
+  /// Quietly reads the share again. A failed check keeps what is shown, and an
+  /// answer that arrives after a start or stop is dropped.
+  Future<void> _check() async {
+    final before = state;
+    if (before.isLoading || !(before.value?.isActive ?? false)) return;
+    try {
+      final next = await ref.read(sharingRepositoryProvider).state(bookingId);
+      if (ref.mounted && identical(state, before)) {
+        state = AsyncData<ShareState>(next);
+      }
+    } on Object {
+      // The next check tries again
+    }
+  }
 
   Future<void> start({String? recipientName, String? recipientPhone}) async {
     state = const AsyncLoading();

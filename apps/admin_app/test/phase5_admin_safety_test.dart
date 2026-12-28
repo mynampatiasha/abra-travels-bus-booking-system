@@ -48,6 +48,39 @@ void main() {
     expect(app.requestsTo('admin/sos/alert-1/acknowledge', 'POST').length, 1);
   });
 
+  testWidgets('The SOS alert shows what the operator answered', (WidgetTester tester) async {
+    final backend = FakeBackend(Persona.superAdmin);
+    Map<String, dynamic> alert(Map<String, dynamic> more) => {
+      'id': 'alert-9',
+      'alertNumber': 'SOS-2026-9',
+      'raisedByName': 'Asha',
+      'raisedBy': 'DRIVER',
+      'status': 'ESCALATED',
+      'createdAt': '2026-12-24T11:01:00.000Z',
+      ...more,
+    };
+    var current = alert({});
+    backend.overrides['GET admin/sos'] = (req) => FakeResponse.ok(<String, dynamic>{'alerts': [current]});
+
+    final app = TestAdmin.signedIn(backend);
+    await app.pump(tester);
+    await open(tester, AdminRoutes.sos);
+    expect(find.text('The operator has not said they are handling it yet.'), findsOneWidget);
+
+    current = alert({
+      'operatorHandling': {'byName': 'Tester', 'at': '2026-12-24T11:05:00.000Z'},
+      'operatorUpdates': [
+        {'note': 'All safe', 'authorName': 'Tester', 'createdAt': '2026-12-24T11:06:00.000Z'},
+      ],
+    });
+    // The page's own 30-second refresh
+    await tester.pump(const Duration(seconds: 31));
+    await settle(tester);
+    expect(find.text('Operator is handling it: Tester'), findsOneWidget);
+    expect(find.text('Tester: All safe'), findsOneWidget);
+    expect(find.text('The operator has not said they are handling it yet.'), findsNothing);
+  });
+
   testWidgets('View-only Support user cannot see SOS action buttons', (WidgetTester tester) async {
     final backend = FakeBackend(Persona.support);
     backend.overrides['GET admin/sos'] = (req) => FakeResponse.ok(<String, dynamic>{

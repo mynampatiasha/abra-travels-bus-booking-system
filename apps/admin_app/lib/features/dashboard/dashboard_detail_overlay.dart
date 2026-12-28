@@ -31,6 +31,7 @@ import '../operators/admin_driver_rules_page.dart';
 import '../operators/operators_admin_manage_screen.dart';
 import '../payout/payout_cfg_admin_manage_screen.dart';
 import '../places/places_admin_manage_screen.dart';
+import '../ratings/admin_ratings_page.dart';
 import '../reports/admin_reports_page.dart';
 import '../reviews/review_detail_page.dart';
 import '../reviews/reviews_page.dart';
@@ -50,6 +51,7 @@ import '../support/admin_content_page.dart';
 import '../support/admin_messages_page.dart';
 import '../support/admin_tickets_page.dart';
 import '../trips/trips_admin_manage_screen.dart';
+import 'dashboard_scope.dart';
 
 /// Opens the detail overlay on top of the dashboard.
 ///
@@ -106,6 +108,7 @@ Future<void> showDashboardDetail(
 Widget? _embeddedPage(Uri uri) {
   final search = uri.queryParameters['search'];
   final openId = uri.queryParameters['open'];
+  final scope = DashboardScope.of(uri);
 
   // Detail addresses such as /tickets/123.
   if (uri.pathSegments.length == 2) {
@@ -132,27 +135,30 @@ Widget? _embeddedPage(Uri uri) {
 
   return switch (uri.path) {
     AdminRoutes.invitations => const InvitationsPage(),
-    AdminRoutes.reviews => const ReviewsPage(),
-    AdminRoutes.operators => OperatorsPage(initialSearch: search),
+    AdminRoutes.reviews => ReviewsPage(initialStatus: scope == null ? null : 'PENDING'),
+    AdminRoutes.operators => OperatorsPage(initialSearch: search, scope: scope),
     AdminRoutes.driverReports => const AdminDriverReportsPage(),
     AdminRoutes.driverRules => const AdminDriverRulesPage(),
     AdminRoutes.commission => const CommissionAdminManageScreen(),
     AdminRoutes.payout => const PayoutCfgPage(),
-    AdminRoutes.places => const PlacesAdminManageScreen(),
+    AdminRoutes.places => PlacesAdminManageScreen(waitingRequests: scope != null),
     AdminRoutes.cities => const CitiesPage(),
     AdminRoutes.locations => const LocationsPage(),
     AdminRoutes.busTypes => const BusTypesPage(),
     AdminRoutes.documentTypes => const DocumentTypesPage(),
     AdminRoutes.kycConfiguration => const AdminKycConfigurationPage(),
-    AdminRoutes.buses => BusesAdminManageScreen(initialSearch: search),
-    AdminRoutes.trips => AdminTripsPage(initialSearch: search),
+    AdminRoutes.buses => BusesAdminManageScreen(initialSearch: search, scope: scope),
+    AdminRoutes.trips => AdminTripsPage(initialSearch: search, scope: scope),
     AdminRoutes.inventory => const AdminInventoryPage(),
-    AdminRoutes.tracking => const AdminTrackingPage(),
+    AdminRoutes.tracking => AdminTrackingPage(scope: scope),
     AdminRoutes.routes => const RoutesPage(),
-    AdminRoutes.bookings => AdminBookingsPage(initialSearch: search),
-    AdminRoutes.payments => const AdminPaymentsPage(),
-    AdminRoutes.refunds => AdminRefundsPage(initialOpenId: openId),
-    AdminRoutes.settlements => AdminSettlementsPage(initialOpenId: openId),
+    AdminRoutes.bookings => AdminBookingsPage(initialSearch: search, scope: scope),
+    AdminRoutes.payments => AdminPaymentsPage(scope: scope),
+    AdminRoutes.refunds => AdminRefundsPage(initialOpenId: openId, scope: scope),
+    AdminRoutes.settlements => AdminSettlementsPage(
+      initialOpenId: openId,
+      scope: scope,
+    ),
     AdminRoutes.partners => const AdminPartnersPage(),
     AdminRoutes.customers => AdminCustomersPage(initialSearch: search),
     AdminRoutes.tickets => AdminTicketsPage(
@@ -168,7 +174,11 @@ Widget? _embeddedPage(Uri uri) {
     AdminRoutes.sos => AdminSosPage(initialOpenId: openId),
     AdminRoutes.incidents => const AdminIncidentsPage(),
     AdminRoutes.safetySettings => const AdminSafetySettingsPage(),
-    AdminRoutes.reports => const AdminReportsPage(),
+    AdminRoutes.ratings => AdminRatingsPage(scope: scope),
+    AdminRoutes.reports => AdminReportsPage(
+      initialType: uri.queryParameters['type'],
+      scope: scope,
+    ),
     AdminRoutes.assistantInsights => const AssistantInsightsPage(),
     AdminRoutes.settings => const SettingsPage(),
     AdminRoutes.staff => const StaffAdminManageScreen(),

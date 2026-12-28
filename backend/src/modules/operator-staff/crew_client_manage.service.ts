@@ -5,6 +5,8 @@ import { ApiException } from '../../common/errors/api-exception';
 import { type ClientRequestInfo } from '../../common/http/client-request-info';
 import { PaginatedResult } from '../../common/interceptors/response-envelope.interceptor';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
+import { assertIdentityFreeForRestore } from '../users/identity-rules';
+import { USER_MODEL, type User } from '../users/schemas/user.schema';
 
 export const CREW_ROLES = ['DRIVER', 'CONDUCTOR', 'MANAGER'] as const;
 export type CrewRole = (typeof CREW_ROLES)[number];
@@ -89,6 +91,10 @@ export class CrewClientManageService {
     @InjectConnection()
     private readonly connection: Connection,
   ) {}
+
+  private users(): Model<User> {
+    return this.connection.model<User>(USER_MODEL);
+  }
 
   private toView(doc: OperatorCrewDocument, tripsCount7Days?: number): ClientCrewView {
     const now = new Date();
@@ -392,9 +398,23 @@ export class CrewClientManageService {
       if (err instanceof ApiException) throw err;
     }
 
-    await this.crewModel.findByIdAndUpdate(id, {
-      $set: { isDeleted: true, deletedAt: new Date(), status: 'INACTIVE' },
-    });
+    const deleted = await this.crewModel
+      .findByIdAndUpdate(id, {
+        $set: { isDeleted: true, deletedAt: new Date(), status: 'INACTIVE' },
+      })
+      .exec();
+
+    // The person's driver app login is deleted with them: it can no longer sign in (the session
+    // check refuses a deleted account at once) and its phone is free for a new driver login.
+    // Restore brings it back.
+    if (deleted?.userId) {
+      await this.users()
+        .updateOne(
+          { _id: deleted.userId, userType: 'DRIVER', status: { $ne: 'DEACTIVATED' } },
+          { $set: { status: 'DEACTIVATED' }, $inc: { permissionVersion: 1 } },
+        )
+        .exec();
+    }
 
     return { success: true, id: existing.id };
   }
@@ -412,9 +432,26 @@ export class CrewClientManageService {
       throw new ApiException('RESOURCE_NOT_FOUND', 'Crew record with ID ' + id + ' not found');
     }
 
+    // Its driver login comes back too, unless its phone was given to another driver meanwhile
+    const login = doc.userId
+      ? await this.users()
+          .findOne({ _id: doc.userId, userType: 'DRIVER', status: 'DEACTIVATED' })
+          .lean<User & { _id: Types.ObjectId }>()
+          .exec()
+      : null;
+    if (login) await assertIdentityFreeForRestore(this.users(), login);
+
     const restored = await this.crewModel
       .findByIdAndUpdate(id, { $set: { isDeleted: false, deletedAt: null } }, { new: true })
       .exec();
+    if (login) {
+      await this.users()
+        .updateOne(
+          { _id: login._id, status: 'DEACTIVATED' },
+          { $set: { status: 'ACTIVE' }, $inc: { permissionVersion: 1 } },
+        )
+        .exec();
+    }
 
     return this.toView(restored!);
   }

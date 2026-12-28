@@ -15,6 +15,7 @@ import {
 } from './notification_settings';
 import { CustomerPreferenceService } from './notification_settings.service';
 import { CUSTOMER_MODEL, type Customer } from './schemas/customer.schema';
+import { identityTakenMessage } from '../users/identity-rules';
 
 /*
  * The customer's own profile: read it, change the name, email and language, and delete the account.
@@ -177,10 +178,7 @@ export class CustomersCustomerService {
       return profileViewOf(saved);
     } catch (error) {
       if (isDuplicateKeyError(error)) {
-        throw new ApiException(
-          'ALREADY_REGISTERED',
-          'This email is already used by another account.',
-        );
+        throw new ApiException('ALREADY_REGISTERED', identityTakenMessage('email', 'CUSTOMER'));
       }
       throw error;
     }

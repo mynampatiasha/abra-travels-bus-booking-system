@@ -13,6 +13,7 @@ class SignInState {
     this.isBusy = false,
     this.challenge,
     this.messageKey,
+    this.customMessage,
     this.failure,
   });
 
@@ -24,11 +25,18 @@ class SignInState {
   /// Message key of a problem the user can act on.
   final String? messageKey;
 
+  /// Plain message shown on sign-in (e.g. after a single-use Fleet ticket fails).
+  final String? customMessage;
+
   /// A failure without a specific message (connection, server).
   final AppFailure? failure;
 
   bool get needsSecondStep => challenge != null;
 }
+
+/// What Corporate travels (Fleet) said about an email and password.
+/// [offline]: it could not be reached, so nothing is known about them.
+enum _FleetAnswer { accepted, refused, offline }
 
 final signInControllerProvider =
     NotifierProvider<SignInController, SignInState>(SignInController.new);
@@ -43,7 +51,8 @@ class SignInController extends Notifier<SignInState> {
   Future<void> signIn(String email, String password) async {
     if (state.isBusy) return;
     state = const SignInState(isBusy: true);
-    // One admin sign-in: after this sign-in the admin may be asked which system to open.
+    ref.read(fleetOnlyTicketProvider.notifier).set(null);
+    // One admin sign-in: after this sign-in the admin is asked which entity to open.
     // Set before signing in so the choice is ready when the session is.
     ref.read(portalChoicePendingProvider.notifier).set(true);
     try {
@@ -60,20 +69,29 @@ class SignInController extends Notifier<SignInState> {
       ref.read(portalChoicePendingProvider.notifier).set(false);
       final failure = exception.failure;
       // Not an Abra Travels admin: maybe an admin of Corporate travels (Fleet) only.
+      // Locked/disabled Abra accounts never fall through to Fleet.
       if (failure is ApiFailure &&
           failure.code == ApiErrorCodes.invalidCredentials &&
-          email.contains('@') &&
-          await _openFleetOnly(email.trim(), password)) {
-        return;
+          email.contains('@')) {
+        final fleet = await _startFleetOnly(email.trim(), password);
+        if (!ref.mounted) return;
+        if (fleet != _FleetAnswer.refused) {
+          state = fleet == _FleetAnswer.accepted
+              ? const SignInState()
+              : const SignInState(
+                  messageKey: AdminStrings.signInErrorFleetOffline,
+                );
+          return;
+        }
       }
       if (ref.mounted) state = _failed(failure, null);
     }
   }
 
   /// Asks the server whether this email and password are a Corporate travels
-  /// admin, and if so opens it. Any problem means "no": the normal sign-in
-  /// error is shown.
-  Future<bool> _openFleetOnly(String email, String password) async {
+  /// admin, and if so stores a short-lived single-use ticket so "Select an
+  /// entity" can be shown before launching Fleet.
+  Future<_FleetAnswer> _startFleetOnly(String email, String password) async {
     try {
       final client = ref.read(appDependenciesProvider).apiClient;
       final response = await client.post(
@@ -82,14 +100,25 @@ class SignInController extends Notifier<SignInState> {
         authenticated: false,
       );
       final data = response.data;
-      final url = data is Map ? data['url'] : null;
-      final uri = url is String ? Uri.tryParse(url) : null;
-      if (uri == null || !(uri.isScheme('https') || uri.isScheme('http'))) {
-        return false;
+      final ticket = data is Map ? data['ticket'] : null;
+      final resolvedEmail = data is Map && data['email'] is String
+          ? data['email'] as String
+          : email;
+      if (ticket is! String || ticket.isEmpty) {
+        return _FleetAnswer.refused;
       }
-      return await ref.read(portalUrlOpenerProvider)(uri);
+      ref
+          .read(fleetOnlyTicketProvider.notifier)
+          .set(FleetOnlyTicket(ticket: ticket, email: resolvedEmail));
+      return _FleetAnswer.accepted;
+    } on AppException catch (exception) {
+      final failure = exception.failure;
+      return failure is ApiFailure &&
+              failure.code == ApiErrorCodes.serviceUnavailable
+          ? _FleetAnswer.offline
+          : _FleetAnswer.refused;
     } on Object {
-      return false;
+      return _FleetAnswer.refused;
     }
   }
 
@@ -118,7 +147,14 @@ class SignInController extends Notifier<SignInState> {
 
   void backToPassword() {
     ref.read(portalChoicePendingProvider.notifier).set(false);
+    ref.read(fleetOnlyTicketProvider.notifier).set(null);
     state = const SignInState();
+  }
+
+  void requireReSignIn(String message) {
+    ref.read(portalChoicePendingProvider.notifier).set(false);
+    ref.read(fleetOnlyTicketProvider.notifier).set(null);
+    state = SignInState(customMessage: message);
   }
 
   SignInState _failed(AppFailure failure, MfaChallenge? challenge) {

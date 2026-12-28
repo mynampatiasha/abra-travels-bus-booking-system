@@ -6,6 +6,7 @@ import '../../routing/portal_routes.dart';
 import 'dashboard_charts.dart';
 import 'dashboard_colors.dart';
 import 'dashboard_data.dart';
+import 'portal_dashboard_scope.dart';
 
 class PieSpec {
   const PieSpec(this.title, this.slices, this.format, {this.solid = false});
@@ -447,7 +448,7 @@ Future<void> showDashboardCardSheet(BuildContext context, DashCardSpec spec, Das
   final router = GoRouter.maybeOf(context);
   void openFull(BuildContext sheetContext) {
     Navigator.of(sheetContext).pop();
-    router?.go(spec.route);
+    router?.go(PortalDashboardScope.ofView(spec.key, view).link(spec.route));
   }
 
   final wide = MediaQuery.sizeOf(context).width >= 760;

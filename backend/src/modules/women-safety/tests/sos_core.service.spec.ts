@@ -299,6 +299,142 @@ describe('SosCoreService', () => {
       ).rejects.toThrow(/at most 5 emergency contacts/i);
     });
   });
+  describe('the location in the SOS message', () => {
+    const tripId = new Types.ObjectId();
+    const raise = async (position: unknown, phone: { latitude?: number; longitude?: number } = {}) => {
+      const findOne = jest.fn().mockImplementation(() =>
+        position instanceof Error ? Promise.reject(position) : Promise.resolve(position),
+      );
+      mockTripsModel.db = { collection: (name: string) => ({ findOne: name === 'live_tracking' ? findOne : jest.fn() }) };
+      mockTripsModel.findById.mockReturnValue({ lean: () => ({ exec: () => Promise.resolve({ _id: tripId }) }) });
+      mockSosAlertsModel.create.mockImplementation((alert: object) =>
+        Promise.resolve({ _id: new Types.ObjectId(), ...alert }),
+      );
+      await service.raiseDriverSos(
+        { userId: new Types.ObjectId().toHexString() } as any,
+        { tripId: tripId.toHexString(), reason: 'Threat or fight', ...phone } as any,
+      );
+      const event = mockEventRouter.handle.mock.calls.find(([e]: any) => e.type === 'sos.raised')[0];
+      return { location: event.payload.trackingUrl, findOne };
+    };
+    const seen = (minutesAgo: number) => ({
+      latitude: 13.5,
+      longitude: 77.25,
+      recordedAt: new Date(Date.now() - minutesAgo * 60_000 - 5_000),
+    });
+
+    it('is the place the phone reported', async () => {
+      const { location } = await raise(seen(1), { latitude: 17.385, longitude: 78.486 });
+      expect(location).toBe('https://maps.google.com/?q=17.385,78.486');
+    });
+
+    it.each([
+      [0, 'under 1 min old'],
+      [5, '5 min old'],
+      [60, '1 hour old'],
+      [2880, '2 days old'],
+    ])('is the last place of the bus, with its age, when the phone reported none (%s min)', async (minutes, age) => {
+      const { location, findOne } = await raise(seen(minutes));
+      expect(location).toBe(`https://maps.google.com/?q=13.5,77.25 (bus location, ${age})`);
+      expect(findOne).toHaveBeenCalledWith({ tripId }, expect.anything());
+    });
+
+    it.each([
+      ['no position is known', null],
+      ['its age is unknown', { latitude: 13.5, longitude: 77.25 }],
+      ['it cannot be read', new Error('database')],
+    ])('says "not available", and still goes out, when %s', async (_why, position) => {
+      expect((await raise(position)).location).toBe('not available');
+    });
+  });
+
+  describe("the customer's phone on the alert", () => {
+    const customerId = new Types.ObjectId();
+    const bookingId = new Types.ObjectId();
+    const answers = (value: unknown) => ({
+      lean: () => ({ exec: () => (value instanceof Error ? Promise.reject(value) : Promise.resolve(value)) }),
+    });
+    const booking = { _id: bookingId, customerId, pnr: 'PNR1', contact: { mobile: '9000000002', email: '' } };
+    const raise = async (profile: object | null, found: unknown, input: object = { bookingId: bookingId.toHexString() }) => {
+      mockTripsModel.db = {
+        collection: () => ({
+          findOne: () => Promise.resolve(profile),
+          find: () => ({ toArray: () => Promise.resolve([]) }),
+        }),
+      };
+      mockTripsModel.findById.mockReturnValue(answers(null));
+      mockBookingsModel.findById.mockReturnValue(answers(found));
+      mockBookingsModel.findOne = jest.fn().mockReturnValue(answers(found));
+      mockSosAlertsModel.create.mockImplementation((alert: object) =>
+        Promise.resolve({ _id: new Types.ObjectId(), ...alert }),
+      );
+      await service.raiseCustomerSos({ userId: customerId.toHexString() } as any, input as any);
+      return mockSosAlertsModel.create.mock.calls[0][0];
+    };
+
+    it('is the profile phone first', async () => {
+      expect((await raise({ name: 'Asha', phone: '9000000001' }, booking)).contactPhone).toBe('9000000001');
+    });
+
+    it('is the booking phone when the profile has none', async () => {
+      expect((await raise({ name: 'Asha' }, booking)).contactPhone).toBe('9000000002');
+    });
+
+    it('is the phone of the booking on the trip when only the trip is sent', async () => {
+      const saved = await raise({ name: 'Asha' }, booking, { tripId: new Types.ObjectId().toHexString() });
+      expect(saved).toMatchObject({ contactPhone: '9000000002', bookingId });
+    });
+
+    it('is empty when neither has one', async () => {
+      expect((await raise({ name: 'Asha' }, { ...booking, contact: undefined })).contactPhone).toBe('');
+    });
+
+    it.each([
+      ['booking', { bookingId: bookingId.toHexString() }],
+      ['trip', { tripId: new Types.ObjectId().toHexString() }],
+    ])('never holds back the SOS when the %s lookup fails, and saves nothing unchecked', async (_what, input) => {
+      const saved = await raise({ name: 'Asha' }, new Error('database'), input);
+      expect(saved).toMatchObject({ contactPhone: '', status: 'TRIGGERED' });
+      expect(saved.bookingId).toBeUndefined();
+      expect(saved.tripId).toBeUndefined();
+    });
+
+    it("still refuses another customer's booking", async () => {
+      await expect(raise({ name: 'Asha' }, { ...booking, customerId: new Types.ObjectId() })).rejects.toThrow(
+        'This booking does not belong to you.',
+      );
+      expect(mockSosAlertsModel.create).not.toHaveBeenCalled();
+    });
+
+    it('is not shown in the list the operator gets', async () => {
+      const alert = { _id: new Types.ObjectId(), raisedBy: 'CUSTOMER', raisedByName: 'Asha', raisedById: customerId, bookingId };
+      mockTripsModel.db = {
+        collection: (name: string) => ({
+          find: () => ({ toArray: () => Promise.resolve(name === 'bookings' ? [booking] : []) }),
+        }),
+      };
+      mockSosAlertsModel.find.mockReturnValue({ sort: () => ({ limit: () => answers([alert]) }) });
+      const rows = await service.listOperatorSos([new Types.ObjectId().toHexString()]);
+      expect(rows).toHaveLength(1);
+      expect(JSON.stringify(rows)).not.toContain('9000000002');
+    });
+
+    it('is used for the acknowledged message of an older alert', async () => {
+      const alert = { _id: new Types.ObjectId(), status: 'ACKNOWLEDGED', raisedBy: 'CUSTOMER', raisedById: customerId, bookingId };
+      mockTripsModel.db = {
+        collection: (name: string) => ({
+          find: () => ({ toArray: () => Promise.resolve(name === 'bookings' ? [booking] : []) }),
+        }),
+      };
+      jest.spyOn(service, 'getSosById').mockResolvedValue({ ...alert, status: 'TRIGGERED' } as any);
+      mockSosAlertsModel.findOneAndUpdate.mockReturnValue({ exec: jest.fn().mockResolvedValue(alert) });
+      await service.acknowledgeSos(alert._id.toHexString(), actor, requestInfo);
+      expect(mockEventRouter.handle).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'sos.updated', payload: expect.objectContaining({ contactPhone: '9000000002' }) }),
+      );
+    });
+  });
+
   it('tells the person who raised the SOS when staff acknowledge it', async () => {
     const raisedById = new Types.ObjectId();
     const alert = { _id: new Types.ObjectId(), status: 'ACKNOWLEDGED', raisedBy: 'CUSTOMER', raisedById };

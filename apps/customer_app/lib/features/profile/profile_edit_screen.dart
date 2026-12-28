@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
-import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/async_value_view.dart';
 import '../../l10n/customer_strings.dart';
+import '../../shell/app_shell.dart';
 import 'profile_repository.dart';
 
 /// Edit profile: name and email are saved to the server, the mobile number
@@ -18,15 +18,16 @@ class ProfileEditScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AbraLocalizations.of(context);
     return Scaffold(
-      appBar: AbraTopBar(
+      // The app's own bar shows the title: a second bar would repeat it.
+      body: ShellPageTitle(
         title: l10n.text(CustomerStrings.routeProfileEditTitle),
-      ),
-      body: AbraPageContainer(
-        maxWidth: AbraSizes.maxFormWidth,
-        child: AsyncValueView<CustomerProfile>(
-          value: ref.watch(customerProfileProvider),
-          onRetry: () => ref.invalidate(customerProfileProvider),
-          data: (context, profile) => _ProfileForm(profile: profile),
+        child: AbraPageContainer(
+          maxWidth: AbraSizes.maxFormWidth,
+          child: AsyncValueView<CustomerProfile>(
+            value: ref.watch(customerProfileProvider),
+            onRetry: () => ref.invalidate(customerProfileProvider),
+            data: (context, profile) => _ProfileForm(profile: profile),
+          ),
         ),
       ),
     );
@@ -120,7 +121,9 @@ class _ProfileFormState extends ConsumerState<_ProfileForm> {
             ),
             validator: (value) {
               final text = value?.trim() ?? '';
-              final looksRight = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(text);
+              final looksRight = RegExp(
+                r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
+              ).hasMatch(text);
               return looksRight ? null : 'Please enter a valid email address';
             },
           ),

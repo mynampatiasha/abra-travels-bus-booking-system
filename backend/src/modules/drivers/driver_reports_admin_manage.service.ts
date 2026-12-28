@@ -14,6 +14,8 @@ import { DRIVER_REPORT_MODEL, type DriverReport } from './schemas/driver-report.
 import { DRIVER_RULE_MODEL, type DriverRule } from './schemas/driver-rule.schema';
 import { TRIP_CHECK_MODEL, type TripCheck } from './schemas/trip-check.schema';
 import { csvQuote } from './driver_csv';
+import { computeReportDueAt, istDateString } from './driver_reports_snapshot';
+import { mergeDefaultReportTypes } from './driver_rules_effective';
 
 export interface DriverReportListQuery {
   q?: string;
@@ -128,31 +130,47 @@ export class DriverReportsAdminManageService {
     }> = [];
 
     const now = new Date();
-    const today = now.toISOString().slice(0, 10);
+    const today = istDateString(now);
+    const rulesDocs = await this.driverRules.find().lean<DriverRule[]>().exec();
+    const rulesByOp = new Map(rulesDocs.map((r) => [r.operatorId.toString(), r]));
 
     for (const d of drivers) {
       const opId = d.operatorId ? d.operatorId.toString() : '';
       if (!opId) continue;
 
+      const opRule = rulesByOp.get(opId);
+      const reportTypes = mergeDefaultReportTypes(opRule?.reports, opRule?.deletedReportIds);
+      const dailyRt = reportTypes.find((r) => r.id === 'daily' || r.freq === 'DAILY') ?? {
+        id: 'daily',
+        name: 'Daily report',
+        freq: 'DAILY' as const,
+        dueTime: '22:00',
+        active: true,
+        fields: [],
+      };
+      if (!dailyRt.active) continue;
+
       const existing = await this.driverReports.findOne({
         operatorId: d.operatorId,
         driverId: d._id,
-        typeId: 'daily',
+        typeId: dailyRt.id,
         period: today,
         status: { $in: ['SUBMITTED', 'APPROVED'] },
       }).lean().exec();
 
       if (!existing) {
+        const dueAt = computeReportDueAt(today, dailyRt);
+        const dueTimeStr = dailyRt.dueTime || '22:00';
         missingList.push({
           driverId: d._id.toHexString(),
           driver: d.name || d.email || 'Driver',
           operatorId: opId,
           operator: opMap.get(opId) ?? 'Operator',
-          reportType: 'Daily report',
-          typeId: 'daily',
+          reportType: dailyRt.name,
+          typeId: dailyRt.id,
           period: today,
-          due: `${today} 22:00`,
-          state: now.getUTCHours() >= 22 ? 'OVERDUE' : 'DUE',
+          due: `${today} ${dueTimeStr}`,
+          state: now.getTime() > dueAt.getTime() ? 'OVERDUE' : 'DUE',
         });
       }
     }

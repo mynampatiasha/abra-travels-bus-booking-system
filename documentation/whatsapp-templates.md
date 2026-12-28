@@ -138,7 +138,81 @@ Abra Travels update: {{1}}. Details: {{2}}. Please open the app for more.
 ```
 
 Put its name in the "notification template" setting only after the new backend is live. Meta may
-refuse a template this general.
+refuse a template this general. On 24 Dec 2026 it did: two wordings were stopped as "category does not match".
+
+### 6. `abra_kyc_review` (Utility): KYC message with only View Details
+
+Replaces `abra_kyc_approval`, which also has Approve and Reject. The approver opens the link and
+decides in the admin app.
+
+```
+📋 *Documents to review*
+
+Hi {{1}} 👋
+New documents have been sent for your review.
+
+🏢 *Company:* {{2}}
+📄 *Type:* {{3}}
+
+🔍 Please tap *View Details* below to check them.
+
+🚌 *Team Abra Travels*
+```
+
+Sample values: Asha, Blue Bus Travels, company documents.
+
+One button only: **Visit website**, text `View Details`, type **Dynamic**, URL
+`https://workspace.abra-travels.com/#/{{1}}`, sample `reviews/abc123`. No quick reply buttons.
+
+After Meta approves it **and the new backend and worker are live**, tick `abra_kyc_review` in the
+admin WhatsApp settings with its language. Until it is ticked, `abra_kyc_approval` is still sent.
+
+### 7. `abra_bank_review` (Utility): bank message with only View Details
+
+Replaces `abra_bank_approval` in the same way.
+
+```
+🏦 *Bank account to verify*
+
+Hi {{1}} 👋
+A bank account has been added and needs your check.
+
+🏢 *Company:* {{2}}
+👤 *Account holder:* {{3}}
+💳 *Account ending:* {{4}}
+
+🔍 Please tap *View Details* below to check it.
+
+🚌 *Team Abra Travels*
+```
+
+Sample values: Asha, Blue Bus Travels, Test Holder, 0000.
+
+One button only: the same as `abra_kyc_review`, sample `operators/abc123?tab=payout`. Tick it only
+after Meta approves it and the new backend and worker are live.
+
+### 8. `abra_sos_review` (Utility): SOS message with only View Details
+
+Replaces `abra_sos_alert`, which also has Acknowledge. Staff open the link and acknowledge in the
+admin app.
+
+```
+🚨 *URGENT: SOS ALERT*
+
+🆔 *Alert:* {{1}}
+👤 *From:* {{2}}
+🚍 *Bus:* {{3}}
+📍 *Route:* {{4}}
+🗺️ *Live location:* {{5}}
+
+⚡ Please act now. Tap *View Details* below and acknowledge the alert in the admin app.
+
+🚌 *Abra Travels Safety Team*
+```
+
+One button only: the same as `abra_kyc_review`, sample `sos/SOS-2026-0001`. Tick it only after Meta
+approves it and the new backend and worker are live. Until then `abra_sos_alert` is still sent, so
+keep that one ticked.
 
 ## Delivered / read / failed status
 
@@ -146,3 +220,44 @@ For the admin to see this, Meta must call our server. First save a webhook verif
 app secret in the admin WhatsApp settings. Then in the Meta app, WhatsApp, Configuration, set the
 callback URL to `https://api.abra-travels.com/api/v1/webhooks/whatsapp/meta`, enter the same verify
 token, and subscribe the **messages** field.
+
+## Refund and cancel words (27 Dec 2026, not submitted yet)
+
+### New: `booking_cancelled_operator` (Utility)
+
+Sent when the bus operator cancels one booking. Button as on `booking_cancelled`: Book a New Trip,
+`https://booking.abra-travels.com/search`.
+
+```
+Hi {{1}}, we're sorry. The bus operator has cancelled your booking.
+
+🎫 *PNR:* {{2}}
+📍 *Route:* {{3}}
+📅 *Departure:* {{4}}
+💰 *Full refund:* {{5}}
+
+We'll notify you when your refund is sent. You can check your booking details in the Abra Travels app.
+– Team Abra Travels
+```
+
+Sample values: Asha, ABR7K2M9QX, Chennai to Coimbatore, Tue 29 Dec 9:30 pm, Rs 500.
+Until it is approved and ticked in the admin WhatsApp settings, `booking_cancelled` is sent on WhatsApp
+("cancelled as requested"). The email, SMS and app notice already name the operator.
+
+### Edit: `refund_processed` (Utility)
+
+Same four variables in the same order, so nothing has to be ticked again.
+
+```
+Hi {{1}}, your refund has been sent to your bank ✅
+
+💰 *Refund amount:* {{2}}
+🎫 *PNR:* {{3}}
+*Reference number:* {{4}}
+
+It can take 5 to 7 working days to show in your account, depending on your bank.
+– Team Abra Travels
+```
+
+After Meta approves it, make `text` of `refund_processed` in `customer_message_templates.ts` the same as
+its `emailText` (and remove `emailText`), so the message log matches what WhatsApp shows.

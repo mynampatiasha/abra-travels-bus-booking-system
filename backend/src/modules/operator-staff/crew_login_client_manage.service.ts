@@ -136,12 +136,18 @@ export class CrewLoginClientManageService {
     if (!role) throw new ApiException('RESOURCE_NOT_FOUND', 'The captain role is not set up.');
 
     const password = await this.newTemporaryPassword({ phone, name: person.name });
-    const existing = await this.users.findByPhone(phone);
+    // Only the driver accounts of this phone matter: the same person may also be a customer or
+    // operator staff with the same number. A deleted driver login (its person was deleted) no
+    // longer holds the number and stays with that deleted person, for Restore.
+    const existing = await this.users.findByPhone(phone, 'DRIVER');
     let userId: Types.ObjectId;
     if (existing) {
       // Only a driver account of this same operator can be taken over; anyone else's number stays theirs
-      if (existing.userType !== 'DRIVER' || !existing.operatorId?.equals(operatorId)) {
-        throw new ApiException('ALREADY_REGISTERED', 'This phone number already has an account in Abra.');
+      if (!existing.operatorId?.equals(operatorId)) {
+        throw new ApiException(
+          'ALREADY_REGISTERED',
+          'This phone number already has a driver account with another bus operator.',
+        );
       }
       userId = existing._id;
       await this.users.setTemporaryPassword(userId.toHexString(), password.hash);

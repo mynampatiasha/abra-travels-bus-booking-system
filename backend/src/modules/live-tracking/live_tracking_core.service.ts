@@ -2,6 +2,7 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { type Model, Types } from 'mongoose';
 import { ApiException } from '../../common/errors/api-exception';
+import { tripScope } from '../reports/dashboard_scope';
 import { RateLimiterService } from '../../common/rate-limit/rate-limiter.service';
 import { BOOKING_MODEL, type BookingRow } from '../bookings/bookings_customer.service';
 import { LivePublisher } from '../realtime/live_updates_channel.service';
@@ -232,7 +233,15 @@ export class LiveTrackingCoreService {
     if (!point) return undefined;
     const coordinates = point.location?.coordinates;
     const located = view.stops?.find((s) => s.pointId === pointId);
-    const passed = trip.status === 'ARRIVED' || (located?.arrived ?? false);
+    // A stop saved without a map position is behind the bus once a later stop is
+    const laterStopPassed =
+      !located &&
+      [...(trip.boardingPoints ?? []), ...(trip.droppingPoints ?? [])].some(
+        (p) =>
+          new Date(p.time).getTime() > new Date(point.time).getTime() &&
+          view.stops?.some((s) => s.arrived && s.pointId === String(p.pointId)),
+      );
+    const passed = trip.status === 'ARRIVED' || (located?.arrived ?? false) || laterStopPassed;
     const stop: PassengerStop = {
       name: point.name,
       address: point.address,
@@ -379,8 +388,14 @@ export class LiveTrackingCoreService {
     return this.runningBuses({ operatorId: { $in: list } });
   }
 
-  async getAdminTrackingTrips(filters?: { status?: string; search?: string }): Promise<LiveTrackingView[]> {
-    let buses = await this.runningBuses({});
+  async getAdminTrackingTrips(filters?: {
+    status?: string;
+    search?: string;
+    operatorId?: string;
+    routeId?: string;
+    busType?: string;
+  }): Promise<LiveTrackingView[]> {
+    let buses = await this.runningBuses(tripScope(filters ?? {}));
     const text = filters?.search?.trim().toLowerCase();
     if (text) {
       buses = buses.filter((b) =>

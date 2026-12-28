@@ -62,5 +62,10 @@ String _issueLine(String path, String message) {
   final clean = message.startsWith('Invalid input: expected')
       ? 'is required'
       : message;
+  // A whole sentence ("Departure time must be ...") already names the field.
+  if (RegExp('^[A-Z]').hasMatch(clean) &&
+      !RegExp('^(Invalid|Too |Unrecognized|Expected)').hasMatch(clean)) {
+    return clean;
+  }
   return '$label $clean';
 }

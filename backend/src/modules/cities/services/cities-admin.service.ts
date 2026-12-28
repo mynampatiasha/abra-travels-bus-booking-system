@@ -28,6 +28,8 @@ export interface CityAdminView {
   sortOrder: number;
   isActive: boolean;
   updatedAt: string | null;
+  /** How many places the city has; only in the list. */
+  placesCount?: number;
 }
 
 const DUPLICATE = 'A city with this name already exists.';
@@ -82,7 +84,16 @@ export class CitiesAdminService {
       { query: query.query, active: query.active },
       { skip: skipOf(query), limit: query.pageSize },
     );
-    return new PaginatedResult(items.map(cityAdminViewOf), query.page, query.pageSize, total);
+    const places = await this.cities.placeCounts(items.map((city) => city._id));
+    return new PaginatedResult(
+      items.map((city) => ({
+        ...cityAdminViewOf(city),
+        placesCount: places.get(city._id.toHexString()) ?? 0,
+      })),
+      query.page,
+      query.pageSize,
+      total,
+    );
   }
 
   async get(id: string): Promise<CityAdminView> {

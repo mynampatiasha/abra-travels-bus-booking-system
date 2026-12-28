@@ -70,7 +70,7 @@ export class SosAdminManageController {
     @Query('status') status?: string,
     @Query('search') search?: string,
   ) {
-    const list = await this.sosService.listSos({ status, search });
+    const list = await this.sosService.withCustomerPhones(await this.sosService.listSos({ status, search }));
     return {
       exportedAt: new Date().toISOString(),
       count: list.length,

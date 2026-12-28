@@ -18,6 +18,9 @@ export class RuleDefault {
   @Prop({ type: Array, default: () => DEFAULT_REPORTS })
   reports: ReportType[];
 
+  @Prop({ type: [String], default: () => [] })
+  deletedReportIds?: string[];
+
   @Prop({ type: Date, default: () => new Date() })
   updated: Date;
 }

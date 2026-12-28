@@ -77,6 +77,16 @@ abstract final class AdminRoutes {
   static const translations = '/translations';
   static const notifications = '/notifications';
 
+  /// HRM, TMS and Sales & Marketing of Corporate Travels (features/common_modules).
+  /// Who may open which one is decided there, not by a permission of this app.
+  static const common = '/common';
+
+  static String commonOf(String pageId) => '$common/$pageId';
+
+  static final RegExp _commonPage = RegExp(r'^/common/[a-z0-9_]{1,60}$');
+
+  static bool isCommon(String path) => _commonPage.hasMatch(path);
+
   /// One onboarding file of the review queue.
   static String reviewOf(String id) => '$reviews/$id';
 

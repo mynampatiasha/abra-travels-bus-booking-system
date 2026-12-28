@@ -34,7 +34,7 @@ export async function SearchView({
   };
 
   return (
-    <section>
+    <section className="search-page">
       <div className="w">
         <HomeSearchForm
           cities={cities}

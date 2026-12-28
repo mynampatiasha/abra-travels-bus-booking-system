@@ -70,6 +70,9 @@ export function renderSettlementStatementPdf(detail: SettlementStatementData, no
   }
   drawKeyValues(h, facts, 3);
 
+  // The operator's share of coupons, so that the gross can be followed back to the seat fare
+  const couponShare = detail.lines.reduce((sum, line) => sum + line.couponSharePaise, 0);
+
   // --- the money: the same six rows, net payable as the totals row
   drawSection(h, 'Summary');
   drawTable(h, {
@@ -78,6 +81,12 @@ export function renderSettlementStatementPdf(detail: SettlementStatementData, no
       { title: 'Amount', width: 1.2, align: 'right' },
     ],
     rows: [
+      ...(couponShare > 0
+        ? [
+            { cells: ['Seat fare', rs(detail.grossPaise + couponShare)] },
+            { cells: ['Coupon (your share)', `- ${rs(couponShare)}`] },
+          ]
+        : []),
       { cells: ['Gross (fare of these bookings, before refunds)', rs(detail.grossPaise)] },
       { cells: ['Abra commission', `- ${rs(detail.commissionPaise)}`] },
       { cells: ['Refunds you bore', `- ${rs(detail.refundsPaise)}`] },
@@ -102,8 +111,9 @@ export function renderSettlementStatementPdf(detail: SettlementStatementData, no
     columns: [
       { title: 'Line', width: 1.38 },
       { title: 'PNR', width: 1.08 },
-      { title: 'Route', width: 1.88 },
+      { title: 'Route', width: couponShare > 0 ? 1.3 : 1.88 },
       { title: 'Fare', width: 1, align: 'right' },
+      ...(couponShare > 0 ? [{ title: 'Coupon', width: 1, align: 'right' as const }] : []),
       { title: 'Commission', width: 1.06, align: 'right' },
       { title: 'Refund', width: 1, align: 'right' },
       { title: 'You get', width: 1, align: 'right' },
@@ -113,7 +123,8 @@ export function renderSettlementStatementPdf(detail: SettlementStatementData, no
         line.kind === 'REFUND' ? 'Refund paid by you' : readable(line.kind),
         line.pnr,
         line.route,
-        rs(line.farePaise),
+        rs(line.seatFarePaise),
+        ...(couponShare > 0 ? [line.couponSharePaise > 0 ? `- ${rs(line.couponSharePaise)}` : '-'] : []),
         rs(line.commissionPaise),
         rs(line.refundPaise),
         rs(line.operatorGetsPaise),

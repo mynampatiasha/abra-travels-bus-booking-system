@@ -19,6 +19,7 @@ import '../../core/widgets/portal_filter_bar.dart';
 import '../../core/widgets/portal_kpi_card.dart';
 import '../../core/widgets/portal_table_style.dart';
 import '../../core/widgets/portal_status_chip.dart';
+import '../dashboard/portal_dashboard_scope.dart';
 
 /// "₹850" for 85000 paise (whole rupees; paise only when there are some); "-₹108" below zero.
 String money(int paise) {
@@ -160,7 +161,7 @@ class ClientBookingSummary {
 
 @immutable
 class BookingsQuery {
-  const BookingsQuery({this.search = '', this.status = '', this.page = 1, this.from = '', this.to = ''});
+  const BookingsQuery({this.search = '', this.status = '', this.page = 1, this.from = '', this.to = '', this.scope});
 
   static const pageSize = 20;
   final String search;
@@ -173,12 +174,25 @@ class BookingsQuery {
   /// Booked on or before this day (YYYY-MM-DD), or ''.
   final String to;
 
+  /// The dashboard's filters; its days are [from] and [to].
+  final PortalDashboardScope? scope;
+
+  /// What the server filters by: the same for the list, the numbers on top and the file.
+  Map<String, String> filters() => <String, String>{
+    if (search.trim().isNotEmpty) 'search': search.trim(),
+    if (status.isNotEmpty) 'status': status,
+    if (from.isNotEmpty) 'from': from,
+    if (to.isNotEmpty) 'to': to,
+    ...?scope?.listFiltersWithout(const <String>{'from', 'to'}),
+  };
+
   BookingsQuery copyWith({String? search, String? status, int? page, String? from, String? to}) => BookingsQuery(
     search: search ?? this.search,
     status: status ?? this.status,
     page: page ?? this.page,
     from: from ?? this.from,
     to: to ?? this.to,
+    scope: scope,
   );
 
   @override
@@ -188,10 +202,11 @@ class BookingsQuery {
       other.status == status &&
       other.page == page &&
       other.from == from &&
-      other.to == to;
+      other.to == to &&
+      other.scope == scope;
 
   @override
-  int get hashCode => Object.hash(search, status, page, from, to);
+  int get hashCode => Object.hash(search, status, page, from, to, scope);
 }
 
 String _ymd(DateTime d) =>
@@ -217,10 +232,7 @@ final clientBookingsProvider = FutureProvider.autoDispose.family<ClientBookingsP
   final response = await client.get(
     'client/bookings',
     query: <String, Object?>{
-      if (query.search.trim().isNotEmpty) 'search': query.search.trim(),
-      if (query.status.isNotEmpty) 'status': query.status,
-      if (query.from.isNotEmpty) 'from': query.from,
-      if (query.to.isNotEmpty) 'to': query.to,
+      ...query.filters(),
       'page': query.page,
       'pageSize': BookingsQuery.pageSize,
     },
@@ -230,9 +242,10 @@ final clientBookingsProvider = FutureProvider.autoDispose.family<ClientBookingsP
   return ClientBookingsPage(items: response.decodeList(ClientBooking.fromJson), page: info.page, pageSize: info.pageSize, total: info.total);
 });
 
-final clientBookingSummaryProvider = FutureProvider.autoDispose<ClientBookingSummary>((ref) async {
+/// The numbers on top: of every booking (no query), or of the dashboard's filters.
+final clientBookingSummaryProvider = FutureProvider.autoDispose.family<ClientBookingSummary, BookingsQuery?>((ref, query) async {
   final client = ref.watch(appDependenciesProvider).apiClient;
-  return (await client.get('client/bookings/summary')).decodeObject(ClientBookingSummary.fromJson);
+  return (await client.get('client/bookings/summary', query: query?.filters() ?? const <String, String>{})).decodeObject(ClientBookingSummary.fromJson);
 });
 
 final clientBookingDetailProvider = FutureProvider.autoDispose.family<JsonMap, String>((ref, id) async {
@@ -252,9 +265,12 @@ const _statuses = <String, String>{
 
 /// The bookings on this company's trips, from the server. Filters and pages are asked of the server.
 class ClientBookingsScreen extends ConsumerStatefulWidget {
-  const ClientBookingsScreen({this.initialOpenId, super.key});
+  const ClientBookingsScreen({this.initialOpenId, this.scope, super.key});
 
   final String? initialOpenId;
+
+  /// The dashboard's filters, when one of its cards opened the page.
+  final PortalDashboardScope? scope;
 
   @override
   ConsumerState<ClientBookingsScreen> createState() => _ClientBookingsScreenState();
@@ -262,7 +278,11 @@ class ClientBookingsScreen extends ConsumerStatefulWidget {
 
 class _ClientBookingsScreenState extends ConsumerState<ClientBookingsScreen> {
   final _search = TextEditingController();
-  BookingsQuery _query = const BookingsQuery();
+  late BookingsQuery _query = BookingsQuery(
+    from: widget.scope?.from ?? '',
+    to: widget.scope?.to ?? '',
+    scope: widget.scope,
+  );
 
   @override
   void initState() {
@@ -304,7 +324,11 @@ class _ClientBookingsScreenState extends ConsumerState<ClientBookingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final summary = ref.watch(clientBookingSummaryProvider);
+    final summary = ref.watch(
+      clientBookingSummaryProvider(
+        _query.scope == null ? null : BookingsQuery(from: _query.from, to: _query.to, scope: _query.scope),
+      ),
+    );
     final page = ref.watch(clientBookingsProvider(_query));
     return PortalPageRefreshHook(
       onRefresh: () => ref.invalidate(clientBookingsProvider(_query)),
@@ -346,9 +370,9 @@ class _ClientBookingsScreenState extends ConsumerState<ClientBookingsScreen> {
             value: page,
             onRetry: () => ref.invalidate(clientBookingsProvider(_query)),
             data: (context, data) => data.items.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.all(AbraSpacing.xxl),
-                    child: Center(child: Text('No bookings yet.', style: TextStyle(fontWeight: FontWeight.w700))),
+                ? Padding(
+                    padding: const EdgeInsets.all(AbraSpacing.xxl),
+                    child: Center(child: Text(_query.filters().isEmpty ? 'No bookings yet.' : 'No bookings match these filters.', style: const TextStyle(fontWeight: FontWeight.w700))),
                   )
                 : DecoratedBox(
                     decoration: PortalTableStyle.frame(context),
@@ -480,12 +504,7 @@ extension on _ClientBookingsScreenState {
           onPressed: () async {
             final messenger = AbraToast.of(context);
             try {
-              final query = <String, String>{
-                if (_query.search.trim().isNotEmpty) 'search': _query.search.trim(),
-                if (_query.status.isNotEmpty) 'status': _query.status,
-                if (_query.from.isNotEmpty) 'from': _query.from,
-                if (_query.to.isNotEmpty) 'to': _query.to,
-              };
+              final query = _query.filters();
               final bytes = await ref.read(appDependenciesProvider).apiClient.getBytes('client/bookings/export?${Uri(queryParameters: query).query}');
               final excelBytes = AbraExcel.fromCsv(utf8.decode(bytes), sheetName: 'Bookings');
               downloadBytesFile(AbraExcel.fileName('bookings'), excelBytes, AbraExcel.mimeType);
@@ -499,6 +518,7 @@ extension on _ClientBookingsScreenState {
         ),
       ],
       chips: <PortalFilterChipData>[
+        ...?_query.scope?.chips(showDays: false),
         if (_query.search.trim().isNotEmpty) PortalFilterChipData('Search', _query.search.trim()),
         if (_query.from.isNotEmpty) PortalFilterChipData('Booked from', PortalDateField.show(_day(_query.from)!)),
         if (_query.to.isNotEmpty) PortalFilterChipData('Booked to', PortalDateField.show(_day(_query.to)!)),

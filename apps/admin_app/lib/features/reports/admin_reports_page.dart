@@ -4,13 +4,13 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../../shell/admin_refresh_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:shared_localization/shared_localization.dart' show formatIndiaDayTime;
 import 'package:shared_models/shared_models.dart';
 import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
 
 import '../../core/browser_files.dart';
+import '../dashboard/dashboard_scope.dart';
 import '../dashboard/insights_api.dart';
 
 /// One report tab: its key on the server, its title and its columns (label, field, kind).
@@ -102,37 +102,33 @@ String _cell(JsonMap row, String field, String kind) {
 /// Reports (master plan D.32): seven tabs, 7 / 30 / 90 days, search, table or list, a row opens
 /// the bookings behind it inline, Export CSV / Excel (CSV), Export these rows, Print.
 class AdminReportsPage extends ConsumerStatefulWidget {
-  const AdminReportsPage({super.key});
+  const AdminReportsPage({this.initialType, this.scope, super.key});
+
+  /// The tab the page opens on (`?type=` in the address): sales, commission, occupancy...
+  final String? initialType;
+
+  /// The dashboard's days and filters, when a dashboard card opened the page.
+  final DashboardScope? scope;
 
   @override
   ConsumerState<AdminReportsPage> createState() => _AdminReportsPageState();
 }
 
 class _AdminReportsPageState extends ConsumerState<AdminReportsPage> {
-  int _tab = 0;
-  String _range = '30d';
+  late int _tab = switch (_tabs.indexWhere((t) => t.type == widget.initialType)) {
+    -1 => 0,
+    final index => index,
+  };
+  late DashboardScope? _scope = widget.scope;
+
+  /// '7d', '30d', '90d', or 'custom' for the dashboard's own days.
+  late String _range = (_scope?.from ?? '').isEmpty ? '30d' : 'custom';
   // The viewer's Table/List choice; null until they pick one (then the width decides)
   AbraView? _shown;
   final TextEditingController _search = TextEditingController();
-  Future<ReportData>? _future;
+  late Future<ReportData> _future = _load();
   JsonMap? _open;
   Future<List<JsonMap>>? _detail;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_future == null) {
-      String? wanted;
-      try {
-        wanted = GoRouterState.of(context).uri.queryParameters['type'];
-      } on Object {
-        wanted = null;
-      }
-      final index = _tabs.indexWhere((t) => t.type == wanted);
-      if (index >= 0) _tab = index;
-      _future = _load();
-    }
-  }
 
   @override
   void dispose() {
@@ -143,7 +139,12 @@ class _AdminReportsPageState extends ConsumerState<AdminReportsPage> {
   _ReportTab get _current => _tabs[_tab];
 
   Future<ReportData> _load() =>
-      ref.read(insightsApiProvider).report(_current.type, _range, _search.text);
+      ref.read(insightsApiProvider).report(
+    _current.type,
+    _range,
+    _search.text,
+    scope: _scope,
+  );
 
   void _reload() => setState(() {
     _open = null;
@@ -155,7 +156,7 @@ class _AdminReportsPageState extends ConsumerState<AdminReportsPage> {
     _open = row;
     _detail = ref
         .read(insightsApiProvider)
-        .reportRows(_current.type, _range, '${row[_current.rowKey]}');
+        .reportRows(_current.type, _range, '${row[_current.rowKey]}', scope: _scope);
   });
 
   Future<void> _downloadExcel(
@@ -203,8 +204,9 @@ class _AdminReportsPageState extends ConsumerState<AdminReportsPage> {
               AbraFilterDropdown<String>(
                 label: 'Range',
                 value: _range,
-                width: 145,
-                items: const <String?, String>{
+                width: _range == 'custom' ? 250 : 145,
+                items: <String?, String>{
+                  if (_range == 'custom') 'custom': _scope!.days,
                   '7d': '7 days',
                   '30d': '30 days',
                   '90d': '90 days',
@@ -212,14 +214,18 @@ class _AdminReportsPageState extends ConsumerState<AdminReportsPage> {
                 onChanged: (v) {
                   if (v != null && v.isNotEmpty) {
                     _range = v;
+                    // Another range replaces the dashboard's days; its other filters stay
+                    if (v != 'custom') _scope = _scope?.copyWith(from: '', to: '');
                     _reload();
                   }
                 },
               ),
             ],
-            onClear: _search.text.trim().isNotEmpty
+            onClear: _search.text.trim().isNotEmpty || _scope != null
                 ? () {
                     _search.clear();
+                    _scope = null;
+                    if (_range == 'custom') _range = '30d';
                     _reload();
                   }
                 : null,
@@ -227,8 +233,8 @@ class _AdminReportsPageState extends ConsumerState<AdminReportsPage> {
               AbraBarButton.export(
                 key: const Key('export-excel'),
                 onPressed: () => _downloadExcel(
-                  () => api.reportCsv(_current.type, _range, _search.text),
-                  'report-${_current.type}-$_range',
+                  () => api.reportCsv(_current.type, _range, _search.text, scope: _scope),
+                  'report-${_current.type}-${_range == 'custom' ? '${_scope!.from}-to-${_scope!.to}' : _range}',
                 ),
               ),
               AbraBarButton(
@@ -244,6 +250,7 @@ class _AdminReportsPageState extends ConsumerState<AdminReportsPage> {
             ],
             chips: AbraFilterChips(
               chips: <AbraFilterChipData>[
+                ...?_scope?.chips(),
                 if (_search.text.trim().isNotEmpty)
                   AbraFilterChipData('Search', _search.text.trim()),
               ],
@@ -270,6 +277,13 @@ class _AdminReportsPageState extends ConsumerState<AdminReportsPage> {
           FutureBuilder<ReportData>(
             future: _future,
             builder: (context, snapshot) {
+              // While a new answer is on its way, never the rows of the filters before
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const Padding(
+                  padding: EdgeInsets.all(40),
+                  child: Center(child: CircularProgressIndicator()),
+                );
+              }
               if (snapshot.hasError) {
                 return Column(
                   children: <Widget>[
@@ -282,24 +296,34 @@ class _AdminReportsPageState extends ConsumerState<AdminReportsPage> {
                   ],
                 );
               }
-              if (!snapshot.hasData) {
-                return const Padding(
-                  padding: EdgeInsets.all(40),
-                  child: Center(child: CircularProgressIndicator()),
-                );
-              }
               final data = snapshot.data!;
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
+                  if (data.fromDay.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        '${_current.title}: ${dashboardDays(data.fromDay, data.toDay)} (India time)',
+                        key: const Key('report-period'),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
                   _Totals(totals: data.totals),
+                  if (data.totalRows > data.rows.length)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        'Showing the first ${data.rows.length} of ${data.totalRows} rows. The totals and the Excel file have all of them.',
+                      ),
+                    ),
                   if (_current.type == 'sales' && data.byDay.isNotEmpty)
                     _SalesByDay(points: data.byDay),
                   const SizedBox(height: 12),
                   if (data.rows.isEmpty)
                     const Padding(
                       padding: EdgeInsets.all(24),
-                      child: Text('Nothing in this period.'),
+                      child: Text('Nothing in this period with these filters.'),
                     )
                   else if (AbraViewSwitch.resolveFor(context, _shown) == AbraView.table)
                     AbraTableFrame(
@@ -376,6 +400,7 @@ class _AdminReportsPageState extends ConsumerState<AdminReportsPage> {
                           _current.type,
                           _range,
                           '${_open![_current.rowKey]}',
+                          scope: _scope,
                         ),
                         'report-${_current.type}-rows',
                       ),
@@ -408,6 +433,13 @@ class _Totals extends StatelessWidget {
             '${_labels[e.key] ?? e.key}: ${e.key.endsWith('Paise') ? rupeesText(e.value as num? ?? 0) : '${e.value}'}',
           ),
         ),
+      // The same whole percent as the dashboard's card
+      if (totals['booked'] case final num booked)
+        if (totals['total'] case final num seats when seats > 0)
+          Chip(
+            key: const Key('total-occupancy'),
+            label: Text('Average occupancy: ${(booked / seats * 100).round()}%'),
+          ),
     ],
   );
 

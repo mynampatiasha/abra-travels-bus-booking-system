@@ -15,7 +15,12 @@ import { assertPasswordAcceptable } from '../authentication/services/password-po
 import { MessageSenderService } from '../messages/messages_admin_manage.service';
 import { AUTH_SESSION_MODEL, type AuthSession } from '../sessions/schemas/auth-session.schema';
 import { SessionsService } from '../sessions/services/sessions.service';
-import { USER_MODEL, type User } from '../users/schemas/user.schema';
+import {
+  assertIdentityFreeForRestore,
+  duplicateIdentityField,
+  identityTakenMessage,
+} from '../users/identity-rules';
+import { identityHoldingStatusFilter, USER_MODEL, type User } from '../users/schemas/user.schema';
 import { isDuplicateKeyError, UsersService } from '../users/services/users.service';
 import { PermissionOverrideRepository } from './repositories/permission-override.repository';
 import { RoleRepository } from './repositories/role.repository';
@@ -333,15 +338,18 @@ export class StaffAdminManageService {
     const email = input.email.trim().toLowerCase();
     const phone = input.phone;
 
+    // Only another staff account (not deleted) blocks them: the same person may also be a
+    // customer, driver or operator with the same email or phone
+    const sameKind = { userType: 'STAFF' as const, ...identityHoldingStatusFilter() };
     const [emailTaken, phoneTaken] = await Promise.all([
-      this.userModel.exists({ email }).exec(),
-      this.userModel.exists({ phone }).exec(),
+      this.userModel.exists({ email, ...sameKind }).exec(),
+      this.userModel.exists({ phone, ...sameKind }).exec(),
     ]);
     if (emailTaken) {
-      throw new ApiException('ALREADY_REGISTERED', 'Email already exists.');
+      throw new ApiException('ALREADY_REGISTERED', identityTakenMessage('email', 'STAFF'));
     }
     if (phoneTaken) {
-      throw new ApiException('ALREADY_REGISTERED', 'Phone number already exists.');
+      throw new ApiException('ALREADY_REGISTERED', identityTakenMessage('phone', 'STAFF'));
     }
 
     const role = await this.roleRepo.findByKey(input.role);
@@ -400,7 +408,10 @@ export class StaffAdminManageService {
     } catch (error) {
       // Two admins adding the same person at once: the unique index decides
       if (!isDuplicateKeyError(error)) throw error;
-      throw new ApiException('ALREADY_REGISTERED', 'Email or phone number already exists.');
+      throw new ApiException(
+        'ALREADY_REGISTERED',
+        identityTakenMessage(duplicateIdentityField(error) ?? 'email', 'STAFF'),
+      );
     }
 
     return {
@@ -747,6 +758,10 @@ export class StaffAdminManageService {
       before: { status: user.status },
       describe: (record) => ({ status: record.status }),
       apply: async (session) => {
+        // A deleted account comes back only if its email and phone are still free for staff
+        if (user.status === 'DEACTIVATED') {
+          await assertIdentityFreeForRestore(this.userModel, user, session);
+        }
         const res = await this.userModel
           .findByIdAndUpdate(
             user._id,

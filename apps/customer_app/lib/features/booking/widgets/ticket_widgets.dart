@@ -381,39 +381,44 @@ class TicketCard extends StatelessWidget {
                   style: textTheme.titleSmall,
                 ),
                 Text(address, style: textTheme.bodySmall),
-                const SizedBox(height: AbraSpacing.md),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Text(
-                            l10n.text(CustomerStrings.ticketOperatorContact),
-                            style: textTheme.bodySmall,
-                          ),
-                          Text(
-                            ticket.operatorPhone ?? '-',
-                            style: textTheme.titleSmall,
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (onCall != null)
-                      IconButton.filled(
-                        tooltip: l10n.text(CustomerStrings.ticketCallOperator),
-                        style: IconButton.styleFrom(
-                          backgroundColor: AbraColors.lightBlue,
-                          foregroundColor: AbraColors.blue,
-                          minimumSize: const Size.square(
-                            AbraSizes.minTouchTarget,
-                          ),
+                // No line at all when the operator gave no number.
+                if ((ticket.operatorPhone ?? '').trim().isNotEmpty) ...<Widget>[
+                  const SizedBox(height: AbraSpacing.md),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              l10n.text(CustomerStrings.ticketOperatorContact),
+                              style: textTheme.bodySmall,
+                            ),
+                            Text(
+                              ticket.operatorPhone!,
+                              style: textTheme.titleSmall,
+                            ),
+                          ],
                         ),
-                        onPressed: onCall,
-                        icon: const Icon(Icons.call_rounded),
                       ),
-                  ],
-                ),
+                      if (onCall != null)
+                        IconButton.filled(
+                          tooltip: l10n.text(
+                            CustomerStrings.ticketCallOperator,
+                          ),
+                          style: IconButton.styleFrom(
+                            backgroundColor: AbraColors.lightBlue,
+                            foregroundColor: AbraColors.blue,
+                            minimumSize: const Size.square(
+                              AbraSizes.minTouchTarget,
+                            ),
+                          ),
+                          onPressed: onCall,
+                          icon: const Icon(Icons.call_rounded),
+                        ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),

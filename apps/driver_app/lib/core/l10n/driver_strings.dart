@@ -313,6 +313,14 @@ abstract final class DriverStrings {
   static const startTripButton = 'driverStartTripButton';
   static const answerToStart = 'driverAnswerToStart';
   static const endTripButton = 'driverEndTripButton';
+  static const endNowTitle = 'driverEndNowTitle';
+  static const endNowEarly = 'driverEndNowEarly';
+  static const endNowFar = 'driverEndNowFar';
+  static const endNowNote = 'driverEndNowNote';
+  static const endNowGoBack = 'driverEndNowGoBack';
+  static const kmLowTitle = 'driverKmLowTitle';
+  static const kmLowBody = 'driverKmLowBody';
+  static const kmStartWrong = 'driverKmStartWrong';
 
   static const shareOff = 'driverShareOff';
   static const shareStarting = 'driverShareStarting';
@@ -332,6 +340,7 @@ abstract final class DriverStrings {
   static const shareProgress = 'driverShareProgress';
   static const shareNextStop = 'driverShareNextStop';
   static const shareEta = 'driverShareEta';
+  static const shareEtaHours = 'driverShareEtaHours';
   static const shareEtaPassed = 'driverShareEtaPassed';
   static const shareOffRoute = 'driverShareOffRoute';
   static const shareLoadFailed = 'driverShareLoadFailed';
@@ -352,6 +361,17 @@ abstract final class DriverStrings {
   static const mapLastPosition = 'driverMapLastPosition';
   static const mapYourBus = 'driverMapYourBus';
   static const mapStop = 'driverMapStop';
+  static const sendAReport = 'driverSendAReport';
+  static const chooseReportType = 'driverChooseReportType';
+  static const freqDaily = 'driverFreqDaily';
+  static const freqWeekly = 'driverFreqWeekly';
+  static const freqMonthly = 'driverFreqMonthly';
+  static const chooseDate = 'driverChooseDate';
+  static const chooseWeek = 'driverChooseWeek';
+  static const chooseMonth = 'driverChooseMonth';
+  static const changeDate = 'driverChangeDate';
+  static const openReport = 'driverOpenReport';
+  static const noReportTypes = 'driverNoReportTypes';
   static const Set<String> all = <String>{
     tabHome,
     tabTrip,
@@ -654,6 +674,14 @@ abstract final class DriverStrings {
     startTripButton,
     answerToStart,
     endTripButton,
+    endNowTitle,
+    endNowEarly,
+    endNowFar,
+    endNowNote,
+    endNowGoBack,
+    kmLowTitle,
+    kmLowBody,
+    kmStartWrong,
     shareOff,
     shareStarting,
     sharePhoneOff,
@@ -672,6 +700,7 @@ abstract final class DriverStrings {
     shareProgress,
     shareNextStop,
     shareEta,
+    shareEtaHours,
     shareEtaPassed,
     shareOffRoute,
     shareLoadFailed,
@@ -692,5 +721,16 @@ abstract final class DriverStrings {
     mapLastPosition,
     mapYourBus,
     mapStop,
+    sendAReport,
+    chooseReportType,
+    freqDaily,
+    freqWeekly,
+    freqMonthly,
+    chooseDate,
+    chooseWeek,
+    chooseMonth,
+    changeDate,
+    openReport,
+    noReportTypes,
 };
 }

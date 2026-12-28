@@ -8,6 +8,7 @@ import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/async_value_view.dart';
+import '../../core/browser_files.dart';
 import '../../core/failure_text.dart';
 import '../../core/widgets/pinned_actions_table.dart';
 import '../../core/widgets/portal_filter_bar.dart';
@@ -149,6 +150,30 @@ class _ClientOffersScreenState extends ConsumerState<ClientOffersScreen> {
     }).toList();
   }
 
+  String _ymd(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  Future<void> _exportOffers() async {
+    final messenger = AbraToast.of(context);
+    try {
+      final client = ref.read(appDependenciesProvider).apiClient;
+      final q = _searchCtrl.text.trim();
+      final query = <String, String>{
+        'format': 'xlsx',
+        if (q.isNotEmpty) 'search': q,
+        if (_statusFilter != 'ALL') 'status': _statusFilter,
+        if (_discountTypeFilter != 'ALL') 'discountType': _discountTypeFilter,
+        if (_validFrom != null) 'from': _ymd(_validFrom!),
+        if (_validTo != null) 'to': _ymd(_validTo!),
+      };
+      final bytes = await client.getBytes('client/offer-requests/export?${Uri(queryParameters: query).query}');
+      if (!mounted) return;
+      downloadBytesFile(AbraExcel.fileName('offers'), bytes, AbraExcel.mimeType);
+    } on Object catch (error) {
+      if (mounted) messenger.error(failureText(AbraLocalizations.of(context), error));
+    }
+  }
+
   Future<void> _request(BuildContext context, WidgetRef ref) async {
     final sent = await showDialog<bool>(context: context, builder: (_) => const _RequestDialog());
     if (sent == true) ref.invalidate(offerRequestsProvider);
@@ -254,6 +279,13 @@ class _ClientOffersScreenState extends ConsumerState<ClientOffersScreen> {
             ],
             onClear: _hasFilters ? _clearFilters : null,
             actions: <Widget>[
+              OutlinedButton.icon(
+                key: const Key('offers-export'),
+                icon: const Icon(Icons.download, size: 16),
+                label: const Text('Export Excel'),
+                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+                onPressed: _exportOffers,
+              ),
               FilledButton.icon(
                 icon: const Icon(Icons.add, size: 16),
                 label: const Text('Request an offer'),

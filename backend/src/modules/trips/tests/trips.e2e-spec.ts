@@ -11,6 +11,7 @@ import { type SystemRoleKey } from '../../rbac/roles/system-roles';
 import { seedAndSignIn } from '../../rbac/tests/rbac-e2e.harness';
 import {
   buildNetwork,
+  tripBody,
   catalogueApi,
   clearCatalogue,
   type Network,
@@ -142,6 +143,36 @@ describe('Trips & Seat Inventory Management e2e (abra_supply_test)', () => {
     const found = dataOf<TripList>(await call(operatorA).get(`/client/trips?search=${trip.code}`));
     expect(found.items.map((item) => item.id)).toEqual([trip.id]);
     expect(list.kpis.drafts).toBeGreaterThan(0);
+  });
+
+  it('refuses a date and time that has passed, for a new trip and an edited draft', async () => {
+    const body = {
+      routeId: network.route.id,
+      busId: network.bus.id,
+      travelDate: '2020-01-10',
+      departureTime: '21:00',
+      startingFarePaise: 90000,
+    };
+    const past = await call(operatorA).post('/client/trips', body);
+    expect(past.status).toBe(400);
+    expect(JSON.stringify(past.body)).toContain('already passed');
+    const draft = dataOf<TripItem>(await call(operatorA).post('/client/trips', { ...body, travelDate: '2099-06-25' }));
+    const moved = await call(operatorA).put(`/client/trips/${draft.id}`, { travelDate: '2020-01-10' });
+    expect(moved.status).toBe(400);
+  });
+
+  it('a trip made by Admin has its number and route name at once', async () => {
+    const res = await call(superAdmin).post('/catalogue/trips', tripBody(network, 40));
+    expect(res.status).toBe(201);
+    const stored = await context.connection
+      .collection('trips')
+      .findOne({ _id: new Types.ObjectId(dataOf<{ id: string }>(res).id) });
+    const route = await context.connection
+      .collection('routes')
+      .findOne({ _id: new Types.ObjectId(network.route.id) });
+    expect(stored?.tripCode).toMatch(/^TRP-\d+$/);
+    expect(route?.name).toBeTruthy();
+    expect(stored?.route).toBe(route?.name);
   });
 
   it('publishes a draft trip and creates seat inventory', async () => {

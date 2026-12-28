@@ -10,6 +10,7 @@ import { AuthenticatedOnly } from '../../common/decorators/authenticated-only.de
 import { CurrentActor } from '../../common/decorators/current-actor.decorator';
 import { ZodApiBody } from '../../common/openapi/zod-api-body';
 import { createZodDto } from '../../common/pipes/zod-dto.factory';
+import { RequestContextService } from '../../common/request-context/request-context.service';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
 import { ApiException } from '../../common/errors/api-exception';
 import { exportController } from '../catalogue-shared/catalogue_export_manage';
@@ -321,6 +322,56 @@ class OfferRequestDto extends createZodDto(
 class DecisionDto extends createZodDto(z.object({ note: z.string().trim().max(300).optional() })) {}
 
 class RejectionDto extends createZodDto(z.object({ note: z.string().trim().min(3).max(300) })) {}
+
+export class ClientOfferRequestListQueryDto extends createZodDto(
+  z.object({
+    search: z.string().trim().max(100).optional(),
+    status: z.string().trim().max(30).optional(),
+    discountType: z.string().trim().max(20).optional(),
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    ...pagingShape,
+  }),
+) {}
+
+export const CLIENT_OFFER_REQUESTS_EXPORT_KIND: ExportKind<OfferRequestView> = {
+  key: 'offer_requests',
+  columns: [
+    { header: 'Code', value: (row) => row.code },
+    { header: 'Title', value: (row) => row.title },
+    {
+      header: 'Discount',
+      value: (row) => {
+        if (row.discountType === 'PERCENT') {
+          return row.maxDiscountPaise == null
+            ? `${row.value}%`
+            : `${row.value}% up to Rs ${row.maxDiscountPaise / 100}`;
+        }
+        return row.value / 100;
+      },
+    },
+    { header: 'Uses', value: (row) => row.coupon?.usedCount ?? 0 },
+    { header: 'Limit', value: (row) => (row.usageLimit === 0 ? 'No limit' : row.usageLimit) },
+    { header: 'Ends', value: (row) => new Date(row.endsAt) },
+    { header: 'Status', value: (row) => readable(row.status) },
+  ],
+};
+
+function currentOfferActor(): AuthenticatedUserActor {
+  const actor = RequestContextService.actor();
+  if (actor?.actorType !== 'USER') throw new Error('An export needs a signed-in user');
+  return actor as AuthenticatedUserActor;
+}
+
+export const OfferRequestsClientExportController = exportController({
+  base: 'client/offer-requests',
+  permission: 'offers.read',
+  kind: CLIENT_OFFER_REQUESTS_EXPORT_KIND,
+  service: OfferRequestsService,
+  query: ClientOfferRequestListQueryDto,
+  title: 'my offer requests',
+  load: (service, query) => service.listMinePaged(currentOfferActor(), query as never),
+});
 
 /** The operator's own offer requests in the client portal. Never another operator's. */
 @ApiTags('coupons')

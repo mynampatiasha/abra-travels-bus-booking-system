@@ -11,7 +11,6 @@ void main() {
   const pages = <String, String>{
     'driver': '../../apps/driver_app/assets/images/driver_welcome.html',
     'customer': '../../apps/customer_app/assets/images/customer_welcome.html',
-    'admin': '../../apps/admin_app/assets/images/admin_welcome.html',
     'client': '../../apps/client_portal/assets/images/client_welcome.html',
   };
 
@@ -36,4 +35,22 @@ void main() {
       });
     });
   }
+
+  // The admin page has its own sign-in form, so it speaks another set of messages.
+  group('admin welcome page', () {
+    late String html;
+    setUpAll(() => html = File('../../apps/admin_app/assets/images/admin_welcome.html').readAsStringSync());
+
+    test('sends abra_welcome messages to the phone web view and the browser host', () {
+      expect(html, contains("type:'abra_welcome'"));
+      expect(html, contains('window.AbraBridge.postMessage(msg)'));
+    });
+
+    test('sends the sign-in details only to its own site', () {
+      expect(html, contains("action:'submit_login'"));
+      expect(html, contains('window.parent.postMessage(msg,window.location.origin)'));
+      expect(html, isNot(contains('postMessage(msg,"*")')));
+      expect(html, isNot(contains("postMessage(msg,'*')")));
+    });
+  });
 }

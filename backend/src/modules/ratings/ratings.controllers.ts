@@ -4,15 +4,18 @@ import { type Request } from 'express';
 import { z } from 'zod';
 import { AuthenticatedOnly } from '../../common/decorators/authenticated-only.decorator';
 import { CurrentActor } from '../../common/decorators/current-actor.decorator';
+import { PublicEndpoint } from '../../common/decorators/public-endpoint.decorator';
 import { clientRequestInfo } from '../../common/http/client-request-info';
 import { ZodApiBody } from '../../common/openapi/zod-api-body';
 import { createZodDto } from '../../common/pipes/zod-dto.factory';
 import { pagingShape } from '../../common/pipes/list-query';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
 import { RequirePermission } from '../rbac/decorators/require-permission.decorator';
+import { dashboardCardShape } from '../reports/dashboard_scope';
 import { RATING_FOLLOW_UP_STATUSES, RATING_TAGS } from './rating.schema';
 import {
   type CustomerBookingRatingState,
+  type PublicRatingState,
   type RatingsListView,
   RatingsService,
   type RatingView,
@@ -38,7 +41,9 @@ class RatingsQueryDto extends createZodDto(
     from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     stars: z.coerce.number().int().min(1).max(5).optional(),
+    maxStars: z.coerce.number().int().min(1).max(5).optional(),
     followUpStatus: z.enum(RATING_FOLLOW_UP_STATUSES).optional(),
+    ...dashboardCardShape,
     ...pagingShape,
   }),
 ) {}
@@ -92,6 +97,59 @@ export class BookingsRatingCustomerController {
     @Body() body: SubmitRatingDto,
   ): Promise<RatingView> {
     return this.service.update(actor, bookingId, body);
+  }
+}
+
+/** Public "Rate us" link opened from WhatsApp/email (no login required). */
+@ApiTags('ratings')
+@PublicEndpoint()
+@Controller('public/rate')
+export class RatingsPublicController {
+  constructor(private readonly service: RatingsService) {}
+
+  @Get(':token')
+  @PublicEndpoint()
+  @ApiOperation({ summary: 'Read trip and rating status for a public rating link' })
+  get(@Param('token') token: string, @Req() req: Request): Promise<PublicRatingState> {
+    return this.service.getPublicByToken(token, clientRequestInfo(req).ip);
+  }
+
+  @Post(':token')
+  @PublicEndpoint()
+  @ZodApiBody(SubmitRatingDto)
+  @ApiOperation({ summary: 'Submit a trip rating via public rating link' })
+  submit(
+    @Param('token') token: string,
+    @Body() body: SubmitRatingDto,
+    @Req() req: Request,
+  ): Promise<PublicRatingState> {
+    return this.service.submitByToken(token, body, clientRequestInfo(req).ip);
+  }
+
+  @Put(':token')
+  @PublicEndpoint()
+  @HttpCode(200)
+  @ZodApiBody(SubmitRatingDto)
+  @ApiOperation({ summary: 'Edit a trip rating via public rating link within 24 hours' })
+  replace(
+    @Param('token') token: string,
+    @Body() body: SubmitRatingDto,
+    @Req() req: Request,
+  ): Promise<PublicRatingState> {
+    return this.service.updateByToken(token, body, clientRequestInfo(req).ip);
+  }
+
+  @Patch(':token')
+  @PublicEndpoint()
+  @HttpCode(200)
+  @ZodApiBody(SubmitRatingDto)
+  @ApiOperation({ summary: 'Edit a trip rating via public rating link within 24 hours' })
+  update(
+    @Param('token') token: string,
+    @Body() body: SubmitRatingDto,
+    @Req() req: Request,
+  ): Promise<PublicRatingState> {
+    return this.service.updateByToken(token, body, clientRequestInfo(req).ip);
   }
 }
 

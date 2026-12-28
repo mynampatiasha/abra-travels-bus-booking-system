@@ -3,24 +3,34 @@ import {
   Controller,
   Delete,
   Get,
+  Optional,
   Param,
   Patch,
   Post,
   Query,
   Req,
+  Res,
+  StreamableFile,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { type Request } from 'express';
+import { type Request, type Response } from 'express';
 import { z } from 'zod';
 import { CurrentActor } from '../../common/decorators/current-actor.decorator';
 import { clientRequestInfo } from '../../common/http/client-request-info';
 import { ZodApiBody } from '../../common/openapi/zod-api-body';
 import { createZodDto } from '../../common/pipes/zod-dto.factory';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
+import {
+  CatalogueExportService,
+  type ExportFormat,
+  type ExportKind,
+  readable,
+  timeOf,
+} from '../catalogue-shared/catalogue_export_manage.service';
 import { RequirePermission } from '../rbac/decorators/require-permission.decorator';
 import { IncidentsAdminManageService } from './incidents_admin_manage.service';
 import { TripSharingCoreService } from './trip_sharing_core.service';
-import { INCIDENT_ABOUT } from './schemas/incident.schema';
+import { INCIDENT_ABOUT, type Incident } from './schemas/incident.schema';
 
 export const CreateIncidentSchema = z.object({
   tripId: z.string().optional(),
@@ -59,12 +69,29 @@ export const UpdateIncidentSchema = z.object({
 });
 export class UpdateIncidentDto extends createZodDto(UpdateIncidentSchema) {}
 
+export const INCIDENTS_EXPORT_KIND: ExportKind<Incident & { tripLabel?: string | null; createdAt?: Date }> = {
+  key: 'incidents',
+  columns: [
+    { header: 'Incident #', value: (row) => row.incidentNumber },
+    { header: 'Title', value: (row) => row.title },
+    { header: 'Category', value: (row) => readable(row.category) },
+    { header: 'Severity', value: (row) => readable(row.severity) },
+    { header: 'Status', value: (row) => readable(row.status) },
+    { header: 'Reporter', value: (row) => row.reporterName },
+    { header: 'Reporter type', value: (row) => readable(row.reporterType) },
+    { header: 'Bus', value: (row) => row.busRegistration ?? '' },
+    { header: 'Trip', value: (row) => row.tripLabel ?? '' },
+    { header: 'Reported', value: (row) => timeOf(row.createdAt?.toISOString()) },
+  ],
+};
+
 @ApiTags('Admin Incidents & Trip Shares')
 @Controller('admin')
 export class IncidentsAdminManageController {
   constructor(
     private readonly incidentsService: IncidentsAdminManageService,
     private readonly sharingService: TripSharingCoreService,
+    @Optional() private readonly exporter?: CatalogueExportService,
   ) {}
 
   @Get('incidents')
@@ -94,10 +121,33 @@ export class IncidentsAdminManageController {
   @RequirePermission('safety.export')
   @ApiOperation({ summary: 'Export incidents log' })
   async exportIncidents(
+    @CurrentActor() actor: AuthenticatedUserActor,
+    @Req() req: Request,
+    @Res({ passthrough: true }) response: Response,
     @Query('status') status?: string,
     @Query('severity') severity?: string,
+    @Query('search') search?: string,
+    @Query('format') format?: string,
   ) {
-    return this.incidentsService.exportIncidents({ status, severity });
+    if ((format === 'csv' || format === 'xlsx') && this.exporter) {
+      const filters = { status, severity, search };
+      const file = await this.exporter.export(
+        INCIDENTS_EXPORT_KIND,
+        actor,
+        clientRequestInfo(req),
+        format as ExportFormat,
+        filters,
+        async (page, pageSize) => {
+          const rows = page === 1 ? await this.incidentsService.list(filters, 20_000) : [];
+          return { items: rows as never, page, pageSize, total: rows.length };
+        },
+      );
+      response.setHeader('Content-Disposition', `attachment; filename="${file.fileName}"`);
+      response.setHeader('Cache-Control', 'no-store');
+      response.setHeader('X-Content-Type-Options', 'nosniff');
+      return new StreamableFile(file.body, { type: file.contentType });
+    }
+    return this.incidentsService.exportIncidents({ status, severity, search });
   }
 
   @Get('incidents/:id')

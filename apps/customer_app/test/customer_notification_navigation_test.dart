@@ -3,17 +3,23 @@ import 'package:customer_app/features/my_trips/booking_details_screen.dart';
 import 'package:customer_app/features/my_trips/my_trips_screen.dart';
 import 'package:customer_app/features/my_trips/refund_status_screen.dart';
 import 'package:customer_app/features/notifications/customer_notification_opener.dart';
+import 'package:customer_app/features/my_trips/models/trip_models.dart';
+import 'package:customer_app/features/tracking/live_tracking_screen.dart';
+import 'package:customer_app/features/tracking/women_safety_screen.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_core/shared_core.dart';
 import 'package:shared_network/shared_network.dart';
 import 'package:shared_notifications/shared_notifications.dart';
+import 'package:shared_ui/shared_ui.dart';
 
+import 'support/fake_trips_repository.dart';
 import 'support/test_app.dart';
 
 class _FakeLive implements LiveNotificationSource {
   final _controller = StreamController<NotificationItem>.broadcast();
+  void emit(NotificationItem item) => _controller.add(item);
   @override
   Stream<NotificationItem> connect(Future<String?> Function() accessToken) =>
       _controller.stream;
@@ -21,8 +27,65 @@ class _FakeLive implements LiveNotificationSource {
   Future<void> disconnect() async {}
 }
 
+/// The first booking's bus is on the road.
+class _OneTripRunning extends FakeTripsRepository {
+  @override
+  Future<List<Booking>> bookings() async {
+    final all = await super.bookings();
+    final first = all.first;
+    return <Booking>[
+      Booking(
+        ticket: first.ticket,
+        status: first.status,
+        bookedAt: first.bookedAt,
+        seatFarePaise: first.seatFarePaise,
+        tripStatus: 'IN_TRANSIT',
+      ),
+      ...all.skip(1),
+    ];
+  }
+}
+
 void main() {
   group('Customer Notification Navigation', () {
+    testWidgets('"Your trip has started" opens the live map of the trip on the road', (tester) async {
+      final app = TestApp(
+        stored: storedSession,
+        trips: _OneTripRunning(),
+        notifications: NotificationCenter(
+          repository: NotificationsRepository(ApiClient(
+            config: AppConfig(
+              environment: AppEnvironment.test,
+              appKind: AppKind.customer,
+              apiBaseUrl: Uri.parse('http://localhost:4000'),
+            ),
+            logger: MemoryLogger(),
+          )),
+          live: _FakeLive(),
+          fallbackInterval: null,
+        ),
+      );
+      await app.pump(tester, size: const Size(400, 900));
+      await CustomerNotificationOpener.open(
+        tester.element(find.byType(NotificationBell)),
+        NotificationItem(
+          id: 'started-1',
+          type: 'trip.started',
+          title: 'Your trip has started',
+          body: 'Track your bus live.',
+          data: const {'route': '/my-trips'},
+          read: false,
+          createdAt: DateTime.now(),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(LiveTrackingScreen), findsOneWidget);
+      // Leaving the map stops its refresh timer
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+    });
+
     testWidgets('Tapping notification in bell opens booking details page', (tester) async {
       final fakeLive = _FakeLive();
       final itemJson = {
@@ -280,6 +343,85 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.byType(MyTripsScreen), findsOneWidget);
+    });
+
+    testWidgets('Live SOS card shows, says Open, and closes by itself', (tester) async {
+      final fakeLive = _FakeLive();
+      final center = NotificationCenter(
+        repository: NotificationsRepository(ApiClient(
+          config: AppConfig(
+            environment: AppEnvironment.test,
+            appKind: AppKind.customer,
+            apiBaseUrl: Uri.parse('http://localhost:4000'),
+          ),
+          logger: MemoryLogger(),
+        )),
+        live: fakeLive,
+        fallbackInterval: null,
+      );
+      final app = TestApp(stored: storedSession, notifications: center);
+      await app.pump(tester, size: const Size(400, 900));
+
+      fakeLive.emit(NotificationItem(
+        id: 'sos-live-1',
+        type: 'sos.updated',
+        title: 'SOS acknowledged',
+        body: 'Our safety team has seen your alert.',
+        data: const {'route': '/sos'},
+        read: false,
+        createdAt: DateTime.now(),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.byType(AbraPushNoticeCard), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.text('Open'), findsOneWidget);
+      expect(find.text('Acknowledge'), findsNothing);
+
+      await tester.pump(const Duration(seconds: 7));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(AbraPushNoticeCard), findsNothing);
+    });
+
+    testWidgets('Tapping Open on SOS card with PNR closes card and opens safety page', (tester) async {
+      final fakeLive = _FakeLive();
+      final center = NotificationCenter(
+        repository: NotificationsRepository(ApiClient(
+          config: AppConfig(
+            environment: AppEnvironment.test,
+            appKind: AppKind.customer,
+            apiBaseUrl: Uri.parse('http://localhost:4000'),
+          ),
+          logger: MemoryLogger(),
+        )),
+        live: fakeLive,
+        fallbackInterval: null,
+      );
+      final app = TestApp(stored: storedSession, notifications: center);
+      await app.pump(tester, size: const Size(400, 900));
+
+      fakeLive.emit(NotificationItem(
+        id: 'sos-live-2',
+        type: 'sos.updated',
+        title: 'SOS acknowledged',
+        body: 'Our safety team has seen your alert.',
+        data: const {'pnr': 'ABR100001', 'route': '/sos'},
+        read: false,
+        createdAt: DateTime.now(),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 600));
+
+      expect(find.byType(AbraPushNoticeCard), findsOneWidget);
+      await tester.tap(find.text('Open'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.byType(AbraPushNoticeCard), findsNothing);
+      expect(find.byType(WomenSafetyScreen), findsOneWidget);
     });
   });
 }

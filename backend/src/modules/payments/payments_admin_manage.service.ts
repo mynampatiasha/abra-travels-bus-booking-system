@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { type Connection, type Model, Types } from 'mongoose';
 import { ApiException } from '../../common/errors/api-exception';
+import { type DashboardScope, indiaDayRange, paymentScope } from '../reports/dashboard_scope';
 import { PaginatedResult } from '../../common/interceptors/response-envelope.interceptor';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
 import { type BookingRow } from '../bookings/bookings_customer.service';
@@ -33,7 +34,7 @@ export interface AdminPaymentDetail extends AdminPaymentRow {
   refunds: Array<{ gatewayRefundId: string; amountPaise: number; reason: string; status: string; at: string }>;
 }
 
-export interface PaymentListFilters {
+export interface PaymentListFilters extends DashboardScope {
   search?: string | undefined;
   status?: (typeof PAYMENT_STATUSES)[number] | undefined;
   refundDue?: boolean | undefined;
@@ -90,7 +91,11 @@ export class PaymentsAdminService {
     const where: Record<string, unknown> = {};
     if (filters.status) where.status = filters.status;
     if (filters.refundDue) where.refundDue = { $exists: true };
-    if (filters.from || filters.to) {
+    if (filters.dashboardCard) {
+      // Opened from the dashboard: the same days (India) and filters as its number
+      where.createdAt = indiaDayRange(filters);
+      where.$and = [await paymentScope(this.connection, filters)];
+    } else if (filters.from || filters.to) {
       where.createdAt = {
         ...(filters.from ? { $gte: new Date(`${filters.from}T00:00:00.000Z`) } : {}),
         ...(filters.to ? { $lt: new Date(new Date(`${filters.to}T00:00:00.000Z`).getTime() + 86_400_000) } : {}),

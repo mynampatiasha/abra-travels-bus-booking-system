@@ -33,7 +33,11 @@ class BookingStepLoader extends ConsumerWidget {
       if (booking.seats.isEmpty && paid) {
         // The booking is paid and the seats cleared: this page is on its
         // way out, so it must not send the customer back to the seats.
-        return const SizedBox.shrink();
+        // Until the ticket opens it shows that it is working, never nothing.
+        return Scaffold(
+          appBar: AbraTopBar(title: title, automaticallyImplyLeading: false),
+          body: const Center(child: CircularProgressIndicator()),
+        );
       }
       if (booking.seats.isEmpty) {
         // Nothing chosen (a link opened cold, seats booked meanwhile).

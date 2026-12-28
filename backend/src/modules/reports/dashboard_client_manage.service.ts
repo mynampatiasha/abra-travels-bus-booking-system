@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import { type Connection, Types } from 'mongoose';
+import { STALE_AFTER_SECONDS } from '../live-tracking/route_progress';
 import { RUNNING_TRIP_STATUSES, SOLD_STATUSES } from './dashboard_admin_manage.service';
+import { forgottenTrips } from './dashboard_scope';
 import { indiaDay, rangeOf } from './report_ranges';
 import {
   bucketLabel,
@@ -41,7 +43,11 @@ export interface OperatorCard {
 
 export interface OperatorDashboardView {
   cards: OperatorCard[];
-  attention: Array<{ key: string; title: string; count: number; goTo: string }>;
+  attention: Array<{ key: string; title: string; count: number; goTo: string; info?: boolean }>;
+  /** Bus IDs that already have an INSURANCE document in bus_documents (so the UI avoids duplicate alerts). */
+  insuranceDocBusIds?: string[];
+  /** Bus IDs whose latest INSURANCE document in bus_documents is expired (already counted in expiredPapers). */
+  expiredInsuranceDocBusIds?: string[];
   bookingsByDay: Array<{ day: string; bookings: number }>;
   earningsByDay: Array<{ day: string; earningsPaise: number }>;
   /** Each paid booking in one group: CONFIRMED (upcoming), COMPLETED, PARTIALLY_CANCELLED, CANCELLED... */
@@ -171,6 +177,89 @@ export class DashboardClientManageService {
     return this.connection.collection(name);
   }
 
+  private async busPaperAttention(
+    operatorId: Types.ObjectId,
+    now: Date,
+  ): Promise<{
+    expiredPapers: number;
+    expiringPapers: number;
+    insuranceDocBusIds: string[];
+    expiredInsuranceDocBusIds: string[];
+  }> {
+    const activeBuses = await this.col('buses')
+      .find(
+        { operatorId, ...notDeleted, isDeleted: { $ne: true }, status: { $ne: 'DELETED' } },
+        { projection: { _id: 1 } },
+      )
+      .toArray();
+    const activeBusIds = activeBuses.map((b) => b._id as Types.ObjectId);
+    if (activeBusIds.length === 0) {
+      return {
+        expiredPapers: 0,
+        expiringPapers: 0,
+        insuranceDocBusIds: [],
+        expiredInsuranceDocBusIds: [],
+      };
+    }
+    const docs = await this.col('bus_documents')
+      .find(
+        { operatorId, busId: { $in: activeBusIds }, isDeleted: { $ne: true } },
+        { projection: { busId: 1, docType: 1, docName: 1, validTill: 1 } },
+      )
+      .toArray();
+
+    // Group by (bus, paper kind) and keep the latest validTill so a replaced old paper is ignored.
+    const latestByPaper = new Map<string, Date>();
+    const latestInsuranceByBus = new Map<string, Date>();
+    for (const d of docs) {
+      const busId = String(d.busId ?? '');
+      const docType = String(d.docType ?? '');
+      const validTill = d.validTill instanceof Date ? d.validTill : new Date(String(d.validTill ?? ''));
+      if (!busId || Number.isNaN(validTill.getTime())) continue;
+      if (docType === 'INSURANCE') {
+        const prevIns = latestInsuranceByBus.get(busId);
+        if (!prevIns || validTill.getTime() > prevIns.getTime()) {
+          latestInsuranceByBus.set(busId, validTill);
+        }
+      }
+      const kindKey =
+        docType === 'OTHER'
+          ? `OTHER:${String(d.docName ?? '').trim().toLowerCase()}`
+          : docType;
+      const key = `${busId}::${kindKey}`;
+      const prev = latestByPaper.get(key);
+      if (!prev || validTill.getTime() > prev.getTime()) {
+        latestByPaper.set(key, validTill);
+      }
+    }
+
+    const todayDay = indiaDay(now);
+    const in14DaysDay = indiaDay(new Date(now.getTime() + 14 * 86_400_000));
+    let expiredPapers = 0;
+    let expiringPapers = 0;
+    for (const validTill of latestByPaper.values()) {
+      const docDay = validTill.toISOString().slice(0, 10);
+      if (docDay < todayDay) {
+        expiredPapers += 1;
+      } else if (docDay < in14DaysDay) {
+        expiringPapers += 1;
+      }
+    }
+    const insuranceDocBusIds = [...latestInsuranceByBus.keys()];
+    const expiredInsuranceDocBusIds: string[] = [];
+    for (const [busId, validTill] of latestInsuranceByBus.entries()) {
+      if (validTill.toISOString().slice(0, 10) < todayDay) {
+        expiredInsuranceDocBusIds.push(busId);
+      }
+    }
+    return {
+      expiredPapers,
+      expiringPapers,
+      insuranceDocBusIds,
+      expiredInsuranceDocBusIds,
+    };
+  }
+
   /**
    * "Your fare" of the paid bookings made since `from`, per India day and as a total from any
    * later instant. Worked out booking by booking with the settlement rule.
@@ -224,10 +313,12 @@ export class DashboardClientManageService {
       activeBuses,
       running,
       unassigned,
-      expiringPapers,
+      paperAttention,
       reportsWaiting,
+      lowRatingsPending,
       refundsOpen,
       ratingAgg,
+      forgotten,
     ] = await Promise.all([
       this.col('bookings').countDocuments({ ...sold, createdAt: { $gte: today.from, $lt: now } }),
       this.fareByDay(operatorId, twoWeeksFrom, now),
@@ -268,11 +359,13 @@ export class DashboardClientManageService {
         departureAt: { $gte: now, $lt: in48h },
         $or: [{ driverId: null }, { driverId: { $exists: false } }],
       }),
-      this.col('bus_documents').countDocuments({
-        operatorId,
-        validTill: { $gte: now, $lt: new Date(now.getTime() + 14 * 86_400_000) },
-      }),
+      this.busPaperAttention(operatorId, now),
       this.col('driverReports').countDocuments({ operatorId, status: 'SUBMITTED' }),
+      this.col('booking_ratings').countDocuments({
+        operatorId,
+        stars: { $lte: 3 },
+        followUpStatus: 'PENDING',
+      }),
       this.col('refunds').countDocuments({
         operatorId,
         status: { $in: ['INITIATED', 'PROCESSING'] },
@@ -283,11 +376,12 @@ export class DashboardClientManageService {
           { $group: { _id: null, avg: { $avg: '$stars' }, count: { $sum: 1 } } },
         ])
         .toArray(),
+      this.col('trips').countDocuments({ operatorId, ...forgottenTrips(now) }),
     ]);
     const liveNow = running.length
       ? await this.col('live_tracking').countDocuments({
           tripId: { $in: running.map((t) => t._id) },
-          recordedAt: { $gte: new Date(now.getTime() - 5 * 60_000) },
+          recordedAt: { $gte: new Date(now.getTime() - STALE_AFTER_SECONDS * 1000) },
         })
       : 0;
     const driversOnDuty = new Set(
@@ -375,9 +469,21 @@ export class DashboardClientManageService {
         goTo: '/trips',
       },
       {
+        key: 'forgotten',
+        title: 'Old trips never started or ended, so not in your payouts',
+        count: forgotten,
+        goTo: '/trips?dashboardCard=forgotten',
+      },
+      {
+        key: 'expiredPapers',
+        title: 'Expired bus documents',
+        count: paperAttention.expiredPapers,
+        goTo: '/buses',
+      },
+      {
         key: 'papers',
         title: 'Bus documents expiring in 14 days',
-        count: expiringPapers,
+        count: paperAttention.expiringPapers,
         goTo: '/buses',
       },
       {
@@ -386,7 +492,19 @@ export class DashboardClientManageService {
         count: reportsWaiting,
         goTo: '/driver-reports',
       },
-      { key: 'refunds', title: 'Refunds not paid yet', count: refundsOpen, goTo: '/bookings' },
+      {
+        key: 'lowRatings',
+        title: '1-3 star ratings needing follow-up',
+        count: lowRatingsPending,
+        goTo: '/ratings?maxStars=3&followUpStatus=PENDING',
+      },
+      {
+        key: 'refunds',
+        title: 'Refunds being processed by Abra',
+        count: refundsOpen,
+        goTo: '/bookings',
+        info: true,
+      },
     ];
 
     const [byDay, status, routes] = await Promise.all([
@@ -429,6 +547,8 @@ export class DashboardClientManageService {
     return {
       cards,
       attention,
+      insuranceDocBusIds: paperAttention.insuranceDocBusIds,
+      expiredInsuranceDocBusIds: paperAttention.expiredInsuranceDocBusIds,
       bookingsByDay: fortnight.days.map((d) => ({ day: d, bookings: day.get(d)?.bookings ?? 0 })),
       earningsByDay: fortnight.days.map((d) => ({
         day: d,
@@ -590,7 +710,7 @@ export class DashboardClientManageService {
     const liveTrips = running.length
       ? await this.col('live_tracking').distinct('tripId', {
           tripId: { $in: running.map((t) => t._id) },
-          recordedAt: { $gte: new Date(now.getTime() - 5 * 60_000) },
+          recordedAt: { $gte: new Date(now.getTime() - STALE_AFTER_SECONDS * 1000) },
         })
       : [];
     const liveTripIds = new Set(liveTrips.map(String));

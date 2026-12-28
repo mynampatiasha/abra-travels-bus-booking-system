@@ -252,6 +252,8 @@ abstract final class PortalStrings {
   static const ratingsMarkComplete = 'ratingsMarkComplete';
   static const ratingsFollowUpCompleted = 'ratingsFollowUpCompleted';
   static const ratingsFollowUpPending = 'ratingsFollowUpPending';
+  static const ratingsFollowUpNotNeeded = 'ratingsFollowUpNotNeeded';
+  static const ratingsLoadMore = 'ratingsLoadMore';
   static const ratingsFollowUpDialogTitle = 'ratingsFollowUpDialogTitle';
   static const ratingsFollowUpNoteLabel = 'ratingsFollowUpNoteLabel';
   static const ratingsFollowUpConfirm = 'ratingsFollowUpConfirm';
@@ -510,6 +512,8 @@ abstract final class PortalStrings {
     ratingsMarkComplete,
     ratingsFollowUpCompleted,
     ratingsFollowUpPending,
+    ratingsFollowUpNotNeeded,
+    ratingsLoadMore,
     ratingsFollowUpDialogTitle,
     ratingsFollowUpNoteLabel,
     ratingsFollowUpConfirm,

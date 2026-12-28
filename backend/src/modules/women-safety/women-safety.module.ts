@@ -10,6 +10,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { RoadRouteService } from '../live-tracking/road_route.service';
 import { RbacModule } from '../rbac/rbac.module';
 import { ApproversModule } from '../approvers/approvers.module';
+import { CatalogueSharedModule } from '../catalogue-shared/catalogue_shared_manage';
 import { RealtimeModule } from '../realtime/live_updates_channel';
 import { TRIP_MODEL, tripSchema } from '../trips/schemas/trip.schema';
 import { IncidentsAdminManageController } from './incidents_admin_manage';
@@ -21,6 +22,7 @@ import { INCIDENT_MODEL, incidentSchema } from './schemas/incident.schema';
 import { SAFETY_SETTINGS_MODEL, safetySettingsSchema } from './schemas/safety-settings.schema';
 import { SOS_MODEL, sosAlertSchema } from './schemas/sos.schema';
 import { SosClientManageController } from './sos_client_manage';
+import { SosClientResponseService } from './sos_client_response.service';
 import { TRIP_SHARE_MODEL, tripShareSchema } from './schemas/trip-share.schema';
 import { SharingCustomerController, SharingPublicController } from './sharing_customer';
 import { SosAdminManageController } from './sos_admin_manage';
@@ -50,6 +52,7 @@ import { TripSharingCoreService } from './trip_sharing_core.service';
     AssistantRegistryModule,
     FeatureFlagsModule,
     ApproversModule,
+    CatalogueSharedModule,
   ],
   controllers: [
     SosCustomerController,
@@ -64,6 +67,7 @@ import { TripSharingCoreService } from './trip_sharing_core.service';
     // The same road line as live tracking, for the family page
     RoadRouteService,
     SosCoreService,
+    SosClientResponseService,
     SafetySettingsAdminManageService,
     TripSharingCoreService,
     IncidentsAdminManageService,

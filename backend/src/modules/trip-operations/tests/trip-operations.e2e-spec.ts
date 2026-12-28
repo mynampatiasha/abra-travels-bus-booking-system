@@ -271,6 +271,10 @@ describe('Phase 5 Safety & Operations e2e (abra_phase5_test)', () => {
   });
 
   it('4. Driver boards trip and verifies state change', async () => {
+    // Boarding opens 3 hours before; the trip was made for tomorrow
+    await context.connection
+      .collection('trips')
+      .updateOne({ _id: tripId }, { $set: { departureAt: new Date(Date.now() + 30 * 60_000) } });
     const boardRes = await client(context)
       .post(`${API}/driver/trips/${tripId.toHexString()}/board`)
       .set(...auth(driver))

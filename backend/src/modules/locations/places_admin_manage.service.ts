@@ -21,6 +21,7 @@ import { RoleRepository } from '../rbac/repositories/role.repository';
 import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
 import { UsersService } from '../users/services/users.service';
 import { type PlaceRequestListQueryDto } from './places_admin_manage';
+import { type GeoPoint } from '../cities/schemas/city.schema';
 import { LOCATION_MODEL, type Location } from './schemas/location.schema';
 
 // ===== 1. TYPES =====
@@ -44,6 +45,8 @@ export interface PlaceRequest {
   name: string;
   address: string;
   landmark?: string;
+  /** Where it is on the map; copied to the place on approval. */
+  location?: GeoPoint;
   status: PlaceRequestStatus;
   /** Why it was rejected; the operator reads it. */
   reason?: string;
@@ -67,6 +70,8 @@ export interface PlaceRequestView {
   name: string;
   address: string;
   landmark: string | null;
+  latitude: number | null;
+  longitude: number | null;
   status: PlaceRequestStatus;
   reason: string | null;
   requestedAt: string | null;
@@ -84,6 +89,8 @@ export function placeRequestViewOf(request: StoredPlaceRequest): PlaceRequestVie
     name: request.name,
     address: request.address,
     landmark: request.landmark ?? null,
+    latitude: request.location?.coordinates?.[1] ?? null,
+    longitude: request.location?.coordinates?.[0] ?? null,
     status: request.status,
     reason: request.reason ?? null,
     requestedAt: request.createdAt?.toISOString() ?? null,
@@ -231,6 +238,7 @@ export class PlaceRequestsAdminService {
               name: before.name,
               address: before.address,
               ...(before.landmark ? { landmark: before.landmark } : {}),
+              ...(before.location?.coordinates?.length ? { location: before.location } : {}),
               usedFor: 'BOTH',
               source: 'OPERATOR_REQUEST',
               isActive: true,

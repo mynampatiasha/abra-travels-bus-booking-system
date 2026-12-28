@@ -60,14 +60,14 @@ export const MESSAGE_TEMPLATES: Partial<Record<MessageKind, TemplateDef>> = {
   REFUND_PAID: {
     email: (vars) => ({
       subject: `Refund processed: ${v(vars, 'pnr')}`,
-      heading: 'Your refund is processed',
-      intro: `Your refund for booking ${v(vars, 'pnr')} has been processed.`,
+      heading: 'Your refund is sent',
+      intro: `Your refund for booking ${v(vars, 'pnr')} has been sent to your bank.`,
       rows: [
         row('Booking reference (PNR)', v(vars, 'pnr')),
         row('Refund amount', v(vars, 'amountText')),
         row('Reference', v(vars, 'reference')),
       ],
-      footnote: 'It can take a few working days to show in your account, depending on your bank.',
+      footnote: 'It can take 5 to 7 working days to show in your account, depending on your bank.',
     }),
   },
   PAYMENT_FAILED: {
@@ -122,14 +122,18 @@ export const MESSAGE_TEMPLATES: Partial<Record<MessageKind, TemplateDef>> = {
     }),
   },
   TRIP_FEEDBACK: {
-    email: (vars) => ({
-      subject: 'How was your trip?',
-      heading: 'How was your trip?',
-      intro: `Thank you for travelling with ${v(vars, 'operatorName', 'us')} on ${v(vars, 'route')}. Your feedback helps other travellers and helps us improve.`,
-      rows: [row('Booking reference (PNR)', v(vars, 'pnr')), row('Route', v(vars, 'route'))],
-      footnote:
-        'Open the Abra Travels app, go to My trips and rate this journey. It takes less than a minute.',
-    }),
+    email: (vars) => {
+      const rateUrl = v(vars, 'rateUrl', '');
+      return {
+        subject: 'How was your trip?',
+        heading: 'How was your trip?',
+        intro: `Thank you for travelling with ${v(vars, 'operatorName', 'us')} on ${v(vars, 'route')}. Your feedback helps other travellers and helps us improve.`,
+        rows: [row('Booking reference (PNR)', v(vars, 'pnr')), row('Route', v(vars, 'route'))],
+        footnote: rateUrl
+          ? `Rate your trip here: ${rateUrl}. It takes less than a minute, and your feedback helps us make every journey better.`
+          : 'Open the Abra Travels app, go to My trips and rate this journey. It takes less than a minute.',
+      };
+    },
   },
   SUPPORT_REPLIED: {
     email: (vars) => ({
@@ -149,6 +153,21 @@ export const MESSAGE_TEMPLATES: Partial<Record<MessageKind, TemplateDef>> = {
  * the kinds TRIP_CANCELLED, TRIP_DELAYED and SOS_ALERT).
  */
 export const TEMPLATE_DESIGNS: Readonly<Record<string, TemplateDef>> = {
+  booking_cancelled_operator: {
+    email: (vars) => ({
+      subject: `Booking cancelled by the bus operator: ${v(vars, 'pnr')}`,
+      heading: 'Your booking is cancelled',
+      intro: `We are sorry. The bus operator cancelled your booking ${v(vars, 'pnr')} on ${v(vars, 'route')}.`,
+      rows: [
+        row('Booking reference (PNR)', v(vars, 'pnr')),
+        row('Route', v(vars, 'route')),
+        row('Departure', v(vars, 'departureText')),
+        row('Full refund', v(vars, 'refundAmountText')),
+      ],
+      footnote:
+        'The refund goes back to the account you paid from in 5 to 7 working days after it is approved.',
+    }),
+  },
   support_received: {
     email: (vars) => ({
       subject: `We have your request ${v(vars, 'ticketRef', '')}`.trim(),

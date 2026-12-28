@@ -97,10 +97,33 @@ abstract final class CustomerNotificationOpener {
       }
     } else if (targetPath == '/trips') {
       targetPath = AppRoutes.myTrips;
+    } else if (targetPath == '/sos' || targetPath.startsWith('/sos/')) {
+      final bookingRef = item?.data['pnr'] ??
+          item?.data['bookingId'] ??
+          dest.queryParams['pnr'] ??
+          dest.queryParams['bookingId'];
+      if (bookingRef != null && bookingRef.isNotEmpty) {
+        targetPath = AppRoutes.myTripSafety(bookingRef);
+      } else {
+        targetPath = AppRoutes.myTrips;
+      }
     } else if (targetPath == '/offers') {
       targetPath = AppRoutes.offers;
     } else if (targetPath == '/dashboard') {
       targetPath = AppRoutes.home;
+    }
+
+    // "Your trip has started. Track your bus live.": straight to the map, when it is
+    // clear which booking is on the road
+    if (item?.type == 'trip.started' && targetPath == AppRoutes.myTrips) {
+      try {
+        final running = (await container.read(tripsRepositoryProvider).bookings())
+            .where((b) => b.hasDeparted)
+            .toList();
+        if (running.length == 1) targetPath = AppRoutes.myTripTrack(running.single.ticket.pnr);
+      } catch (_) {
+        // The list of trips still opens
+      }
     }
 
     // Check if booking exists
@@ -111,7 +134,8 @@ abstract final class CustomerNotificationOpener {
         try {
           final tripsRepo = container.read(tripsRepositoryProvider);
           final bk = await tripsRepo.booking(bookingId);
-          if (bk.id != bookingId) {
+          if (bk.id != bookingId &&
+              bk.ticket.pnr.toUpperCase() != bookingId.toUpperCase()) {
             throw Exception('NotFound');
           }
         } catch (_) {

@@ -185,6 +185,12 @@ final driverNotificationFallbackProvider = Provider<Duration?>(
   (ref) => NotificationCenter.recommendedFallback,
 );
 
+/// Push for a closed app: Android and iOS read the Firebase file added at build
+/// time. Without it push stays off and the app still works. Not in a browser.
+final driverDevicePushProvider = Provider<DevicePush?>(
+  (ref) => kIsWeb ? null : FirebaseDevicePush(),
+);
+
 /// The driver's notifications, live: the badge and the open list update as
 /// soon as the server creates one, with a short automatic refresh while the
 /// live channel is down. Runs while the driver is signed in.
@@ -193,6 +199,7 @@ final driverNotificationCenterProvider = Provider<NotificationCenter>((ref) {
     repository: ref.watch(driverNotificationsRepositoryProvider),
     live: ref.watch(driverLiveNotificationSourceProvider),
     fallbackInterval: ref.watch(driverNotificationFallbackProvider),
+    push: ref.watch(driverDevicePushProvider),
   );
   ref.onDispose(center.dispose);
   return center;

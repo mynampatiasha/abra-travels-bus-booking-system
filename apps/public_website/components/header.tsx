@@ -113,8 +113,9 @@ export function Header({ locale: fallback = 'en' }: HeaderProps) {
           <Icon name={theme === 'light' ? 'moon' : 'sun'} size={18} />
         </button>
 
-        <Link href={`${getLocalizedHref('/')}#get-app`} className="cta sm">
-          {dict.nav.getApp}
+        <Link href={`${getLocalizedHref('/')}#get-app`} className="cta sm getapp" aria-label={dict.nav.getApp}>
+          <Icon name="download" size={16} />
+          <span>{dict.nav.getApp}</span>
         </Link>
 
         <button
@@ -123,7 +124,7 @@ export function Header({ locale: fallback = 'en' }: HeaderProps) {
           aria-label="Toggle menu"
           onClick={() => setMenuOpen(!menuOpen)}
         >
-          <Icon name="flag" size={18} />
+          <Icon name={menuOpen ? 'x' : 'menu'} size={20} />
         </button>
       </div>
     </header>

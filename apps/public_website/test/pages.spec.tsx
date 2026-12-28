@@ -120,6 +120,19 @@ describe('Every page renders real API data', () => {
     expect(screen.getByText('This trip sharing link has expired or was revoked.')).toBeInTheDocument();
   });
 
+  it('SharedJourneyView reports the opening once, not for an ended link or the traveller looking', async () => {
+    const calls = installFakeApi();
+    const opened = () => calls.filter((c) => c.path.endsWith('/opened')).map((c) => `${c.method} ${c.path}`);
+    const first = render(await SharedJourneyView({ token: 'live-token' }));
+    await waitFor(() => expect(opened()).toEqual(['POST /public/share/live-token/opened']));
+    first.unmount();
+    render(await SharedJourneyView({ token: 'old-token' })).unmount();
+    window.history.replaceState(null, '', '/track/share/live-token?own=1');
+    render(await SharedJourneyView({ token: 'live-token' })).unmount();
+    window.history.replaceState(null, '', '/');
+    expect(opened()).toHaveLength(1);
+  });
+
   it('renders SearchView with real trips', async () => {
     render(await SearchView({ from: 'Vijayawada', to: 'Guntur', date: '2026-11-20' }));
     expect(screen.getByText('Vijayawada to Guntur buses')).toBeInTheDocument();

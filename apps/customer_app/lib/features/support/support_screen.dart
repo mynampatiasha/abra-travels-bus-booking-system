@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_authentication/shared_authentication.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
@@ -257,13 +258,7 @@ class SupportScreen extends ConsumerWidget {
                       return Container(
                         margin: const EdgeInsets.only(bottom: AbraSpacing.sm),
                         child: AbraCard(
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => TicketDetailsScreen(ticketId: t.id),
-                              ),
-                            );
-                          },
+                          onTap: () => _openTicket(context, t.id),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
@@ -388,4 +383,25 @@ class SupportScreen extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// Opens a ticket over the whole app: the assistant button and the section's
+/// own bar do not belong there. It closes when the app goes to another page
+/// (a notification was tapped), and the list is read again afterwards.
+void _openTicket(BuildContext context, String ticketId) {
+  final container = ProviderScope.containerOf(context, listen: false);
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final location = GoRouter.of(context).routeInformationProvider;
+  final route = MaterialPageRoute<void>(
+    builder: (_) => TicketDetailsScreen(ticketId: ticketId),
+  );
+  void closeWithPage() {
+    if (route.isActive) navigator.removeRoute(route);
+  }
+
+  location.addListener(closeWithPage);
+  navigator.push(route).whenComplete(() {
+    location.removeListener(closeWithPage);
+    container.invalidate(supportTicketsProvider);
+  });
 }

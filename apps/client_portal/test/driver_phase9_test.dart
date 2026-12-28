@@ -170,6 +170,9 @@ void main() {
       expect(find.text('Distance (km): 640'), findsOneWidget);
       await tester.tap(find.byKey(const Key('approve')));
       await settle(tester);
+      expect(approved, isFalse); // asks first: approving cannot be undone
+      await tester.tap(find.byKey(const Key('confirm-approve')));
+      await settle(tester);
       expect(approved, isTrue);
     });
 
@@ -191,8 +194,7 @@ void main() {
       await tester.tap(find.byKey(const Key('confirm-send-back'))); // empty reason: nothing is sent
       await settle(tester);
       expect(body, isNull);
-      await tester.tap(find.byKey(const Key('send-back')));
-      await settle(tester);
+      expect(find.text('Please enter a reason before sending back.'), findsOneWidget);
       await tester.enterText(find.byKey(const Key('send-back-reason')), 'Add the fuel bill');
       await tester.tap(find.byKey(const Key('confirm-send-back')));
       await settle(tester);

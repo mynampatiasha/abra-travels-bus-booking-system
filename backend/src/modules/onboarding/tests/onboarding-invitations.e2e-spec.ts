@@ -1,7 +1,12 @@
 import { type AddressInfo } from 'node:net';
 import { Types } from 'mongoose';
 import { EmailSettingsStore } from '../../../integrations/email/email-settings.store';
-import { dataOf, type Tokens, uniqueEmail } from '../../authentication/tests/auth-e2e.harness';
+import {
+  dataOf,
+  seedPasswordUser,
+  type Tokens,
+  uniqueEmail,
+} from '../../authentication/tests/auth-e2e.harness';
 import { type InvitationView } from '../services/invitations.service';
 import {
   OWNER_PASSWORD,
@@ -99,11 +104,19 @@ describe('Onboarding e2e: invitations', () => {
         ownerName: 'Again',
         email: ownerEmail,
       }).expect(409);
+      // An email that already has an OPERATOR account is refused
+      const operator = await seedPasswordUser(context, { userType: 'OPERATOR_STAFF' });
       await call(superAdmin, 'post', '/onboarding/invitations', {
         companyName: 'Has account',
         ownerName: 'Has account',
-        email: support.email,
+        email: operator.email,
       }).expect(409);
+      // A staff member's email may own a bus company too (one account per kind)
+      await call(superAdmin, 'post', '/onboarding/invitations', {
+        companyName: 'Staff owns a bus',
+        ownerName: 'Has staff account',
+        email: support.email,
+      }).expect(201);
     });
 
     it('a failed email does not lose the invitation, and says why', async () => {

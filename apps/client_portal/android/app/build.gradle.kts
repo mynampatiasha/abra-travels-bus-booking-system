@@ -84,3 +84,10 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+// Push notifications need the Firebase file of this app (downloaded from the
+// Firebase console, never committed). Without it the app still builds and runs;
+// push is simply off.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}

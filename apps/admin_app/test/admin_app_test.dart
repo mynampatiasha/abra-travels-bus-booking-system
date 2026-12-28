@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:admin_app/app/providers.dart';
 import 'package:admin_app/bootstrap/admin_environment.dart';
 import 'package:admin_app/features/auth/sign_in_screen.dart';
+import 'package:admin_app/features/portal/choose_system_screen.dart';
 import 'package:admin_app/features/trips/trips_admin_manage_screen.dart';
 import 'package:admin_app/l10n/admin_strings.dart';
 import 'package:admin_app/routing/admin_route_guard.dart';
@@ -18,6 +19,7 @@ import 'package:shared_permissions/shared_permissions.dart';
 import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
 
+import 'support/html_welcome.dart';
 import 'support/test_admin.dart';
 
 Finder field(String label) => find.widgetWithText(TextField, label);
@@ -61,10 +63,34 @@ Future<void> signIn(
   String email = 'staff@example.com',
   String password = 'correct-horse-battery',
 }) async {
-  await tester.enterText(field('Email'), email);
-  await tester.enterText(field('Password'), password);
-  await tapOn(tester, find.widgetWithText(AbraButton, 'Sign in'));
-  await settle(tester);
+  await htmlSend(tester, <String, dynamic>{
+    'type': 'abra_welcome',
+    'action': 'submit_login',
+    'email': email,
+    'password': password,
+  });
+  await chooseAbraTravels(tester);
+}
+
+/// Sends the second step from the HTML sign-in page.
+Future<void> sendCode(WidgetTester tester, String code, {bool isRecovery = false}) async {
+  await htmlSend(tester, <String, dynamic>{
+    'type': 'abra_welcome',
+    'action': 'submit_mfa',
+    'code': code,
+    'isRecovery': isRecovery,
+  });
+  await chooseAbraTravels(tester);
+}
+
+/// A signed-in admin first chooses a system; this opens Abra Travels.
+Future<void> chooseAbraTravels(WidgetTester tester) async {
+  if (find.byType(ChooseSystemScreen).evaluate().isEmpty) return;
+  await htmlSend(tester, <String, dynamic>{
+    'type': 'abra_welcome',
+    'action': 'select_entity',
+    'entity': 'ABRA_TRAVELS',
+  });
 }
 
 Future<void> choose(WidgetTester tester, String label, String option) async {
@@ -257,7 +283,7 @@ void main() {
       await app.pump(tester);
 
       expect(locationOf(tester), AdminRoutes.signIn);
-      expect(find.text('Staff sign in'), findsOneWidget);
+      expect((await htmlPageState(tester))['view'], 'signin');
       expect(app.adapter.requests, isEmpty);
     });
 
@@ -266,11 +292,14 @@ void main() {
     ) async {
       final app = TestAdmin(FakeBackend(Persona.superAdmin));
       await app.pump(tester);
-      await signIn(tester, email: 'not-an-email', password: '');
-
-      expect(find.text('Enter your email address.'), findsOneWidget);
-      expect(find.text('Enter your password.'), findsOneWidget);
+      await signIn(tester, email: '', password: 'correct-horse-battery');
+      await signIn(tester, password: '');
       expect(app.adapter.requests, isEmpty);
+
+      // The page itself explains what is missing.
+      final page = File('assets/images/admin_welcome.html').readAsStringSync();
+      expect(page, contains("showErr('Enter a valid email address.')"));
+      expect(page, contains("showErr('Enter your password.')"));
     });
 
     testWidgets('a Super Admin signs in, the permissions are loaded and the '
@@ -304,17 +333,14 @@ void main() {
       }
     });
 
-    testWidgets('a wrong password is explained and the password field is '
-        'emptied', (tester) async {
+    testWidgets('a wrong password is explained', (tester) async {
       final app = TestAdmin(FakeBackend(Persona.superAdmin));
       await app.pump(tester);
       await signIn(tester, password: 'wrong-password');
 
-      expect(find.text('The email or password is incorrect.'), findsOneWidget);
-      expect(
-        tester.widget<TextField>(field('Password')).controller!.text,
-        isEmpty,
-      );
+      final page = await htmlPageState(tester);
+      expect(page['view'], 'signin');
+      expect(page['error'], 'The email or password is incorrect.');
       expect(locationOf(tester), AdminRoutes.signIn);
       expect(app.dependencies.sessionManager.state, isNot(isA<AuthSignedIn>()));
     });
@@ -344,8 +370,9 @@ void main() {
         final app = TestAdmin(backend);
         await app.pump(tester);
         await signIn(tester);
-        expect(find.textContaining(message), findsOneWidget);
-        expect(find.textContaining('stack trace'), findsNothing);
+        final page = await htmlPageState(tester);
+        expect(page['error'], contains(message));
+        expect('$page', isNot(contains('stack trace')));
       });
     }
 
@@ -356,7 +383,10 @@ void main() {
       final app = TestAdmin(backend);
       await app.pump(tester);
       await signIn(tester);
-      expect(find.text('Check your connection and try again.'), findsOneWidget);
+      expect(
+        (await htmlPageState(tester))['error'],
+        'Check your connection and try again.',
+      );
 
       backend.isOnline = true;
       await signIn(tester);
@@ -369,7 +399,7 @@ void main() {
       final app = TestAdmin(seeded(Persona.superAdmin)..requireMfa = true);
       await app.pump(tester);
       await signIn(tester);
-      expect(find.text('Two-step verification'), findsOneWidget);
+      expect((await htmlPageState(tester))['view'], 'mfa');
       expect(find.byType(AdminShell), findsNothing);
       return app;
     }
@@ -378,9 +408,7 @@ void main() {
       tester,
     ) async {
       final app = await toSecondStep(tester);
-      await tester.enterText(field('Verification code'), '123456');
-      await tapOn(tester, find.widgetWithText(AbraButton, 'Verify'));
-      await settle(tester);
+      await sendCode(tester, '123456');
 
       expect(
         app.requestsTo('auth/mfa/verify').single.body,
@@ -396,28 +424,19 @@ void main() {
       tester,
     ) async {
       await toSecondStep(tester);
-      await tester.enterText(field('Verification code'), '000000');
-      await tapOn(tester, find.widgetWithText(AbraButton, 'Verify'));
-      await settle(tester);
-      expect(
-        find.text('That code is incorrect or has expired.'),
-        findsOneWidget,
-      );
+      await sendCode(tester, '000000');
+      final page = await htmlPageState(tester);
+      expect(page['view'], 'mfa');
+      expect(page['error'], 'That code is incorrect or has expired.');
       expect(find.byType(AdminShell), findsNothing);
 
-      await tester.enterText(field('Verification code'), '123456');
-      await tapOn(tester, find.widgetWithText(AbraButton, 'Verify'));
-      await settle(tester);
+      await sendCode(tester, '123456');
       expect(find.byType(AdminShell), findsOneWidget);
     });
 
     testWidgets('a recovery code works instead of the app', (tester) async {
       final app = await toSecondStep(tester);
-      await tapOn(tester, find.text('Use a recovery code'));
-      await tester.pump();
-      await tester.enterText(field('Recovery code'), 'RECOVERY-1');
-      await tapOn(tester, find.widgetWithText(AbraButton, 'Verify'));
-      await settle(tester);
+      await sendCode(tester, 'RECOVERY-1', isRecovery: true);
       expect(
         app.requestsTo('auth/mfa/verify').single.body,
         allOf(
@@ -431,9 +450,11 @@ void main() {
 
     testWidgets('going back returns to the password step', (tester) async {
       await toSecondStep(tester);
-      await tapOn(tester, find.text('Back to sign in'));
-      await tester.pump();
-      expect(find.text('Staff sign in'), findsOneWidget);
+      await htmlSend(tester, <String, dynamic>{
+        'type': 'abra_welcome',
+        'action': 'mfa_back',
+      });
+      expect((await htmlPageState(tester))['view'], 'signin');
     });
 
     testWidgets('an account that must still set up two-step verification is '
@@ -478,7 +499,7 @@ void main() {
 
         await tapOn(tester, find.widgetWithText(AbraButton, 'Sign out'));
         await settle(tester);
-        expect(locationOf(tester), AdminRoutes.signIn);
+        expect(locationOf(tester), AdminRoutes.welcome);
         expect(
           await app.secureStore.read(AuthTokenStore.accessTokenKey),
           isNull,
@@ -506,8 +527,8 @@ void main() {
 
       expect(locationOf(tester), AdminRoutes.signIn);
       expect(
-        find.text('Your session has ended. Please sign in again.'),
-        findsOneWidget,
+        (await htmlPageState(tester))['notice'],
+        'Your session has ended. Please sign in again.',
       );
       expect(
         containerOf(tester).read(accessProvider).permissions.isEmpty,
@@ -527,10 +548,10 @@ void main() {
       await settle(tester);
 
       expect(app.requestsTo('auth/logout'), hasLength(1));
-      expect(locationOf(tester), AdminRoutes.signIn);
+      expect(locationOf(tester), AdminRoutes.welcome);
       expect(app.dependencies.permissions.current.isEmpty, isTrue);
       await open(tester, AdminRoutes.buses);
-      expect(locationOf(tester), AdminRoutes.signIn);
+      expect(locationOf(tester), AdminRoutes.welcome);
     });
 
     testWidgets('permissions that cannot be loaded show nothing, and a retry '
@@ -868,6 +889,7 @@ void main() {
       for (final link in <(String, String?, String)>[
         ('/reviews/$id', null, '/reviews/$id'),
         ('/sos/$id', null, '/sos/$id'),
+        ('/sos/SOS-2026-1912', null, '/sos/SOS-2026-1912'),
         ('/operators/$id', 'payout', '/operators/$id?tab=payout'),
       ]) {
         final signIn = AdminRouteGuard.redirect(
@@ -884,6 +906,15 @@ void main() {
           link.$3,
         );
       }
+      // An alert number is a page of the SOS section only.
+      expect(
+        AdminRouteGuard.redirect(
+          access: access,
+          path: AdminRoutes.splash,
+          from: '/reviews/SOS-2026-1912',
+        ),
+        AdminRoutes.dashboard,
+      );
       // A made-up address is still not remembered.
       expect(
         AdminRouteGuard.redirect(
@@ -1896,6 +1927,29 @@ void main() {
       await settle(tester);
       expect(find.text('Draft'), findsNothing);
       expect(find.text('Scheduled'), findsNWidgets(2));
+    });
+
+    testWidgets('a trip without a captain says so, also before publishing', (
+      tester,
+    ) async {
+      final app = await openTrips(tester);
+      final trip = app.backend.of('trips').first;
+      trip['driverName'] = null;
+      await tapOn(tester, find.byTooltip('View').first);
+      await settle(tester);
+      expect(find.textContaining('has no captain yet'), findsOneWidget);
+      await tapOn(tester, find.widgetWithText(AbraButton, 'Publish'));
+      await settle(tester);
+      expect(find.textContaining('has no captain yet'), findsNWidgets(2));
+      await tapOn(tester, find.text('Cancel'));
+      await settle(tester);
+      await tapOn(tester, find.text('Close'));
+      await settle(tester);
+
+      trip['driverName'] = 'Ravi Kumar';
+      await tapOn(tester, find.byTooltip('View').first);
+      await settle(tester);
+      expect(find.textContaining('has no captain yet'), findsNothing);
     });
 
     testWidgets('when the backend refuses to publish, its reason is shown and '

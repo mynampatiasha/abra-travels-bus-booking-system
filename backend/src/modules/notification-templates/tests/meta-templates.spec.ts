@@ -12,6 +12,7 @@ const META_NAMES = [
   'trip_started',
   'sos_safety_team',
   'support_received',
+  'booking_cancelled_operator',
   'booking_confirmed',
   'booking_cancelled',
   'refund_processed',
@@ -51,6 +52,7 @@ describe('the WhatsApp templates created in Meta', () => {
       support_received: 3,
       booking_confirmed: 7,
       booking_cancelled: 5,
+      booking_cancelled_operator: 5,
       refund_processed: 4,
       payment_failed: 5,
       bus_delayed: 6,
@@ -101,6 +103,21 @@ describe('the WhatsApp templates created in Meta', () => {
     ]);
     expect(filled.whatsAppButtonParameter).toBeUndefined();
     expect(metaTemplateBody(filled.text)).not.toContain('{{7}}');
+  });
+
+  it('sends an approved template in place of a new one only when the variables are the same', () => {
+    for (const template of CUSTOMER_MESSAGE_TEMPLATES) {
+      if (!('whatsAppUntilApproved' in template)) continue;
+      expect(META_TEMPLATE_PARAMETERS[template.key]).toEqual(
+        META_TEMPLATE_PARAMETERS[template.whatsAppUntilApproved],
+      );
+    }
+  });
+
+  it('keeps the approved WhatsApp words of refund_processed; the email says 5 to 7 working days', () => {
+    const filled = fillCustomerMessage('refund_processed', { amountText: 'Rs 1' });
+    expect(filled.text).toContain('1–3 working days');
+    expect(filled.emailText).toContain('5 to 7 working days');
   });
 
   it('marks the two templates with a ticket PDF header', () => {

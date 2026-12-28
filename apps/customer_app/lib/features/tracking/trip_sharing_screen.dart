@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_localization/shared_localization.dart';
@@ -325,7 +327,8 @@ class _TripSharingScreenState extends ConsumerState<TripSharingScreen> {
                   _LinkCard(
                     state: state,
                     onCopy: () => _copy(state),
-                    onOpen: () => _open(Uri.parse('https://${state.url}')),
+                    // own=1: the customer looking is not the family opening it
+                    onOpen: () => _open(Uri.parse('https://${state.url}?own=1')),
                     onWhatsapp: () => AbraShare.whatsApp(
                       context,
                       message: _message(l10n, state),
@@ -562,9 +565,11 @@ class _PeopleCard extends StatelessWidget {
                               : l10n.text(
                                   CustomerStrings.sharePersonViewed,
                                   <String, Object?>{
-                                    'minutes': now
-                                        .difference(person.viewedAt!)
-                                        .inMinutes,
+                                    // A phone clock that runs behind must not say "-1 min"
+                                    'minutes': math.max(
+                                      0,
+                                      now.difference(person.viewedAt!).inMinutes,
+                                    ),
                                   },
                                 ),
                           style: textTheme.bodySmall,

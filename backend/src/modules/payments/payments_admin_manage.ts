@@ -4,11 +4,12 @@ import { z } from 'zod';
 import { CurrentActor } from '../../common/decorators/current-actor.decorator';
 import { type PaginatedResult } from '../../common/interceptors/response-envelope.interceptor';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
-import { activeFlag, dateRangeShape, pagingShape } from '../../common/pipes/list-query';
+import { activeFlag, dateRangeShape, objectIdString, pagingShape } from '../../common/pipes/list-query';
 import { createZodDto } from '../../common/pipes/zod-dto.factory';
 import { exportController } from '../catalogue-shared/catalogue_export_manage';
 import { type ExportKind, readable } from '../catalogue-shared/catalogue_export_manage.service';
 import { RequirePermission } from '../rbac/decorators/require-permission.decorator';
+import { dashboardCardShape } from '../reports/dashboard_scope';
 import { type AdminPaymentDetail, type AdminPaymentRow, PaymentsAdminService } from './payments_admin_manage.service';
 import { PAYMENT_STATUSES } from './payments_customer.service';
 
@@ -17,6 +18,9 @@ export class PaymentListQueryDto extends createZodDto(
     search: z.string().trim().max(100).optional(),
     status: z.enum(PAYMENT_STATUSES).optional(),
     refundDue: activeFlag,
+    /** Read with dashboardCard only: the payments the dashboard counted. */
+    operatorId: objectIdString.optional(),
+    ...dashboardCardShape,
     ...dateRangeShape,
     ...pagingShape,
   }),

@@ -180,7 +180,11 @@ export interface SettlementLineView {
   pnr: string;
   route: string;
   paymentsPaise: number;
+  /** The operator's gross: the seat fare less the operator's share of a coupon. */
   farePaise: number;
+  /** For reading only: farePaise = seatFarePaise - couponSharePaise. */
+  seatFarePaise: number;
+  couponSharePaise: number;
   commissionPaise: number;
   refundPaise: number;
   operatorGetsPaise: number;
@@ -768,7 +772,8 @@ export class SettlementsCoreService {
     return new PaginatedResult(rows.map(rowViewOf), query.page, query.pageSize, total);
   }
 
-  async summary(): Promise<{
+  /** The number cards: of every operator, or of the one chosen on the page. */
+  async summary(operatorId?: string): Promise<{
     stillToPay: { count: number; paise: number };
     paidThisCycle: { count: number; paise: number };
     waitingForApproval: { count: number; paise: number };
@@ -776,9 +781,10 @@ export class SettlementsCoreService {
   }> {
     const rules = await this.rules();
     const since = new Date(Date.now() - rules.cycleDays * 86_400_000);
+    const ofOperator = operatorId ? { operatorId: new Types.ObjectId(operatorId) } : {};
     const sum = async (filter: Record<string, unknown>) => {
       const [r] = await this.settlements.aggregate<{ count: number; paise: number }>([
-        { $match: filter },
+        { $match: { ...filter, ...ofOperator } },
         { $group: { _id: null, count: { $sum: 1 }, paise: { $sum: '$netPaise' } } },
       ]);
       return { count: r?.count ?? 0, paise: r?.paise ?? 0 };
@@ -819,9 +825,20 @@ export class SettlementsCoreService {
         : Promise.resolve([] as Array<{ _id: Types.ObjectId; originalName: string }>),
     ]);
     const holdBy = row.hold ? row.hold.by.toHexString() : '';
-    const platformRefunds = await this.platformRefundsOf(
-      lines.filter((l) => l.kind === 'BOOKING').map((l) => l.bookingId),
+    const bookingIds = lines.filter((l) => l.kind === 'BOOKING').map((l) => l.bookingId);
+    const platformRefunds = await this.platformRefundsOf(bookingIds);
+    // The seat fare before any coupon. It only explains the stored gross; no amount is worked out again
+    const seatFareOf = new Map(
+      (bookingIds.length
+        ? await this.connection
+            .collection<BookingDoc>('bookings')
+            .find({ _id: { $in: bookingIds } }, { projection: { baseFarePaise: 1 } })
+            .toArray()
+        : []
+      ).map((b) => [b._id.toHexString(), b.baseFarePaise]),
     );
+    const seatFare = (l: LineDoc): number =>
+      l.kind === 'BOOKING' ? Math.max(l.grossPaise, seatFareOf.get(l.bookingId.toHexString()) ?? 0) : 0;
     return {
       ...rowViewOf(row),
       commissionGrossPaise: row.commissionGrossPaise,
@@ -859,6 +876,8 @@ export class SettlementsCoreService {
         route: l.routeText,
         paymentsPaise: l.paymentsPaise,
         farePaise: l.kind === 'BOOKING' ? l.grossPaise : 0,
+        seatFarePaise: seatFare(l),
+        couponSharePaise: l.kind === 'BOOKING' ? seatFare(l) - l.grossPaise : 0,
         commissionPaise: l.commissionPaise,
         refundPaise: l.refundPaise,
         operatorGetsPaise: l.operatorGetsPaise,

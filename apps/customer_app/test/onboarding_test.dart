@@ -55,7 +55,7 @@ void main() {
     });
 
     testWidgets('"Sign in" on the page leads to the language step, then '
-        'the sign-in screen; the welcome is not shown again', (tester) async {
+        'Home; the welcome is not shown again', (tester) async {
       final app = TestApp(isFirstLaunch: true);
       await app.pump(tester);
       await welcomeSignIn(tester);
@@ -64,7 +64,8 @@ void main() {
       expect(find.byType(LanguageScreen), findsOneWidget);
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
-      expect(locationOf(tester), AppRoutes.login);
+      // Customers sign in later, only when they want to.
+      expect(locationOf(tester), AppRoutes.home);
       expect(app.preferences.getBool(WelcomeSeen.preferenceKey), isTrue);
 
       // The next start of the app does not show the welcome again.

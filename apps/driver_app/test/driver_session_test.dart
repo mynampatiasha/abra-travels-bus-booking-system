@@ -291,7 +291,8 @@ void main() {
       await tester.pump();
       await tester.pump();
       // No reload, no reopening: the list and the badge already show it
-      expect(find.text('New trip assigned'), findsOneWidget);
+      // (once in the list and once as the pop-up at the top)
+      expect(find.text('New trip assigned'), findsNWidgets(2));
       expect(find.text('1'), findsWidgets);
 
       // On another tab the badge follows too

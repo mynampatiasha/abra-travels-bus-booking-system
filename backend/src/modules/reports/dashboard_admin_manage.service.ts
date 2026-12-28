@@ -9,14 +9,28 @@ import { type AuditAction } from '../audit-logs/schemas/audit-log.schema';
 import {
   changePercent,
   csvOf,
+  type DashboardDateRange,
   type DateRange,
+  inrText,
   rangeOf,
   type RangeKey,
+  resolveDashboardRange,
   rupees,
 } from './report_ranges';
 import { formatIndiaYmdHm } from '../../common/format/india-time';
 import { isTripOver } from '../trips/trip_over';
+import { STALE_AFTER_SECONDS } from '../live-tracking/route_progress';
 import { bucketLabel, bucketOf, bucketTotals, refundedStages, statusRows } from './booking_buckets';
+import {
+  bookingScope,
+  type DashboardScope,
+  forgottenTrips,
+  fullyCancelledExpr,
+  paymentScope,
+  ratingScope,
+  refundScope,
+  tripScope,
+} from './dashboard_scope';
 
 /**
  * Admin dashboard and reports (master plan Appendix D.1 and D.32). Read-only: every number is
@@ -62,7 +76,10 @@ export const REPORT_TYPES = [
 export type ReportType = (typeof REPORT_TYPES)[number];
 
 const TZ = 'Asia/Kolkata';
+/** Rows a report shows on screen. */
 const MAX_ROWS = 500;
+/** Rows a report file may hold. */
+const MAX_FILE_ROWS = 20_000;
 
 export interface NumberCard {
   key: string;
@@ -84,9 +101,30 @@ export interface AttentionItem {
   goTo: string;
 }
 
+export interface DashboardQuery {
+  range?: RangeKey;
+  from?: string;
+  to?: string;
+  operatorId?: string;
+  routeId?: string;
+  busType?: string;
+}
+
+export interface DashboardFilterOptions {
+  operators: Array<{ id: string; name: string }>;
+  routes: Array<{ id: string; name: string }>;
+  busTypes: Array<{ key: string; name: string }>;
+}
+
 export interface DashboardView {
-  range: RangeKey;
+  range: string;
   from: string;
+  to: string;
+  fromDay: string;
+  toDay: string;
+  dayCount: number;
+  granularity: 'day' | 'month';
+  filterOptions: DashboardFilterOptions;
   cards: NumberCard[];
   attention: AttentionItem[];
   bookingsByDay: Array<{
@@ -117,11 +155,22 @@ export interface DashboardView {
   }>;
 }
 
+/** What a report covers: the days (or a 7/30/90 day range) and the dashboard's filters. */
+export interface ReportScope extends DashboardScope {
+  range?: RangeKey | undefined;
+}
+
 export interface ReportView {
   type: ReportType;
-  range: RangeKey;
+  /** '7d', '30d', '90d', or 'custom' for the days `fromDay` to `toDay`. */
+  range: string;
+  /** First and last India day of the report, YYYY-MM-DD. */
+  fromDay: string;
+  toDay: string;
   columns: string[];
   rows: Array<Record<string, string | number | null>>;
+  /** Rows there are; more than `rows` when the screen shows only the newest {@link MAX_ROWS}. */
+  totalRows: number;
   /** Only for the sales report: gross sales by India day. */
   byDay?: DashboardView['bookingsByDay'];
   totals: Record<string, number>;
@@ -290,7 +339,11 @@ export class DashboardAdminManageService {
     };
   }
 
-  private async salesByDay(range: DateRange): Promise<DashboardView['bookingsByDay']> {
+  private async salesBySeries(
+    range: DashboardDateRange,
+    bookingExtra: Filter = {},
+  ): Promise<DashboardView['bookingsByDay']> {
+    const format = range.granularity === 'month' ? '%Y-%m' : '%Y-%m-%d';
     const rows = await this.col('bookings')
       .aggregate<{
         _id: string;
@@ -299,7 +352,52 @@ export class DashboardAdminManageService {
         refundedPaise: number;
         commissionPaise: number;
       }>([
-        { $match: soldIn(range) },
+        {
+          $match: {
+            status: { $in: [...SOLD_STATUSES] },
+            createdAt: { $gte: range.from, $lt: range.to },
+            ...bookingExtra,
+          },
+        },
+        ...commissionKeptStages(),
+        ...refundedStages(),
+        {
+          $group: {
+            _id: { $dateToString: { date: '$createdAt', format, timezone: TZ } },
+            bookings: { $sum: { $cond: [fullyCancelledExpr, 0, 1] } },
+            grossPaise: { $sum: '$amountPaise' },
+            refundedPaise: { $sum: '$refundedPaise' },
+            commissionPaise: { $sum: '$commissionKeptPaise' },
+          },
+        },
+      ])
+      .toArray();
+    const byBucket = new Map(rows.map((r) => [r._id, r]));
+    const keys = range.granularity === 'month' ? range.months : range.days;
+    return keys.map((bucket) => {
+      const grossPaise = byBucket.get(bucket)?.grossPaise ?? 0;
+      const refundedPaise = byBucket.get(bucket)?.refundedPaise ?? 0;
+      return {
+        day: bucket,
+        bookings: byBucket.get(bucket)?.bookings ?? 0,
+        grossPaise,
+        refundedPaise,
+        netPaise: Math.max(0, grossPaise - refundedPaise),
+        commissionPaise: byBucket.get(bucket)?.commissionPaise ?? 0,
+      };
+    });
+  }
+
+  private async salesByDay(range: DateRange, bookingExtra: Filter): Promise<DashboardView['bookingsByDay']> {
+    const rows = await this.col('bookings')
+      .aggregate<{
+        _id: string;
+        bookings: number;
+        grossPaise: number;
+        refundedPaise: number;
+        commissionPaise: number;
+      }>([
+        { $match: { ...soldIn(range), ...bookingExtra } },
         ...commissionKeptStages(),
         ...refundedStages(),
         {
@@ -329,7 +427,7 @@ export class DashboardAdminManageService {
   }
 
   /** Booked seats over total seats of the trips that left in the range, in whole percent. */
-  private async occupancy(from: Date, to: Date): Promise<number> {
+  private async occupancy(from: Date, to: Date, tripExtra: Filter = {}): Promise<number> {
     const [row] = await this.col('trips')
       .aggregate<{ booked: number; total: number }>([
         {
@@ -337,6 +435,7 @@ export class DashboardAdminManageService {
             departureAt: { $gte: from, $lt: to },
             status: { $ne: 'CANCELLED' },
             'seatCounts.total': { $gt: 0 },
+            ...tripExtra,
           },
         },
         {
@@ -351,48 +450,186 @@ export class DashboardAdminManageService {
     return row && row.total > 0 ? Math.round((row.booked / row.total) * 100) : 0;
   }
 
-  async dashboard(key: RangeKey, now = new Date()): Promise<DashboardView> {
-    const range = rangeOf(key, now);
+  private async activeOperatorCount(from: Date, to: Date, bookingExtra: Filter = {}): Promise<number> {
+    const rows = await this.col('bookings')
+      .aggregate<{ _id: unknown }>([
+        {
+          $match: {
+            status: { $in: [...SOLD_STATUSES] },
+            createdAt: { $gte: from, $lt: to },
+            ...bookingExtra,
+          },
+        },
+        { $group: { _id: '$operatorId' } },
+      ])
+      .toArray();
+    return rows.length;
+  }
+
+  private async tripCount(from: Date, to: Date, tripExtra: Filter = {}): Promise<number> {
+    return this.col('trips').countDocuments({
+      departureAt: { $gte: from, $lt: to },
+      status: { $ne: 'CANCELLED' },
+      ...tripExtra,
+    });
+  }
+
+  /**
+   * Buses on a running trip whose phone sent a position lately: the ones the Live tracking page
+   * shows as live (same rule and same time limit), and the operator dashboard too.
+   */
+  private async liveBusCount(tripExtra: Filter, now: Date): Promise<number> {
+    const recent = await this.col('live_tracking').distinct('tripId', {
+      recordedAt: { $gte: new Date(now.getTime() - STALE_AFTER_SECONDS * 1000) },
+    });
+    if (recent.length === 0) return 0;
+    const trips = await this.col('trips')
+      .find(
+        { ...tripExtra, _id: { $in: recent as Types.ObjectId[] }, status: { $in: [...RUNNING_TRIP_STATUSES] } },
+        { projection: { busId: 1 } },
+      )
+      .toArray();
+    return new Set(trips.map((t) => idOf(t.busId) || idOf(t._id))).size;
+  }
+
+  private async ratingSummary(
+    from: Date,
+    to: Date,
+    ratingExtra: Filter = {},
+  ): Promise<{ avg: number | null; count: number }> {
+    const [stat] = await this.col('booking_ratings')
+      .aggregate<{ avg: number; count: number }>([
+        { $match: { createdAt: { $gte: from, $lt: to }, ...ratingExtra } },
+        { $group: { _id: null, avg: { $avg: '$stars' }, count: { $sum: 1 } } },
+      ])
+      .toArray();
+    const avg = stat && stat.count > 0 ? Math.round(stat.avg * 10) / 10 : null;
+    return { avg, count: stat?.count ?? 0 };
+  }
+
+  private async loadFilterOptions(notDeleted: Filter): Promise<DashboardFilterOptions> {
+    const [ops, routes, busTypes] = await Promise.all([
+      this.col('operators')
+        .find(
+          { status: 'ACTIVE', ...notDeleted },
+          { projection: { displayName: 1, companyName: 1 } },
+        )
+        .toArray(),
+      this.col('routes')
+        .find(
+          { isDeleted: { $ne: true }, ...notDeleted },
+          { projection: { name: 1, from: 1, to: 1 } },
+        )
+        .toArray(),
+      this.col('bus_types')
+        .find(
+          { isActive: { $ne: false }, ...notDeleted },
+          { projection: { key: 1, name: 1 } },
+        )
+        .toArray(),
+    ]);
+
+    const operators = ops
+      .map((o) => ({
+        id: idOf(o._id),
+        name: String(o.displayName || o.companyName || '').trim(),
+      }))
+      .filter((o) => o.id && o.name)
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    const routeList = routes
+      .map((r) => ({
+        id: idOf(r._id),
+        name: String(r.name || (r.from && r.to ? `${r.from} → ${r.to}` : '')).trim(),
+      }))
+      .filter((r) => r.id && r.name)
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    const typeList = busTypes
+      .map((b) => ({
+        key: String(b.key || '').trim(),
+        name: String(b.name || b.key || '').trim(),
+      }))
+      .filter((b) => b.key && b.name)
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    return { operators, routes: routeList, busTypes: typeList };
+  }
+
+  async dashboard(queryInput: DashboardQuery | RangeKey = {}, now = new Date()): Promise<DashboardView> {
+    const query: DashboardQuery =
+      typeof queryInput === 'string' ? { range: queryInput } : queryInput;
+    const range = resolveDashboardRange(query, now);
     const notDeleted = { $or: [{ deletedAt: null }, { deletedAt: { $exists: false } }] };
-    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
     const in14Days = new Date(now.getTime() + 14 * 86_400_000);
+
+    const operatorObjId =
+      query.operatorId && Types.ObjectId.isValid(query.operatorId)
+        ? new Types.ObjectId(query.operatorId)
+        : undefined;
+    const scope: DashboardScope = {
+      operatorId: query.operatorId,
+      routeId: query.routeId,
+      busType: query.busType?.trim() || undefined,
+    };
+    const tripExtra = tripScope(scope);
+    const [bookingExtra, ratingExtra, refundExtra, paymentExtra] = await Promise.all([
+      bookingScope(this.connection, scope),
+      ratingScope(this.connection, scope),
+      refundScope(this.connection, scope),
+      paymentScope(this.connection, scope),
+    ]);
+
+    const currentSoldMatch: Filter = {
+      status: { $in: [...SOLD_STATUSES] },
+      createdAt: { $gte: range.from, $lt: range.to },
+      ...bookingExtra,
+    };
+    const previousSoldMatch: Filter = {
+      status: { $in: [...SOLD_STATUSES] },
+      createdAt: { $gte: range.previousFrom, $lt: range.previousTo },
+      ...bookingExtra,
+    };
 
     const [
       current,
       previous,
       activeOperators,
-      joinedThisMonth,
-      activeTrips,
+      previousOperators,
+      tripsCount,
+      previousTripsCount,
       liveBuses,
       refundsPending,
+      previousRefundsPending,
       occupancy,
       previousOccupancy,
-      ratingAgg,
+      ratingCur,
+      ratingPrev,
+      filterOptions,
     ] = await Promise.all([
-      this.salesTotals(soldIn(range)),
-      this.salesTotals(soldIn(range, range.previousFrom)),
-      this.col('operators').countDocuments({ status: 'ACTIVE', ...notDeleted }),
-      this.col('operators').countDocuments({
-        status: 'ACTIVE',
-        ...notDeleted,
-        createdAt: { $gte: monthStart },
+      this.salesTotals(currentSoldMatch),
+      this.salesTotals(previousSoldMatch),
+      this.activeOperatorCount(range.from, range.to, bookingExtra),
+      this.activeOperatorCount(range.previousFrom, range.previousTo, bookingExtra),
+      this.tripCount(range.from, range.to, tripExtra),
+      this.tripCount(range.previousFrom, range.previousTo, tripExtra),
+      this.liveBusCount(tripExtra, now),
+      this.col('refunds').countDocuments({
+        status: { $in: ['INITIATED', 'PROCESSING'] },
+        createdAt: { $gte: range.from, $lt: range.to },
+        ...refundExtra,
       }),
-      this.col('trips').countDocuments({ status: { $in: [...RUNNING_TRIP_STATUSES] } }),
-      this.col('live_tracking').countDocuments({
-        recordedAt: { $gte: new Date(now.getTime() - 5 * 60_000) },
+      this.col('refunds').countDocuments({
+        status: { $in: ['INITIATED', 'PROCESSING'] },
+        createdAt: { $gte: range.previousFrom, $lt: range.previousTo },
+        ...refundExtra,
       }),
-      this.col('refunds').countDocuments({ status: { $in: ['INITIATED', 'PROCESSING'] } }),
-      this.occupancy(range.from, range.to),
-      this.occupancy(range.previousFrom, range.from),
-      this.col('booking_ratings')
-        .aggregate<{ avg: number; count: number }>([
-          { $group: { _id: null, avg: { $avg: '$stars' }, count: { $sum: 1 } } },
-        ])
-        .toArray(),
+      this.occupancy(range.from, range.to, tripExtra),
+      this.occupancy(range.previousFrom, range.previousTo, tripExtra),
+      this.ratingSummary(range.from, range.to, ratingExtra),
+      this.ratingSummary(range.previousFrom, range.previousTo, ratingExtra),
+      this.loadFilterOptions(notDeleted),
     ]);
-    const ratingStat = ratingAgg[0];
-    const ratingAvg = ratingStat && ratingStat.count > 0 ? Math.round(ratingStat.avg * 10) / 10 : null;
-    const ratingCount = ratingStat?.count ?? 0;
 
     const cards: NumberCard[] = [
       {
@@ -413,7 +650,7 @@ export class DashboardAdminManageService {
         value: current.netPaise,
         unit: 'paise',
         changePercent: changePercent(current.netPaise, previous.netPaise),
-        note: `Customers paid Rs ${rupees(current.grossPaise)}, Rs ${rupees(current.refundedPaise)} refunded or being refunded`,
+        note: `Customers paid ${inrText(current.grossPaise)}, ${inrText(current.refundedPaise)} refunded or being refunded`,
         goTo: '/reports?type=sales',
       },
       {
@@ -430,17 +667,17 @@ export class DashboardAdminManageService {
         label: 'Active operators',
         value: activeOperators,
         unit: 'count',
-        changePercent: null,
-        note: `${joinedThisMonth} joined this month`,
+        changePercent: changePercent(activeOperators, previousOperators),
+        note: 'Operators with bookings in this period',
         goTo: '/operators',
       },
       {
         key: 'trips',
-        label: 'Active trips',
-        value: activeTrips,
+        label: 'Trips',
+        value: tripsCount,
         unit: 'count',
-        changePercent: null,
-        note: 'Boarding, on the way or delayed',
+        changePercent: changePercent(tripsCount, previousTripsCount),
+        note: 'Scheduled or completed trips in this period',
         goTo: '/trips',
       },
       {
@@ -449,7 +686,7 @@ export class DashboardAdminManageService {
         value: liveBuses,
         unit: 'count',
         changePercent: null,
-        note: 'Sent a position in the last 5 minutes',
+        note: 'Live right now (not affected by dates)',
         goTo: '/tracking',
       },
       {
@@ -457,7 +694,7 @@ export class DashboardAdminManageService {
         label: 'Refunds pending',
         value: refundsPending,
         unit: 'count',
-        changePercent: null,
+        changePercent: changePercent(refundsPending, previousRefundsPending),
         note: 'Waiting for approval or payment',
         goTo: '/refunds',
       },
@@ -466,25 +703,28 @@ export class DashboardAdminManageService {
         label: 'Average occupancy',
         value: occupancy,
         unit: 'percent',
-        changePercent: previousOccupancy === 0 ? null : occupancy - previousOccupancy,
+        changePercent: previousOccupancy === 0 ? null : changePercent(occupancy, previousOccupancy),
         note: 'Booked seats of trips that left',
         goTo: '/reports?type=occupancy',
       },
       {
         key: 'rating',
         label: 'Customer rating',
-        value: ratingAvg,
+        value: ratingCur.avg,
         unit: 'rating',
-        changePercent: null,
+        changePercent:
+          ratingCur.avg != null && ratingPrev.avg != null
+            ? changePercent(ratingCur.avg, ratingPrev.avg)
+            : null,
         note:
-          ratingAvg != null
-            ? `${ratingAvg} / 5 from ${ratingCount} ${ratingCount === 1 ? 'review' : 'reviews'}`
-            : 'No customer reviews yet',
+          ratingCur.avg != null
+            ? `${ratingCur.avg} / 5 from ${ratingCur.count} ${ratingCur.count === 1 ? 'review' : 'reviews'}`
+            : 'No customer reviews in this period',
         goTo: '/ratings',
       },
     ];
 
-    const [kyc, sos, failedPayments, settlementsToApprove, expiringPapers, placeRequests] =
+    const [kyc, sos, failedPayments, settlementsToApprove, expiringPapers, placeRequests, forgotten] =
       await Promise.all([
         this.col('onboarding_submissions').countDocuments({ status: 'PENDING' }),
         this.col('sos_alerts').countDocuments({
@@ -493,13 +733,19 @@ export class DashboardAdminManageService {
         this.col('payments').countDocuments({
           status: 'FAILED',
           createdAt: { $gte: range.from, $lt: range.to },
+          ...paymentExtra,
         }),
-        this.col('settlements').countDocuments({ status: 'DRAFT' }),
+        this.col('settlements').countDocuments({
+          status: 'DRAFT',
+          ...(operatorObjId ? { operatorId: operatorObjId } : {}),
+        }),
         this.col('bus_documents').countDocuments({
           validTill: { $gte: now, $lt: in14Days },
-          ...notDeleted,
+          isDeleted: { $ne: true },
+          ...(operatorObjId ? { operatorId: operatorObjId } : {}),
         }),
         this.col('place_requests').countDocuments({ status: 'PENDING' }),
+        this.col('trips').countDocuments({ ...tripExtra, ...forgottenTrips(now) }),
       ]);
     const attention: AttentionItem[] = [
       { key: 'kyc', title: 'KYC waiting for review', count: kyc, goTo: '/reviews' },
@@ -518,15 +764,31 @@ export class DashboardAdminManageService {
         goTo: '/buses',
       },
       { key: 'places', title: 'Place requests', count: placeRequests, goTo: '/places' },
+      {
+        key: 'forgotten',
+        title: 'Old trips never started or ended',
+        count: forgotten,
+        goTo: '/trips',
+      },
     ];
 
     const [bookingsByDay, statusTotals, routeRows, operatorRows, activity] = await Promise.all([
-      this.salesByDay(range),
-      bucketTotals(this.connection, { createdAt: { $gte: range.from, $lt: range.to } }, now),
-      this.byRoute(range, 5),
-      this.byOperator(range, 5),
+      this.salesBySeries(range, bookingExtra),
+      bucketTotals(
+        this.connection,
+        { createdAt: { $gte: range.from, $lt: range.to }, ...bookingExtra },
+        now,
+      ),
+      this.byRouteMatch(currentSoldMatch, 5),
+      this.byOperatorMatch(currentSoldMatch, 5),
       this.col('audit_logs')
-        .find({}, { projection: { at: 1, action: 1, actor: 1, entityType: 1 } })
+        .find(
+          {
+            at: { $gte: range.from, $lt: range.to },
+            ...(operatorObjId ? { operatorId: operatorObjId } : {}),
+          },
+          { projection: { at: 1, action: 1, actor: 1, entityType: 1 } },
+        )
         .sort({ at: -1 })
         .limit(8)
         .toArray(),
@@ -543,8 +805,14 @@ export class DashboardAdminManageService {
     const personName = new Map(people.map((p) => [idOf(p._id), String(p.name || p.email || '')]));
 
     return {
-      range: key,
+      range: range.key,
       from: range.from.toISOString(),
+      to: range.to.toISOString(),
+      fromDay: range.fromDay,
+      toDay: range.toDay,
+      dayCount: range.dayCount,
+      granularity: range.granularity,
+      filterOptions,
       cards,
       attention,
       bookingsByDay,
@@ -572,7 +840,7 @@ export class DashboardAdminManageService {
     };
   }
 
-  private byRoute(range: DateRange, limit = MAX_ROWS) {
+  private byRouteMatch(match: Filter, limit = MAX_ROWS) {
     return this.col('bookings')
       .aggregate<{
         _id: string;
@@ -582,7 +850,7 @@ export class DashboardAdminManageService {
         commissionPaise: number;
         seatsBooked: number;
       }>([
-        { $match: soldIn(range) },
+        { $match: match },
         ...commissionKeptStages(),
         ...refundedStages(),
         {
@@ -597,7 +865,8 @@ export class DashboardAdminManageService {
         {
           $group: {
             _id: { $ifNull: [{ $first: '$trip.route' }, ''] },
-            bookings: { $sum: 1 },
+            // like the Bookings card: a booking cancelled in full is not counted
+            bookings: { $sum: { $cond: [fullyCancelledExpr, 0, 1] } },
             grossPaise: { $sum: '$amountPaise' },
             refundedPaise: { $sum: '$refundedPaise' },
             commissionPaise: { $sum: '$commissionKeptPaise' },
@@ -610,7 +879,7 @@ export class DashboardAdminManageService {
       .toArray();
   }
 
-  private byOperator(range: DateRange, limit = MAX_ROWS) {
+  private byOperatorMatch(match: Filter, limit = MAX_ROWS) {
     return this.col('bookings')
       .aggregate<{
         _id: unknown;
@@ -620,13 +889,13 @@ export class DashboardAdminManageService {
         commissionPaise: number;
         cancelled: number;
       }>([
-        { $match: soldIn(range) },
+        { $match: match },
         ...commissionKeptStages(),
         ...refundedStages(),
         {
           $group: {
             _id: '$operatorId',
-            bookings: { $sum: 1 },
+            bookings: { $sum: { $cond: [fullyCancelledExpr, 0, 1] } },
             grossPaise: { $sum: '$amountPaise' },
             refundedPaise: { $sum: '$refundedPaise' },
             commissionPaise: { $sum: '$commissionKeptPaise' },
@@ -654,12 +923,15 @@ export class DashboardAdminManageService {
   }
 
   /** Bookings of the range with their trip and operator, newest first (the sales rows). */
-  private async bookingRows(match: Filter): Promise<Array<Record<string, string | number | null>>> {
+  private async bookingRows(
+    match: Filter,
+    limit = MAX_ROWS,
+  ): Promise<Array<Record<string, string | number | null>>> {
     const rows = await this.col('bookings')
       .aggregate([
         { $match: match },
         { $sort: { createdAt: -1, _id: -1 } },
-        { $limit: MAX_ROWS },
+        { $limit: limit },
         ...commissionKeptStages(),
         ...refundedStages(),
         {
@@ -734,22 +1006,62 @@ export class DashboardAdminManageService {
     );
   }
 
+  /** The days of a report: whole India days when given, else the last 7, 30 or 90 days. */
+  private reportRange(scope: ReportScope, now: Date): { range: DateRange; days: DashboardDateRange } {
+    const key = scope.range ?? '30d';
+    if (scope.from && scope.to) {
+      const days = resolveDashboardRange({ from: scope.from, to: scope.to }, now);
+      return { days, range: { ...days, key } };
+    }
+    return { range: rangeOf(key, now), days: resolveDashboardRange({ range: key }, now) };
+  }
+
+  /**
+   * One report. With `from` and `to` (and the dashboard's filters) its totals are the numbers of
+   * the dashboard cards. `forFile` gives every row, the screen gets the newest {@link MAX_ROWS};
+   * the totals always cover every row.
+   */
   async report(
     type: ReportType,
-    key: RangeKey,
+    query: ReportScope | RangeKey,
     search?: string,
     now = new Date(),
+    forFile = false,
   ): Promise<ReportView> {
-    const range = rangeOf(key, now);
+    const scope: ReportScope = typeof query === 'string' ? { range: query } : query;
+    const custom = !!(scope.from && scope.to);
+    const { range, days } = this.reportRange(scope, now);
+    const q = search?.trim();
+    // A search looks through every row, not only the ones on screen
+    const readLimit = forFile || q ? MAX_FILE_ROWS : MAX_ROWS;
+    const bookingExtra = await bookingScope(this.connection, scope);
+    const sold = { ...soldIn(range), ...bookingExtra };
+    const view = (
+      columns: string[],
+      found: Array<Record<string, string | number | null>>,
+      totals: Record<string, number>,
+      totalRows: number,
+      byDay?: DashboardView['bookingsByDay'],
+    ): ReportView => ({
+      type,
+      range: custom ? 'custom' : range.key,
+      fromDay: days.fromDay,
+      toDay: days.toDay,
+      columns,
+      rows: forFile ? found : found.slice(0, MAX_ROWS),
+      totalRows: Math.max(totalRows, found.length),
+      ...(byDay ? { byDay } : {}),
+      totals,
+    });
     switch (type) {
       case 'sales': {
-        const rows = this.searchFilter(await this.bookingRows(soldIn(range)), search);
-        const byDay = await this.salesByDay(range);
-        const totals = await this.salesTotals(soldIn(range));
-        return {
-          type,
-          range: key,
-          columns: [
+        const rows = this.searchFilter(await this.bookingRows(sold, readLimit), search);
+        const [byDay, totals] = await Promise.all([
+          custom ? this.salesBySeries(days, bookingExtra) : this.salesByDay(range, bookingExtra),
+          this.salesTotals(sold),
+        ]);
+        return view(
+          [
             'PNR',
             'Passenger',
             'Route',
@@ -762,13 +1074,14 @@ export class DashboardAdminManageService {
             'Booked at',
           ],
           rows,
+          { ...totals },
+          q ? rows.length : totals.bookings + totals.cancelled,
           byDay,
-          totals: { ...totals },
-        };
+        );
       }
       case 'operators':
       case 'commission': {
-        const grouped = await this.byOperator(range);
+        const grouped = await this.byOperatorMatch(sold, MAX_FILE_ROWS);
         const names = await this.operatorNames(grouped.map((r) => r._id));
         const rows = this.searchFilter(
           grouped.map((r) => ({
@@ -782,24 +1095,21 @@ export class DashboardAdminManageService {
           })),
           search,
         );
-        const columns =
+        return view(
           type === 'operators'
             ? ['Operator', 'Bookings', 'Sales after refunds', 'Cancelled']
-            : ['Operator', 'Bookings', 'Commission earned'];
-        return {
-          type,
-          range: key,
-          columns,
+            : ['Operator', 'Bookings', 'Commission earned'],
           rows,
-          totals: {
+          {
             bookings: sum(rows, 'bookings'),
             salesPaise: sum(rows, 'salesPaise'),
             commissionPaise: sum(rows, 'commissionPaise'),
           },
-        };
+          rows.length,
+        );
       }
       case 'routes': {
-        const grouped = await this.byRoute(range);
+        const grouped = await this.byRouteMatch(sold, MAX_FILE_ROWS);
         const seats = await this.col('trips')
           .aggregate<{ _id: string; booked: number; total: number }>([
             {
@@ -807,6 +1117,7 @@ export class DashboardAdminManageService {
                 departureAt: { $gte: range.from, $lt: range.to },
                 status: { $ne: 'CANCELLED' },
                 'seatCounts.total': { $gt: 0 },
+                ...tripScope(scope),
               },
             },
             {
@@ -831,43 +1142,49 @@ export class DashboardAdminManageService {
           })),
           search,
         );
-        return {
-          type,
-          range: key,
-          columns: ['Route', 'Bookings', 'Sales after refunds', 'Occupancy'],
+        return view(
+          ['Route', 'Bookings', 'Sales after refunds', 'Occupancy'],
           rows,
-          totals: { bookings: sum(rows, 'bookings'), salesPaise: sum(rows, 'salesPaise') },
-        };
+          { bookings: sum(rows, 'bookings'), salesPaise: sum(rows, 'salesPaise') },
+          rows.length,
+        );
       }
       case 'cancellations': {
-        const rows = this.searchFilter(
-          await this.bookingRows({
-            status: { $in: [...CANCELLED_STATUSES] },
-            $or: [
-              { cancelledAt: { $gte: range.from, $lt: range.to } },
-              { 'passengers.cancelledAt': { $gte: range.from, $lt: range.to } },
-            ],
-          }),
-          search,
-        );
-        return {
-          type,
-          range: key,
-          columns: ['PNR', 'Route', 'Operator', 'Paid', 'Refunded', 'Status', 'Booked at'],
-          rows,
-          totals: {
-            bookings: rows.length,
-            amountPaise: sum(rows, 'amountPaise'),
-            refundedPaise: sum(rows, 'refundedPaise'),
-          },
+        const match = {
+          status: { $in: [...CANCELLED_STATUSES] },
+          $or: [
+            { cancelledAt: { $gte: range.from, $lt: range.to } },
+            { 'passengers.cancelledAt': { $gte: range.from, $lt: range.to } },
+          ],
+          ...bookingExtra,
         };
+        const rows = this.searchFilter(await this.bookingRows(match, readLimit), search);
+        const all = q ? null : await this.salesTotals(match);
+        return view(
+          ['PNR', 'Route', 'Operator', 'Paid', 'Refunded', 'Status', 'Booked at'],
+          rows,
+          {
+            bookings: all ? all.bookings + all.cancelled : rows.length,
+            amountPaise: all?.grossPaise ?? sum(rows, 'amountPaise'),
+            refundedPaise: all?.refundedPaise ?? sum(rows, 'refundedPaise'),
+          },
+          all ? all.bookings + all.cancelled : rows.length,
+        );
       }
       case 'refunds': {
-        const refunds = await this.col('refunds')
-          .find({ createdAt: { $gte: range.from, $lt: range.to } })
-          .sort({ createdAt: -1 })
-          .limit(MAX_ROWS)
-          .toArray();
+        const match = {
+          createdAt: { $gte: range.from, $lt: range.to },
+          ...(await refundScope(this.connection, scope)),
+        };
+        const [refunds, [all]] = await Promise.all([
+          this.col('refunds').find(match).sort({ createdAt: -1 }).limit(readLimit).toArray(),
+          this.col('refunds')
+            .aggregate<{ refunds: number; amountPaise: number }>([
+              { $match: match },
+              { $group: { _id: null, refunds: { $sum: 1 }, amountPaise: { $sum: '$amountPaise' } } },
+            ])
+            .toArray(),
+        ]);
         const names = await this.operatorNames(refunds.map((r): unknown => r.operatorId));
         const rows = this.searchFilter(
           refunds.map((r) => ({
@@ -887,27 +1204,40 @@ export class DashboardAdminManageService {
           })),
           search,
         );
-        return {
-          type,
-          range: key,
-          columns: ['Refund', 'PNR', 'Amount', 'Paid by', 'Status'],
-          rows,
-          totals: { refunds: rows.length, amountPaise: sum(rows, 'amountPaise') },
-        };
+        const totals = q
+          ? { refunds: rows.length, amountPaise: sum(rows, 'amountPaise') }
+          : { refunds: all?.refunds ?? 0, amountPaise: all?.amountPaise ?? 0 };
+        return view(['Refund', 'PNR', 'Amount', 'Paid by', 'Status'], rows, totals, totals.refunds);
       }
       case 'occupancy': {
-        const trips = await this.col('trips')
-          .find(
-            {
-              departureAt: { $gte: range.from, $lt: range.to },
-              status: { $ne: 'CANCELLED' },
-              'seatCounts.total': { $gt: 0 },
-            },
-            { projection: { tripCode: 1, route: 1, operatorId: 1, seatCounts: 1, departureAt: 1 } },
-          )
-          .sort({ departureAt: -1 })
-          .limit(MAX_ROWS)
-          .toArray();
+        const match = {
+          departureAt: { $gte: range.from, $lt: range.to },
+          status: { $ne: 'CANCELLED' },
+          'seatCounts.total': { $gt: 0 },
+          ...tripScope(scope),
+        };
+        const [trips, [all]] = await Promise.all([
+          this.col('trips')
+            .find(match, {
+              projection: { tripCode: 1, route: 1, operatorId: 1, seatCounts: 1, departureAt: 1 },
+            })
+            .sort({ departureAt: -1 })
+            .limit(readLimit)
+            .toArray(),
+          this.col('trips')
+            .aggregate<{ trips: number; booked: number; total: number }>([
+              { $match: match },
+              {
+                $group: {
+                  _id: null,
+                  trips: { $sum: 1 },
+                  booked: { $sum: '$seatCounts.booked' },
+                  total: { $sum: '$seatCounts.total' },
+                },
+              },
+            ])
+            .toArray(),
+        ]);
         const names = await this.operatorNames(trips.map((t): unknown => t.operatorId));
         const rows = this.searchFilter(
           trips.map((t) => {
@@ -926,13 +1256,10 @@ export class DashboardAdminManageService {
           }),
           search,
         );
-        return {
-          type,
-          range: key,
-          columns: ['Trip', 'Route', 'Operator', 'Occupancy'],
-          rows,
-          totals: { trips: rows.length, booked: sum(rows, 'booked'), total: sum(rows, 'total') },
-        };
+        const totals = q
+          ? { trips: rows.length, booked: sum(rows, 'booked'), total: sum(rows, 'total') }
+          : { trips: all?.trips ?? 0, booked: all?.booked ?? 0, total: all?.total ?? 0 };
+        return view(['Trip', 'Route', 'Operator', 'Occupancy'], rows, totals, totals.trips);
       }
     }
   }
@@ -940,30 +1267,42 @@ export class DashboardAdminManageService {
   /** The records behind one row (the inline detail panel): the bookings of that operator, route or trip. */
   async reportRows(
     type: ReportType,
-    key: RangeKey,
+    query: ReportScope | RangeKey,
     rowKey: string,
     now = new Date(),
+    limit = MAX_ROWS,
   ): Promise<Array<Record<string, string | number | null>>> {
-    const range = rangeOf(key, now);
+    const scope: ReportScope = typeof query === 'string' ? { range: query } : query;
+    const { range } = this.reportRange(scope, now);
     switch (type) {
       case 'operators':
       case 'commission':
         if (!Types.ObjectId.isValid(rowKey))
           throw new ApiException('RESOURCE_NOT_FOUND', 'Operator not found.');
-        return this.bookingRows({ ...soldIn(range), operatorId: new Types.ObjectId(rowKey) });
+        return this.bookingRows(
+          {
+            ...soldIn(range),
+            ...(await bookingScope(this.connection, scope)),
+            operatorId: new Types.ObjectId(rowKey),
+          },
+          limit,
+        );
       case 'routes': {
         const trips = await this.col('trips')
-          .find({ route: rowKey }, { projection: { _id: 1 } })
+          .find({ ...tripScope(scope), route: rowKey }, { projection: { _id: 1 } })
           .toArray();
-        return this.bookingRows({ ...soldIn(range), tripId: { $in: trips.map((t) => t._id) } });
+        return this.bookingRows({ ...soldIn(range), tripId: { $in: trips.map((t) => t._id) } }, limit);
       }
       case 'occupancy':
         if (!Types.ObjectId.isValid(rowKey))
           throw new ApiException('RESOURCE_NOT_FOUND', 'Trip not found.');
-        return this.bookingRows({
-          status: { $in: [...SOLD_STATUSES] },
-          tripId: new Types.ObjectId(rowKey),
-        });
+        return this.bookingRows(
+          {
+            status: { $in: [...SOLD_STATUSES] },
+            tripId: new Types.ObjectId(rowKey),
+          },
+          limit,
+        );
       case 'sales':
       case 'cancellations':
       case 'refunds': {
@@ -974,22 +1313,23 @@ export class DashboardAdminManageService {
     }
   }
 
-  async reportCsv(type: ReportType, key: RangeKey, search?: string): Promise<string> {
-    const report = await this.report(type, key, search);
+  async reportCsv(type: ReportType, query: ReportScope | RangeKey, search?: string): Promise<string> {
+    const report = await this.report(type, query, search, new Date(), true);
     return csvOf(...csvShape(report.type, report.rows));
   }
 
-  async reportRowsCsv(type: ReportType, key: RangeKey, rowKey: string): Promise<string> {
-    return csvOf(...csvShape('sales', await this.reportRows(type, key, rowKey)));
+  async reportRowsCsv(type: ReportType, query: ReportScope | RangeKey, rowKey: string): Promise<string> {
+    const rows = await this.reportRows(type, query, rowKey, new Date(), MAX_FILE_ROWS);
+    return csvOf(...csvShape('sales', rows));
   }
 
-  async dashboardCsv(key: RangeKey): Promise<string> {
-    const view = await this.dashboard(key);
+  async dashboardCsv(queryInput: DashboardQuery | RangeKey = {}): Promise<{ csv: string; filename: string }> {
+    const view = await this.dashboard(queryInput);
     const rows: unknown[][] = [
       ...view.cards.map((c) => [
         c.label,
         c.unit === 'paise' ? rupees(c.value ?? 0) : (c.value ?? '—'),
-        c.unit === 'paise' ? 'Rs' : c.unit === 'percent' ? '%' : c.unit === 'rating' ? '/ 5' : '',
+        c.unit === 'paise' ? '₹' : c.unit === 'percent' ? '%' : c.unit === 'rating' ? '/ 5' : '',
         c.note,
       ]),
       ...view.attention.map((a) => [a.title, a.count, '', 'Needs your attention']),
@@ -997,10 +1337,13 @@ export class DashboardAdminManageService {
         `Bookings on ${d.day}`,
         d.bookings,
         '',
-        `Paid Rs ${rupees(d.grossPaise)}, refunded Rs ${rupees(d.refundedPaise)}, after refunds Rs ${rupees(d.netPaise)}, commission Rs ${rupees(d.commissionPaise)}`,
+        `Paid ${inrText(d.grossPaise)}, refunded ${inrText(d.refundedPaise)}, after refunds ${inrText(d.netPaise)}, commission ${inrText(d.commissionPaise)}`,
       ]),
     ];
-    return csvOf(['Item', 'Value', 'Unit', 'Note'], rows);
+    return {
+      csv: csvOf(['Item', 'Value', 'Unit', 'Note'], rows),
+      filename: `dashboard-${view.fromDay}-to-${view.toDay}.csv`,
+    };
   }
 }
 
@@ -1017,29 +1360,6 @@ interface SalesTotals {
   netPaise: number;
   commissionPaise: number;
 }
-
-/** A booking cancelled in full, in an aggregation (stored status, or every seat cancelled). */
-const fullyCancelledExpr = {
-  $or: [
-    { $in: ['$status', ['CANCELLED', 'REFUND_PENDING', 'REFUNDED']] },
-    {
-      $and: [
-        { $gt: [{ $size: { $ifNull: ['$passengers', []] } }, 0] },
-        {
-          $allElementsTrue: [
-            {
-              $map: {
-                input: { $ifNull: ['$passengers', []] },
-                as: 'p',
-                in: { $eq: ['$$p.status', 'CANCELLED'] },
-              },
-            },
-          ],
-        },
-      ],
-    },
-  ],
-};
 
 /** "2026-12-09 10:07" in India time for an ISO text, empty when there is none. */
 export function indiaTimeText(value: string | number | null | undefined): string {

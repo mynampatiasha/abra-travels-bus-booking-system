@@ -86,6 +86,7 @@ const _navGroups = [
     items: [
       _NavItem('Bookings', PortalRoutes.bookings, Icons.confirmation_number_outlined, labelKey: PortalStrings.navBookings, badgeKey: 'bookings', keywords: <String>['pnr', 'ticket', 'reservation', 'passenger']),
       _NavItem('Offers', PortalRoutes.offers, Icons.discount_outlined, labelKey: PortalStrings.navOffers, keywords: <String>['discount', 'coupon', 'promo']),
+      _NavItem('Customer feedback', PortalRoutes.ratings, Icons.rate_review_outlined, labelKey: PortalStrings.ratingsTitle, keywords: <String>['feedback', 'rating', 'review', 'stars']),
     ],
     labelKey: PortalStrings.navGroupSales,
   ),
@@ -282,20 +283,36 @@ class _PortalShellState extends ConsumerState<PortalShell> {
 
   void _toast(NotificationItem item) {
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text(
-          '${item.title}: ${item.body}',
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-        ),
-        duration: const Duration(seconds: 8),
-        persist: false,
-        action: SnackBarAction(
-          label: 'Open',
-          onPressed: () => ClientNotificationOpener.open(context, item),
-        ),
+    final center = ref.read(notificationCenterProvider);
+    final hasTarget =
+        (item.route != null && item.route!.trim().isNotEmpty) ||
+        item.data.isNotEmpty ||
+        NotificationDestination.fromItem(item).path != '/dashboard';
+    AbraPushNotice.show(
+      context,
+      spec: AbraPushNoticeSpec.fromNotification(
+        type: item.type,
+        title: item.title,
+        body: item.body,
+        data: item.data,
       ),
+      onOpen: hasTarget
+          ? () => ClientNotificationOpener.open(context, item)
+          : null,
+      onMarkRead: () => unawaited(center.markRead(item)),
+      onOpenNotificationsPanel: () {
+        if (!mounted) return;
+        unawaited(
+          NotificationBell.showPanel(
+            context,
+            center: center,
+            onOpen: (n) => ClientNotificationOpener.open(context, n),
+            title: AbraLocalizations.of(context).text(
+              AbraStrings.commonNotifications,
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -318,6 +335,7 @@ class _PortalShellState extends ConsumerState<PortalShell> {
     if (p.startsWith(PortalRoutes.trips)) return PortalRoutes.trips;
     if (p.startsWith(PortalRoutes.bookings)) return PortalRoutes.bookings;
     if (p.startsWith(PortalRoutes.offers)) return PortalRoutes.offers;
+    if (p.startsWith(PortalRoutes.ratings)) return PortalRoutes.ratings;
     if (p.startsWith(PortalRoutes.earnings)) return PortalRoutes.earnings;
     if (p.startsWith(PortalRoutes.commission)) return PortalRoutes.commission;
     if (p.startsWith(PortalRoutes.liveTracking)) return PortalRoutes.liveTracking;
@@ -327,6 +345,13 @@ class _PortalShellState extends ConsumerState<PortalShell> {
   }
 
   String _pageTitle(AbraLocalizations l10n) {
+    // Pages opened from another page, with no place of their own in the menu.
+    final p = widget.currentPath;
+    if (p.startsWith(PortalRoutes.busKycPrefix)) return 'Bus papers';
+    if (p.startsWith('/kyc') || p.startsWith(PortalRoutes.onboardingPrefix)) {
+      return l10n.text(PortalStrings.navKycVerification);
+    }
+    if (p.startsWith(PortalRoutes.campaigns)) return 'Campaigns';
     final section = _activeSection;
     for (final g in _navGroups) {
       for (final i in g.items) {
@@ -801,8 +826,12 @@ class _PortalShellState extends ConsumerState<PortalShell> {
     // Only the hidden light/dark switch below used this.
     // final isDark = ref.watch(themeModeProvider) == ThemeMode.dark;
 
+    // On a phone the icons left room for one letter of the title: it gets its
+    // own line there, as in the Admin app.
+    final isPhone = MediaQuery.sizeOf(context).width < 600;
     return AbraTopBar(
-      title: _pageTitle(l10n),
+      title: isPhone ? '' : _pageTitle(l10n),
+      bottom: isPhone ? _PhonePageTitle(_pageTitle(l10n)) : null,
       automaticallyImplyLeading: isMobile,
       onRefresh: () => refreshPortalPage(context),
       actions: [
@@ -1356,4 +1385,36 @@ String portalRoleLabel(Set<String> roleKeys) {
   if (roleKeys.contains('ACCOUNTS')) return 'Accounts';
   if (roleKeys.contains('SUPPORT')) return 'Booking staff';
   return 'Staff';
+}
+
+/// The page name on its own line of the top bar, used on phones.
+class _PhonePageTitle extends StatelessWidget implements PreferredSizeWidget {
+  const _PhonePageTitle(this.title);
+
+  final String title;
+
+  @override
+  Size get preferredSize => const Size.fromHeight(36);
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: preferredSize.height,
+    width: double.infinity,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AbraSpacing.lg),
+      child: Semantics(
+        header: true,
+        child: Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+            color: Colors.white,
+            fontSize: 18,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    ),
+  );
 }

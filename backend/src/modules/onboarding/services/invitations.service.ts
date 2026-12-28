@@ -98,8 +98,8 @@ export class InvitationsService {
     client: ClientRequestInfo,
   ): Promise<InvitationView> {
     const email = input.email.toLowerCase();
-    if (await this.users.findByLoginIdentifier(email)) {
-      throw new ApiException('ALREADY_REGISTERED', 'An account already exists for this email.');
+    if (await this.users.findByLoginIdentifier(email, 'OPERATOR_STAFF')) {
+      throw new ApiException('ALREADY_REGISTERED', 'An operator account already exists for this email.');
     }
     return this.createAndSend(actor, input, client, (entry, session) =>
       this.auditor.record(entry, session),
@@ -119,8 +119,8 @@ export class InvitationsService {
     if ([input.companyName, input.ownerName].some((name) => LOOKS_LIKE_LINK.test(name))) {
       return { outcome: 'SKIPPED', problem: 'The company or owner name looks like a link.' };
     }
-    if (await this.users.findByLoginIdentifier(email)) {
-      return { outcome: 'SKIPPED', problem: 'An account already exists for this email.' };
+    if (await this.users.findByLoginIdentifier(email, 'OPERATOR_STAFF')) {
+      return { outcome: 'SKIPPED', problem: 'An operator account already exists for this email.' };
     }
     if (await this.invitations.existsForEmail(email)) {
       return { outcome: 'SKIPPED', problem: 'This email was invited before.' };

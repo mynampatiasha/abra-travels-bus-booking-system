@@ -27,7 +27,7 @@ import { NotificationsModule } from './notifications.module';
  *   operatorId, operatorName, tripId, driverId, driverName, customerId, customerIds (list),
  *   bookingId, settlementId, ticketId, reportId, busId, sosId, route ("Hyderabad to Bengaluru"),
  *   departureText ("12 Jan, 10:30 pm"), busRegistration, pnr, seatsText, amountText ("Rs 1,250"),
- *   statusLabel, reason, minutes, contactName, contactPhone, contactEmail.
+ *   statusLabel, reason, minutes, contactName, contactPhone, contactEmail, ratingId, stars (number).
  *   Customer messages also use: boardingPoint, ticketUrl, retryUrl, holdMinutes, refundAmountText,
  *   reference, departureTime, newDepartureTime, driverPhone, busTypeLabel, reminder ('24H' | '2H'),
  *   ticketRef, subject, customerName, trackingUrl, emergencyContactName, emergencyContactPhone,
@@ -472,8 +472,14 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
         channels: ALL_CHANNELS,
         contact: BOOKING_CONTACT,
         when: (payload) =>
-          payload.cancelledBy !== 'TRIP_CANCELLED' &&
-          !(payload.cancelledBy === 'OPERATOR' && payload.partnerBooking === true),
+          payload.cancelledBy !== 'TRIP_CANCELLED' && payload.cancelledBy !== 'OPERATOR',
+      },
+      // The bus operator cancelled this one booking; a partner booking's traveller is told by the partner
+      {
+        template: 'booking_cancelled_operator',
+        channels: ALL_CHANNELS,
+        contact: BOOKING_CONTACT,
+        when: (payload) => payload.cancelledBy === 'OPERATOR' && payload.partnerBooking !== true,
       },
       // The operator cancelled the trip: the refund worker cancels each booking (contract C22).
       // A partner booking's traveller is told by the partner (trip.cancelled webhook, C37)
@@ -588,8 +594,13 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
     notices: [
       {
         to: [CUSTOMER],
-        title: 'Refund {statusLabel}',
-        body: 'Refund of {amountText} is {statusLabel}.',
+        // "Completed" means it left Abra: the bank still needs days to credit it
+        title: (p) =>
+          p.status === 'COMPLETED' ? 'Refund sent' : `Refund ${text(p.statusLabel)}`,
+        body: (p) =>
+          p.status === 'COMPLETED'
+            ? `Your refund of ${text(p.amountText)} has been sent. Your bank may take 5 to 7 working days to show it.`
+            : `Refund of ${text(p.amountText)} is ${text(p.statusLabel)}.`,
         goTo: '/my-trips',
       },
     ],
@@ -715,7 +726,7 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
           p.status === 'ACKNOWLEDGED'
             ? 'Our safety team has seen your alert. If you are in danger, call 112 now.'
             : `Your SOS is now ${text(p.statusLabel).toLowerCase()}.`,
-        goTo: '/sos',
+        goTo: (p) => (text(p.pnr) ? '/my-trips/{pnr}/safety' : '/my-trips'),
       },
     ],
     live: [
@@ -817,6 +828,27 @@ export const CORE_EVENT_RULES: readonly EventRule[] = [
             ? `${String(p.companyName)} from ${String(p.city)} wants to join (${String(p.enquiryNo)}).`
             : `${String(p.name)} wrote on the website (${String(p.enquiryNo)}).`,
         goTo: '/content',
+      },
+    ],
+  },
+  {
+    // Only people who may read ratings, each inside their own operators. App and push only
+    event: 'rating.submitted',
+    notices: [
+      {
+        to: [{ kind: 'operator-staff', permission: 'ratings.read' }],
+        appOnly: true,
+        title: 'New customer feedback',
+        body: '{stars} of 5 stars for {route} ({pnr}).',
+        goTo: '/ratings?open={pnr}',
+      },
+      {
+        to: [{ kind: 'staff', permission: 'ratings.read', withinScope: true }],
+        appOnly: true,
+        title: 'Low customer rating',
+        body: '{operatorName}: {stars} of 5 stars for {route} ({pnr}).',
+        goTo: '/ratings?open={pnr}',
+        when: (p) => typeof p.stars === 'number' && p.stars <= 2,
       },
     ],
   },

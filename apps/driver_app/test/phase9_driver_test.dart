@@ -238,6 +238,54 @@ void main() {
       expect(_path(post), 'driver/trips/t1/end-checklist');
       expect(find.text('HOME'), findsOneWidget);
     });
+
+    testWidgets('a lower km and an unusual end are both asked about before anything is sent', (tester) async {
+      _tall(tester);
+      final (adapter, app) = _app((r) async {
+        final p = _path(r);
+        if (p == 'driver/trips/t1/end-checklist' && r.method == 'GET') {
+          return FakeResponse.ok(<String, Object?>{
+            'route': 'Chennai to Coimbatore',
+            'startOdometer': 1000,
+            'endWarning': <String, Object?>{
+              'plannedArrivalText': '30 Dec, 6:30 am',
+              'awayKm': 147,
+              'lastStop': 'Gandhipuram',
+            },
+            'items': <Object?>[
+              <String, Object?>{'id': 'odo_end', 'label': 'End km', 'type': 'number', 'level': 'BLOCK'},
+            ],
+          });
+        }
+        if (p == 'driver/trips/t1/end-checklist') return FakeResponse.ok(<String, Object?>{'check': {}, 'trip': {}});
+        return FakeResponse.ok(<Object?>[]);
+      }, const DriverEndTripChecklistScreen(tripId: 't1'));
+      await tester.pumpWidget(app);
+      await tester.pumpAndSettle();
+      Iterable<Object?> posts() => adapter.requests.where((r) => r.method == 'POST');
+
+      await tester.enterText(find.byKey(const Key('answer-odo_end')), '900');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('end-trip')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ask-km')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('ask-go-back')));
+      await tester.pumpAndSettle();
+      expect(posts(), isEmpty);
+
+      await tester.enterText(find.byKey(const Key('answer-odo_end')), '1500');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('end-trip')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ask-km')), findsNothing);
+      expect(find.byKey(const Key('ask-end-now')), findsOneWidget);
+      expect(find.textContaining('147 km from Gandhipuram'), findsOneWidget);
+      expect(posts(), isEmpty);
+      await tester.tap(find.byKey(const Key('ask-yes')));
+      await tester.pumpAndSettle();
+      expect(posts(), hasLength(1));
+      expect(find.text('HOME'), findsOneWidget);
+    });
   });
 
   group('Reports', () {
@@ -335,6 +383,86 @@ void main() {
       await tester.tap(find.byKey(const Key('send-report')));
       await tester.pumpAndSettle();
       expect(find.text('Please answer: Any incident today?'), findsOneWidget);
+    });
+
+    testWidgets('Send a report button supports daily, weekly, monthly and opens existing reports', (tester) async {
+      _tall(tester);
+      final ist = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final today = DateTime(ist.year, ist.month, ist.day);
+      final thisMonday = today.subtract(Duration(days: today.weekday - 1));
+      String ymd(DateTime d) =>
+          '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+      final thisMonthKey = '${today.year.toString().padLeft(4, '0')}-${today.month.toString().padLeft(2, '0')}-01';
+
+      Future<FakeResponse> richApi(RecordedRequest r) async {
+        switch (_path(r)) {
+          case 'driver/reports/types':
+            return FakeResponse.ok([
+              {'id': 'incident', 'name': 'Incident report', 'freq': 'EVENT'},
+              {'id': 'daily', 'name': 'Daily report', 'freq': 'DAILY'},
+              {'id': 'weekly', 'name': 'Weekly report', 'freq': 'WEEKLY'},
+              {'id': 'monthly', 'name': 'Monthly report', 'freq': 'MONTHLY'},
+            ]);
+          case 'driver/reports':
+            if (r.method == 'POST') return FakeResponse.ok(<String, Object?>{'status': 'SUBMITTED'});
+            return FakeResponse.ok([
+              {
+                'id': 'm1',
+                'typeId': 'monthly',
+                'typeName': 'Monthly report',
+                'period': thisMonthKey,
+                'status': 'SUBMITTED',
+                'answers': {'comments': 'All good'},
+              },
+            ]);
+          case 'driver/reports/preview':
+            return FakeResponse.ok(<String, Object?>{
+              'period': r.options.queryParameters['period'] ?? thisMonthKey,
+              'snapshot': <String, Object?>{},
+              'questions': [
+                {'id': 'comments', 'label': 'Your comments', 'type': 'text', 'required': true},
+              ],
+            });
+        }
+        return api(r);
+      }
+
+      final (adapter, app) = _app(richApi, const Scaffold(body: DriverReportsScreen()));
+      await tester.pumpWidget(app);
+      await tester.pumpAndSettle();
+
+      // 1. Tap "Send a report"
+      await tester.tap(find.byKey(const Key('send-a-report-btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('pick-type-daily')), findsOneWidget);
+      expect(find.byKey(const Key('pick-type-weekly')), findsOneWidget);
+      expect(find.byKey(const Key('pick-type-monthly')), findsOneWidget);
+      expect(find.byKey(const Key('pick-type-incident')), findsNothing);
+
+      // 2. Weekly shows Monday-Sunday range and opens under Monday
+      await tester.tap(find.byKey(const Key('pick-type-weekly')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('selected-period-label')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('open-selected-report')));
+      await tester.pumpAndSettle();
+      final weeklyPreview = adapter.requests.lastWhere((r) => _path(r) == 'driver/reports/preview');
+      expect(weeklyPreview.options.queryParameters['type'], 'weekly');
+      expect(weeklyPreview.options.queryParameters['period'], ymd(thisMonday));
+
+      // Go back
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // 3. Monthly opens existing SUBMITTED report as read-only (no save-draft/send-report)
+      await tester.tap(find.byKey(const Key('send-a-report-btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('pick-type-monthly')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(Key('pick-month-$thisMonthKey')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('open-selected-report')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('save-draft')), findsNothing);
+      expect(find.byKey(const Key('send-report')), findsNothing);
     });
   });
 }

@@ -84,9 +84,12 @@ final class Seat {
   /// A booked seat whose passenger is a woman.
   final bool bookedByWoman;
 
-  /// Marked for ladies in the operator's layout. Shown only: the women-only
-  /// rule the booking enforces is [SeatStatus.ladiesOnly].
+  /// Marked for ladies in the operator's layout.
   final bool reservedForLadies;
+
+  /// Only a woman can book it: it is beside a woman, or marked for ladies.
+  bool get isForWomenOnly =>
+      status == SeatStatus.ladiesOnly || reservedForLadies;
 
   bool get isSleeper => placeType == SeatPlaceType.sleeper;
 

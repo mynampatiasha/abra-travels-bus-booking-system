@@ -9,6 +9,7 @@ import 'package:shared_network/shared_network.dart';
 import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
 import '../../app/providers.dart';
+import '../../core/browser_files.dart';
 import '../../core/failure_text.dart';
 import '../../core/widgets/portal_kpi_card.dart';
 import '../../core/widgets/portal_filter_bar.dart';
@@ -18,6 +19,7 @@ import '../../core/widgets/portal_status_chip.dart';
 import '../../routing/portal_routes.dart';
 import 'bus_documents_client_screen.dart';
 import 'bus_import_dialog.dart';
+import '../dashboard/portal_dashboard_scope.dart';
 
 // ===== 1. MODELS =====
 
@@ -114,6 +116,7 @@ class ClientSeatLayoutData {
     required this.layoutType,
     required this.decks,
     required this.map,
+    this.upperMap = const [],
     required this.totalSeats,
     required this.ladiesSeatsCount,
   });
@@ -125,6 +128,9 @@ class ClientSeatLayoutData {
   final String layoutType;
   final int decks;
   final List<String> map;
+
+  /// The upper deck, front to back; empty for a bus with one deck.
+  final List<String> upperMap;
   final int totalSeats;
   final int ladiesSeatsCount;
 
@@ -137,6 +143,7 @@ class ClientSeatLayoutData {
       layoutType: json['layoutType'] as String? ?? '2+2 Seater',
       decks: (json['decks'] as num?)?.toInt() ?? 1,
       map: (json['map'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
+      upperMap: (json['upperDeckMap'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
       totalSeats: (json['totalSeats'] as num?)?.toInt() ?? 0,
       ladiesSeatsCount: (json['ladiesSeatsCount'] as num?)?.toInt() ?? 0,
     );
@@ -192,9 +199,12 @@ final clientBusLayoutProvider = FutureProvider.autoDispose
 // ===== 3. MAIN CONTAINER SCREEN =====
 
 class BusesClientManageScreen extends ConsumerStatefulWidget {
-  const BusesClientManageScreen({super.key, this.initialTab = 0});
+  const BusesClientManageScreen({super.key, this.initialTab = 0, this.scope});
 
   final int initialTab;
+
+  /// The dashboard's filters, when one of its cards opened the page.
+  final PortalDashboardScope? scope;
 
   @override
   ConsumerState<BusesClientManageScreen> createState() => _BusesClientManageScreenState();
@@ -242,6 +252,7 @@ class _BusesClientManageScreenState extends ConsumerState<BusesClientManageScree
               controller: _tabController,
               children: [
                 _ClientBusesView(
+                  scope: widget.scope,
                   onOpenLayout: (busId) {
                     _tabController.animateTo(1);
                   },
@@ -277,7 +288,9 @@ class ClientSeatLayoutScreen extends StatelessWidget {
 // ===== 4. FLEET BUSES VIEW =====
 
 class _ClientBusesView extends ConsumerStatefulWidget {
-  const _ClientBusesView({required this.onOpenLayout});
+  const _ClientBusesView({required this.onOpenLayout, this.scope});
+
+  final PortalDashboardScope? scope;
 
   final void Function(String busId) onOpenLayout;
 
@@ -286,8 +299,9 @@ class _ClientBusesView extends ConsumerStatefulWidget {
 }
 
 class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
-  String _filter = 'ALL';
-  final _searchCtrl = TextEditingController();
+  late PortalDashboardScope? _scope = widget.scope;
+  late String _filter = widget.scope == null ? 'ALL' : 'ACTIVE';
+  late final _searchCtrl = TextEditingController(text: widget.scope?.busName);
 
   static const _statusLabels = <String, String>{
     'ACTIVE': 'Active',
@@ -300,6 +314,23 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _exportBuses(String search) async {
+    final messenger = AbraToast.of(context);
+    try {
+      final client = ref.read(appDependenciesProvider).apiClient;
+      final query = <String, String>{
+        'format': 'xlsx',
+        if (_filter != 'ALL') 'status': _filter,
+        if (search.isNotEmpty) 'query': search,
+      };
+      final bytes = await client.getBytes('client/buses/export?${Uri(queryParameters: query).query}');
+      if (!mounted) return;
+      downloadBytesFile(AbraExcel.fileName('buses'), bytes, AbraExcel.mimeType);
+    } on Object catch (error) {
+      if (mounted) messenger.error(failureText(AbraLocalizations.of(context), error));
+    }
   }
 
   @override
@@ -350,9 +381,18 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
                     ],
                     onClear: () {
                       _searchCtrl.clear();
-                      setState(() => _filter = 'ALL');
+                      setState(() {
+                        _filter = 'ALL';
+                        _scope = null;
+                      });
                     },
                     actions: [
+                      OutlinedButton.icon(
+                        key: const Key('buses-export'),
+                        icon: const Icon(Icons.download, size: 16),
+                        label: const Text('Export Excel'),
+                        onPressed: () => _exportBuses(search),
+                      ),
                       OutlinedButton.icon(
                         key: const Key('bus-import'),
                         icon: const Icon(Icons.file_upload_outlined, size: 16),
@@ -370,6 +410,7 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
                       ),
                     ],
                     chips: [
+                      ...?_scope?.chips(showBus: false),
                       if (search.isNotEmpty) PortalFilterChipData('Search', search),
                       if (_filter != 'ALL') PortalFilterChipData('Status', _statusLabels[_filter] ?? _filter),
                     ],
@@ -543,7 +584,24 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
     '2+1 Sleeper',
     '1+1 Sleeper',
     '2+1 Semi-sleeper',
+    _mixedArrangement,
   ];
+  static const _mixedArrangement = 'Seater + Sleeper';
+
+  /// Only the arrangements that fit the bus type's seats or berths.
+  static List<String> _arrangementsFor(Object? berthType) => switch (berthType) {
+    'SEATER' => const <String>['2+2 Seater', '2+1 Seater'],
+    'SLEEPER' => const <String>['2+1 Sleeper', '1+1 Sleeper'],
+    'SEMI_SLEEPER' => const <String>['2+1 Semi-sleeper', '2+2 Seater', '2+1 Seater'],
+    'MIXED' => const <String>[_mixedArrangement],
+    _ => _arrangements,
+  };
+
+  /// An Indian number plate: "KA01 AB 1234", or the BH series "22 BH 1234 AA".
+  static bool _isNumberPlate(String text) {
+    final plate = text.toUpperCase().replaceAll(RegExp(r'[\s-]'), '');
+    return RegExp(r'^([A-Z]{2}\d{1,2}[A-Z]{0,3}\d{4}|\d{2}BH\d{4}[A-Z]{1,2})$').hasMatch(plate);
+  }
 
   /// Makers an operator can pick; "Other" lets them type one.
   static const _makes = <String>[
@@ -717,6 +775,8 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
     final selectedAmenities = <String>{};
     String? error;
     var saving = false;
+    Object? berthTypeOf(String? id) =>
+        busTypes.where((t) => '${t['id']}' == id).firstOrNull?['berthType'];
 
     await showDialog<void>(
       context: context,
@@ -729,6 +789,8 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
                 ? 'Type the make of the bus, or choose one from the list.'
                 : regCtrl.text.trim().isEmpty
                 ? 'Enter the registration number.'
+                : !_isNumberPlate(regCtrl.text)
+                ? 'Enter the registration number as on the number plate, for example KA01 AB 1234.'
                 : nameCtrl.text.trim().length < 2
                     ? 'Enter the bus name.'
                     : busTypeId == null
@@ -812,7 +874,11 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
                         for (final t in busTypes)
                           DropdownMenuItem<String>(value: '${t['id']}', child: Text('${t['name']}')),
                       ],
-                      onChanged: (v) => setDlg(() => busTypeId = v),
+                      onChanged: (v) => setDlg(() {
+                        busTypeId = v;
+                        final fitting = _arrangementsFor(berthTypeOf(v));
+                        if (!fitting.contains(arrangement)) arrangement = fitting.first;
+                      }),
                     ),
                     Align(
                       alignment: Alignment.centerLeft,
@@ -841,11 +907,13 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
                     ],
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
+                      // Built again for another bus type: its choices differ.
+                      key: ValueKey<String?>('arrangement-$busTypeId'),
                       initialValue: arrangement,
                       isExpanded: true,
                       decoration: const InputDecoration(labelText: 'Seat arrangement'),
                       items: [
-                        for (final a in _arrangements)
+                        for (final a in _arrangementsFor(berthTypeOf(busTypeId)))
                           DropdownMenuItem<String>(value: a, child: Text(a)),
                       ],
                       onChanged: (v) => setDlg(() => arrangement = v),
@@ -898,15 +966,20 @@ class _ClientBusesViewState extends ConsumerState<_ClientBusesView> {
                         ],
                       ),
                     ],
-                    if (error != null) ...[
-                      const SizedBox(height: 12),
-                      Text(error!, style: const TextStyle(color: AbraColors.danger)),
-                    ],
                   ],
                 ),
               ),
             ),
             actions: [
+              // Beside the buttons, so it is seen without scrolling down.
+              if (error != null)
+                SizedBox(
+                  width: double.infinity,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(error!, style: const TextStyle(color: AbraColors.danger, fontWeight: FontWeight.w600)),
+                  ),
+                ),
               TextButton(onPressed: saving ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
               FilledButton(
                 style: FilledButton.styleFrom(backgroundColor: AbraColors.blue),
@@ -1093,21 +1166,81 @@ class _ClientSeatLayoutViewState extends ConsumerState<_ClientSeatLayoutView> {
 
   /// [_grid] as it was drawn from the server, to tell whether it was edited.
   String _loadedGrid = '';
-  String get _gridText => _grid.map((row) => row.join()).join('/');
+  String get _gridText =>
+      [_grid, _upperGrid].map((deck) => deck.map((row) => row.join()).join('/')).join('|');
+
+  /// The upper deck; empty for a bus with one deck. [_grid] is the lower one.
+  List<List<String>> _upperGrid = [];
+  bool _showUpper = false;
+
+  /// The deck on the screen.
+  List<List<String>> get _deck => _showUpper ? _upperGrid : _grid;
 
   void _initGrid(ClientSeatLayoutData? layout, ClientBusItem? bus) {
+    _upperGrid = [];
+    _showUpper = false;
     if (layout != null && layout.map.isNotEmpty) {
       _grid = layout.map.map((row) => row.split('')).toList();
+      _upperGrid = layout.upperMap.map((row) => row.split('')).toList();
       return;
     }
     if (bus != null) {
+      // A sleeper bus starts with berths on two decks, a seater with seats on one.
       final isSleeper = bus.seatLayoutType.contains('Sleeper');
-      final cols = isSleeper ? ['S', 'S', '_', 'S'] : ['S', 'S', '_', 'S', 'S'];
-      final rowCount = (bus.seatCapacity / (isSleeper ? 3 : 4)).ceil();
-      _grid = List.generate(rowCount, (_) => List<String>.from(cols));
+      final cols = isSleeper ? ['B', 'B', '_', 'B'] : ['S', 'S', '_', 'S', 'S'];
+      final rowCount = (bus.seatCapacity / (isSleeper ? 6 : 4)).ceil();
+      List<List<String>> deck() => List.generate(rowCount, (_) => List<String>.from(cols));
+      _grid = deck();
+      if (isSleeper) _upperGrid = deck();
       return;
     }
     _grid = [];
+  }
+
+  static const _seatCodes = {'S', 'B', 'L'};
+
+  /// Paints every seat of the deck on the screen with the chosen tool.
+  void _fillDeck() => setState(() {
+    for (final row in _deck) {
+      for (var c = 0; c < row.length; c++) {
+        if (_seatCodes.contains(row[c])) row[c] = _selectedTool;
+      }
+    }
+  });
+
+  void _addUpperDeck() => setState(() {
+    _upperGrid = [
+      for (final row in _grid) [for (final cell in row) _seatCodes.contains(cell) ? 'B' : cell],
+    ];
+    _showUpper = true;
+  });
+
+  void _removeUpperDeck() => setState(() {
+    _upperGrid = [];
+    _showUpper = false;
+  });
+
+  /// Opens another bus; asks first when the drawing was changed and not saved.
+  Future<void> _chooseBus(String busId) async {
+    if (busId == _selectedBusId) return;
+    if (_gridText != _loadedGrid) {
+      final leave = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Leave without saving?'),
+          content: const Text('The changes to this seat layout are not saved yet.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Stay here')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Leave')),
+          ],
+        ),
+      );
+      if (leave != true || !mounted) return;
+    }
+    setState(() {
+      _selectedBusId = busId;
+      _grid = [];
+    });
   }
 
   @override
@@ -1154,7 +1287,7 @@ class _ClientSeatLayoutViewState extends ConsumerState<_ClientSeatLayoutView> {
             int sleeperCount = 0;
             int ladiesCount = 0;
 
-            for (final row in _grid) {
+            for (final row in [..._grid, ..._upperGrid]) {
               for (final cell in row) {
                 if (cell == 'S') seatCount++;
                 if (cell == 'B') sleeperCount++;
@@ -1199,12 +1332,7 @@ class _ClientSeatLayoutViewState extends ConsumerState<_ClientSeatLayoutView> {
                                   );
                                 }).toList(),
                                 onChanged: (val) {
-                                  if (val != null) {
-                                    setState(() {
-                                      _selectedBusId = val;
-                                      _grid = [];
-                                    });
-                                  }
+                                  if (val != null) _chooseBus(val);
                                 },
                               ),
                             ),
@@ -1231,6 +1359,12 @@ class _ClientSeatLayoutViewState extends ConsumerState<_ClientSeatLayoutView> {
                             _toolChip('L', 'Ladies seat', Icons.female, Colors.pink),
                             _toolChip('_', 'Aisle', Icons.space_bar, Colors.grey),
                             _toolChip('.', 'Empty', Icons.close, Colors.red),
+                            if (_seatCodes.contains(_selectedTool))
+                              OutlinedButton.icon(
+                                icon: const Icon(Icons.format_color_fill, size: 16),
+                                label: const Text('Fill this deck'),
+                                onPressed: _fillDeck,
+                              ),
                           ],
                         ),
                       ),
@@ -1298,6 +1432,33 @@ class _ClientSeatLayoutViewState extends ConsumerState<_ClientSeatLayoutView> {
       ),
       child: Column(
         children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: [
+              if (_upperGrid.isEmpty)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.layers_outlined, size: 16),
+                  label: const Text('Add upper deck'),
+                  onPressed: _addUpperDeck,
+                )
+              else ...[
+                ChoiceChip(
+                  label: const Text('Lower deck'),
+                  selected: !_showUpper,
+                  onSelected: (_) => setState(() => _showUpper = false),
+                ),
+                ChoiceChip(
+                  label: const Text('Upper deck'),
+                  selected: _showUpper,
+                  onSelected: (_) => setState(() => _showUpper = true),
+                ),
+                TextButton(onPressed: _removeUpperDeck, child: const Text('Remove upper deck')),
+              ],
+            ],
+          ),
+          const SizedBox(height: 16),
           Container(
             width: 280,
             padding: const EdgeInsets.symmetric(vertical: 8),
@@ -1311,7 +1472,9 @@ class _ClientSeatLayoutViewState extends ConsumerState<_ClientSeatLayoutView> {
                 children: [
                   Icon(Icons.directions_bus, size: 16, color: AbraColors.navy),
                   SizedBox(width: 8),
-                  Text('Front / Captain Cabin', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: AbraColors.navy)),
+                  Flexible(
+                    child: Text('Front / Captain Cabin', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: AbraColors.navy)),
+                  ),
                 ],
               ),
             ),
@@ -1319,8 +1482,8 @@ class _ClientSeatLayoutViewState extends ConsumerState<_ClientSeatLayoutView> {
           const SizedBox(height: 16),
           // Grid
           Column(
-            children: List.generate(_grid.length, (r) {
-              final row = _grid[r];
+            children: List.generate(_deck.length, (r) {
+              final row = _deck[r];
               return Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Row(
@@ -1332,7 +1495,7 @@ class _ClientSeatLayoutViewState extends ConsumerState<_ClientSeatLayoutView> {
                       child: InkWell(
                         onTap: () {
                           setState(() {
-                            _grid[r][c] = _selectedTool;
+                            _deck[r][c] = _selectedTool;
                           });
                         },
                         child: _buildCellWidget(cell),
@@ -1353,8 +1516,8 @@ class _ClientSeatLayoutViewState extends ConsumerState<_ClientSeatLayoutView> {
                 label: const Text('Add row'),
                 onPressed: () {
                   setState(() {
-                    final defaultCols = _grid.isNotEmpty ? List<String>.from(_grid.last) : ['S', 'S', '_', 'S', 'S'];
-                    _grid.add(defaultCols);
+                    final defaultCols = _deck.isNotEmpty ? List<String>.from(_deck.last) : ['S', 'S', '_', 'S', 'S'];
+                    _deck.add(defaultCols);
                   });
                 },
               ),
@@ -1362,10 +1525,10 @@ class _ClientSeatLayoutViewState extends ConsumerState<_ClientSeatLayoutView> {
               OutlinedButton.icon(
                 icon: const Icon(Icons.remove, size: 16),
                 label: const Text('Remove row'),
-                onPressed: _grid.length > 1
+                onPressed: _deck.length > 1
                     ? () {
                         setState(() {
-                          _grid.removeLast();
+                          _deck.removeLast();
                         });
                       }
                     : null,
@@ -1459,7 +1622,7 @@ class _ClientSeatLayoutViewState extends ConsumerState<_ClientSeatLayoutView> {
           _summaryRow('Regular seats', '$seatCount'),
           _summaryRow('Sleeper berths', '$sleeperCount'),
           _summaryRow('Ladies seats', '$ladiesCount'),
-          _summaryRow('Rows', '${_grid.length}'),
+          _summaryRow('Rows', _upperGrid.isEmpty ? '${_grid.length}' : '${_grid.length} lower, ${_upperGrid.length} upper'),
           if (totalMapSeats != recordSeats) ...[
             const SizedBox(height: 12),
             Container(
@@ -1512,10 +1675,12 @@ class _ClientSeatLayoutViewState extends ConsumerState<_ClientSeatLayoutView> {
         body: {
           'name': '${bus.seatLayoutType} Layout',
           'layoutType': bus.seatLayoutType,
-          'decks': 1,
+          'decks': _upperGrid.isEmpty ? 1 : 2,
           'map': mapRows,
+          if (_upperGrid.isNotEmpty) 'upperDeckMap': _upperGrid.map((r) => r.join('')).toList(),
         },
       );
+      _loadedGrid = _gridText;
       ref.invalidate(clientBusLayoutProvider(bus.id));
       ref.invalidate(clientBusesProvider(('ALL', '')));
       if (mounted) {

@@ -17,7 +17,7 @@ import { CurrentActor } from '../../common/decorators/current-actor.decorator';
 import { clientRequestInfo } from '../../common/http/client-request-info';
 import { type PaginatedResult } from '../../common/interceptors/response-envelope.interceptor';
 import { ZodApiBody } from '../../common/openapi/zod-api-body';
-import { changeReason, objectIdString, pagingShape } from '../../common/pipes/list-query';
+import { changeReason, dateRangeShape, objectIdString, pagingShape } from '../../common/pipes/list-query';
 import { createZodDto } from '../../common/pipes/zod-dto.factory';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
 import { exportController } from '../catalogue-shared/catalogue_export_manage';
@@ -29,6 +29,7 @@ import {
 import { CatalogueSharedModule } from '../catalogue-shared/catalogue_shared_manage';
 import { MessagesModule } from '../messages/messages_admin_manage';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { dashboardCardShape } from '../reports/dashboard_scope';
 import { RequirePermission } from '../rbac/decorators/require-permission.decorator';
 import { RbacModule } from '../rbac/rbac.module';
 import { UsersModule } from '../users/users.module';
@@ -75,6 +76,10 @@ export class AdminOperatorListQueryDto extends createZodDto(
     /** Part of the company or display name. */
     query: z.string().trim().max(100).optional(),
     status: z.enum(OPERATOR_STATUSES).optional(),
+    /** Read with dashboardCard only: operators with paid bookings under the dashboard's filters. */
+    operatorId: objectIdString.optional(),
+    ...dashboardCardShape,
+    ...dateRangeShape,
     ...pagingShape,
   }),
 ) {}

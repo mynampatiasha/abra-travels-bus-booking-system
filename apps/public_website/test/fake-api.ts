@@ -120,6 +120,7 @@ export function installFakeApi(options: FakeApiOptions = {}): FakeApiCall[] {
       if (path === '/content/guides') return ok(e ? [] : [GUIDE]);
       if (path === `/content/guides/${GUIDE.slug}`) return e ? missing() : ok(GUIDE);
       if (path.startsWith('/content/guides/')) return missing();
+      if (method === 'POST' && path.endsWith('/opened')) return ok({ success: true });
       if (path.startsWith('/public/share/')) {
         return ok(path.endsWith('/live-token') ? { active: true, route: { from: 'Vijayawada', to: 'Guntur' }, status: 'IN_TRANSIT', busRegistration: 'AP 16 AB 1234', latitude: 16.5, longitude: 80.6, isLive: true } : { active: false, message: 'This trip sharing link has expired or was revoked.' });
       }

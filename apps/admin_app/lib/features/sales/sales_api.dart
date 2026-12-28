@@ -235,6 +235,7 @@ class SalesQuery {
     this.to = '',
     this.operatorId = '',
     this.refundDue = '',
+    this.extra = const <String, String>{},
     this.page = 1,
   });
 
@@ -251,6 +252,9 @@ class SalesQuery {
 
   /// Payments: `true` for those with money still to refund.
   final String refundDue;
+
+  /// Filters without a field of their own, from the dashboard card that opened the page.
+  final Map<String, String> extra;
   final int page;
 
   SalesQuery copyWith({
@@ -268,6 +272,7 @@ class SalesQuery {
     to: to ?? this.to,
     operatorId: operatorId ?? this.operatorId,
     refundDue: refundDue ?? this.refundDue,
+    extra: extra,
     page: page ?? this.page,
   );
 
@@ -278,6 +283,7 @@ class SalesQuery {
     if (to.isNotEmpty) 'to': to,
     if (operatorId.isNotEmpty) 'operatorId': operatorId,
     if (refundDue.isNotEmpty) 'refundDue': refundDue,
+    ...extra,
   };
 
   @override
@@ -289,6 +295,7 @@ class SalesQuery {
       other.to == to &&
       other.operatorId == operatorId &&
       other.refundDue == refundDue &&
+      mapEquals(other.extra, extra) &&
       other.page == page;
 
   @override

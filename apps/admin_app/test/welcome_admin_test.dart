@@ -45,18 +45,20 @@ FakeResponse dashboard({num? bookings, num? kyc, num? sos}) =>
       ],
     });
 
-/// Signs in from the sign-in page, and stops while the "welcome back"
-/// screen is up.
+/// Signs in from the sign-in page, picks Abra Travels, and stops while the
+/// "welcome back" screen is up.
 Future<void> signInAndPause(WidgetTester tester) async {
-  await tester.enterText(field('Email'), 'staff@example.com');
-  await tester.enterText(field('Password'), 'correct-horse-battery');
-  final button = find.widgetWithText(AbraButton, 'Sign in');
-  await tester.ensureVisible(button);
-  await tester.pump();
-  await tester.tap(button);
-  for (var i = 0; i < 30; i++) {
-    await tester.pump(const Duration(milliseconds: 20));
-  }
+  await htmlSend(tester, <String, dynamic>{
+    'type': 'abra_welcome',
+    'action': 'submit_login',
+    'email': 'staff@example.com',
+    'password': 'correct-horse-battery',
+  }, settle: false);
+  await htmlSend(tester, <String, dynamic>{
+    'type': 'abra_welcome',
+    'action': 'select_entity',
+    'entity': 'ABRA_TRAVELS',
+  }, settle: false);
 }
 
 void main() {

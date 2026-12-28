@@ -158,7 +158,8 @@ class ApiClient {
           'Accept-Language': ?languageTag,
           'Authorization': 'Bearer $accessToken',
           if (web) 'X-Abra-Client': 'web',
-          if (web) 'X-Abra-App': _config.appKind.name,
+          // Every app names itself: the server signs in to that app's account
+          'X-Abra-App': _config.appKind.name,
         },
         body: jsonEncode(body),
         withCredentials: web,
@@ -247,8 +248,7 @@ class ApiClient {
             'X-Request-Id': _requestIdFactory(),
             'Authorization': 'Bearer $accessToken',
             if (_config.clientType == ClientType.web) 'X-Abra-Client': 'web',
-            if (_config.clientType == ClientType.web)
-              'X-Abra-App': _config.appKind.name,
+            'X-Abra-App': _config.appKind.name,
           },
           extra: <String, Object?>{
             if (_config.clientType == ClientType.web) 'withCredentials': true,
@@ -323,10 +323,12 @@ class ApiClient {
       'Idempotency-Key': ?idempotencyKey,
       // Required by the server whenever the refresh cookie is relied upon.
       if (_config.clientType == ClientType.web) 'X-Abra-Client': 'web',
-      // Each app has its own refresh cookie, so signing into one app never
-      // signs another app on the same host in or out.
-      if (_config.clientType == ClientType.web)
-        'X-Abra-App': _config.appKind.name,
+      // Each app names itself, on web and mobile. On web each app has its own
+      // refresh cookie, so signing into one app never signs another app on the
+      // same host in or out. Everywhere, the server uses it to pick the
+      // account of this app when one email or phone has accounts in several
+      // Abra apps (customer, driver, operator, admin).
+      'X-Abra-App': _config.appKind.name,
     };
 
     final stopwatch = Stopwatch()..start();

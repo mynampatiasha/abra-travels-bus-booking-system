@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getPublicApiClient } from '../lib/abra-public-api-client';
 import type { SharedJourneyView } from '../lib/types';
 import { Icon } from './icon';
@@ -10,6 +10,14 @@ import { RefreshBar } from './refresh-bar';
 /** The family view, kept up to date in the browser. */
 export function SharedJourneyLive({ token, initial }: { token: string; initial: SharedJourneyView }) {
   const [journey, setJourney] = useState(initial);
+
+  // Said from the browser, so chat apps that only preview the link do not count. The traveller's own
+  // "See what family sees" opens the page with ?own=1, which is not the family opening it.
+  const works = initial.active;
+  useEffect(() => {
+    if (!works || new URLSearchParams(window.location.search).has('own')) return;
+    void getPublicApiClient().sharedJourneyOpened(token);
+  }, [token, works]);
 
   const refresh = async () => {
     const next = await getPublicApiClient().sharedJourney(token);

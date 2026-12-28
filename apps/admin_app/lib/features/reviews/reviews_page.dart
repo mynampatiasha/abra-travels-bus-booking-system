@@ -40,7 +40,10 @@ String _subjectText(AbraLocalizations l10n, JsonMap record) => l10n.text(
 /// waiting first. Opening one leads to the screen where its documents are
 /// checked.
 class ReviewsPage extends ConsumerWidget {
-  const ReviewsPage({super.key});
+  const ReviewsPage({this.initialStatus, super.key});
+
+  /// The status the list opens with.
+  final String? initialStatus;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -50,6 +53,7 @@ class ReviewsPage extends ConsumerWidget {
     return ResourcePage(
       scrollWholePage: true,
       path: 'onboarding/submissions',
+      initialFilters: <String, String>{'status': ?initialStatus},
       exportPath: canExport ? 'onboarding/submissions' : null,
       emptyTitle: 'No submissions waiting',
       emptyMessage: 'You are all caught up.',

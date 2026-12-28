@@ -265,13 +265,21 @@ describe('Operator cancels a customer booking (e2e, abra_operator_cancel_test)',
       'INVALID_STATE_TRANSITION',
     );
     const past = new Date(Date.now() - 3_600_000);
-    await col('trips').updateOne({ _id: leftTrip }, { $set: { status: 'SCHEDULED', departureAt: past } });
+    await col('trips').updateOne({ _id: leftTrip }, { $set: { status: 'DEPARTED', departureAt: past } });
     await col('bookings').updateOne({ _id: new Types.ObjectId(bookingId) }, { $set: { departureAt: past } });
     expect(errorCodeOf(await cancel(ownerA, bookingId, { reason: 'Too late now' }).expect(409))).toBe(
       'INVALID_STATE_TRANSITION',
     );
     expect((await col('bookings').findOne({ _id: new Types.ObjectId(bookingId) }))?.status).toBe('CONFIRMED');
     expect((await col('seat_inventory').findOne({ tripId: leftTrip, seatNumber: '1' }))?.status).toBe('BOOKED');
+
+    // A delayed trip that has not started yet (SCHEDULED) can still be cancelled by the operator.
+    const delayedTrip = new Types.ObjectId();
+    await addTrip(delayedTrip, opA, 30);
+    const delayedBooking = await bookAndPay(['2'], delayedTrip);
+    await col('trips').updateOne({ _id: delayedTrip }, { $set: { status: 'SCHEDULED', departureAt: past } });
+    await col('bookings').updateOne({ _id: new Types.ObjectId(delayedBooking) }, { $set: { departureAt: past } });
+    await cancel(ownerA, delayedBooking, { reason: 'Bus delayed, not started' }).expect(200);
   });
 
   it('tells the customer once (one notice, one booking_cancelled message per channel, no trip_cancelled)', async () => {
@@ -296,6 +304,9 @@ describe('Operator cancels a customer booking (e2e, abra_operator_cancel_test)',
     const channels = messages.map((m) => String(m.channel));
     expect(new Set(channels).size).toBe(channels.length);
     expect(messages.filter((m) => m.templateKey === 'trip_cancelled')).toHaveLength(0);
+    // Nothing is approved in this database, so every channel has the operator's words
+    expect(messages.every((m) => m.templateKey === 'booking_cancelled_operator')).toBe(true);
+    expect(messages.some((m) => String(m.body).includes('as requested'))).toBe(false);
   });
 
   it('a partner booking: the approved refund goes back to the partner wallet and the partner gets booking.cancelled', async () => {

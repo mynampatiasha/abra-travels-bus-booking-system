@@ -10,6 +10,7 @@ import {
   CouponsExportController,
   OfferRequestsAdminController,
   OfferRequestsClientController,
+  OfferRequestsClientExportController,
   OffersPublicController,
 } from './coupons';
 import {
@@ -46,6 +47,7 @@ import {
     CouponsAdminController,
     OfferRequestsAdminController,
     OfferRequestsClientExtraController,
+    OfferRequestsClientExportController,
     OfferRequestsClientController,
     OffersPublicController,
     WelcomeOfferAdminController,

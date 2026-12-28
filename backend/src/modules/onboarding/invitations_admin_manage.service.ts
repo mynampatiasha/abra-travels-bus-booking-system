@@ -70,8 +70,8 @@ export class InvitationsManageService {
     }
     const email = change.email?.toLowerCase();
     const emailChanged = email !== undefined && email !== before.email;
-    if (emailChanged && (await this.users.findByLoginIdentifier(email))) {
-      throw new ApiException('ALREADY_REGISTERED', 'An account already exists for this email.');
+    if (emailChanged && (await this.users.findByLoginIdentifier(email, 'OPERATOR_STAFF'))) {
+      throw new ApiException('ALREADY_REGISTERED', 'An operator account already exists for this email.');
     }
 
     const set: Partial<OnboardingInvitation> = {};

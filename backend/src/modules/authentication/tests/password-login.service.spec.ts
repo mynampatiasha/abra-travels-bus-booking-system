@@ -179,7 +179,7 @@ describe('PasswordLoginService', () => {
     }
   });
 
-  it.each(['SUSPENDED', 'DEACTIVATED', 'INVITED'] as const)(
+  it.each(['SUSPENDED', 'INVITED'] as const)(
     'reveals a %s account only after the correct password',
     async (status) => {
       const { login } = await setup({ status });
@@ -189,6 +189,13 @@ describe('PasswordLoginService', () => {
       expect((await failureOf(login('asha@example.com', PASSWORD))).code).toBe('ACCOUNT_DISABLED');
     },
   );
+
+  it('never finds a deleted (DEACTIVATED) account, even with the correct password', async () => {
+    const { login } = await setup({ status: 'DEACTIVATED' });
+    expect((await failureOf(login('asha@example.com', PASSWORD))).code).toBe(
+      'INVALID_CREDENTIALS',
+    );
+  });
 
   it('upgrades a hash made with older parameters on successful sign-in', async () => {
     const { login, user, hasher } = await setup();

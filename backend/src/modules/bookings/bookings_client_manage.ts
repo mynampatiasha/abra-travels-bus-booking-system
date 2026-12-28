@@ -45,8 +45,11 @@ export class BookingsClientController {
       'Requires bookings.read and an operator account. Paid bookings split into upcoming, completed, part cancelled ' +
       'and cancelled (they add up to the total), what customers paid, the refund money and the net.',
   })
-  summary(@CurrentActor() actor: AuthenticatedUserActor): Promise<OperatorBookingSummary> {
-    return this.bookings.summaryForOperator(actor);
+  summary(
+    @CurrentActor() actor: AuthenticatedUserActor,
+    @Query() query: BookingListQueryDto,
+  ): Promise<OperatorBookingSummary> {
+    return this.bookings.summaryForOperator(actor, query);
   }
 
   @Get('export')

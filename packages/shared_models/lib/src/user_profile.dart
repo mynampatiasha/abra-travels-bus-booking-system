@@ -23,6 +23,7 @@ final class UserProfile {
     this.partnerId,
     this.lastLoginAt,
     this.createdAt,
+    this.mustChangePassword = false,
   });
 
   factory UserProfile.fromJson(JsonMap json) {
@@ -43,6 +44,7 @@ final class UserProfile {
       mfaEnabled: reader.boolean('mfaEnabled'),
       lastLoginAt: reader.dateTimeOrNull('lastLoginAt'),
       createdAt: reader.dateTimeOrNull('createdAt'),
+      mustChangePassword: json['mustChangePassword'] == true,
     );
   }
 
@@ -66,6 +68,9 @@ final class UserProfile {
   final DateTime? lastLoginAt;
   final DateTime? createdAt;
 
+  /// The password was made by somebody else: a new one must be chosen first.
+  final bool mustChangePassword;
+
   JsonMap toJson() => <String, Object?>{
     'id': id,
     'name': name,
@@ -82,6 +87,7 @@ final class UserProfile {
     'mfaEnabled': mfaEnabled,
     'lastLoginAt': lastLoginAt?.toIso8601String(),
     'createdAt': createdAt?.toIso8601String(),
+    'mustChangePassword': mustChangePassword,
   };
 }
 

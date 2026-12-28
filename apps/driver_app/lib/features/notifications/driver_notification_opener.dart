@@ -84,7 +84,11 @@ abstract final class DriverNotificationOpener {
                targetPath.startsWith('/reports') ||
                targetPath == '/reports') {
       targetPath = DriverRoutes.reports;
-    } else if (targetPath == '/alerts' || targetPath == '/notifications') {
+    } else if (targetPath == '/alerts' ||
+        targetPath == '/notifications' ||
+        targetPath == '/sos' ||
+        targetPath.startsWith('/sos/') ||
+        targetPath.startsWith('/my-trips')) {
       targetPath = DriverRoutes.alerts;
     } else if (targetPath == '/dashboard' || targetPath == '/home') {
       targetPath = DriverRoutes.home;

@@ -10,7 +10,7 @@ export const RATING_TAGS = [
 ] as const;
 export type RatingTag = (typeof RATING_TAGS)[number];
 
-export const RATING_FOLLOW_UP_STATUSES = ['PENDING', 'COMPLETED'] as const;
+export const RATING_FOLLOW_UP_STATUSES = ['PENDING', 'COMPLETED', 'NO_FOLLOW_UP_NEEDED'] as const;
 export type RatingFollowUpStatus = (typeof RATING_FOLLOW_UP_STATUSES)[number];
 
 /** Customers can edit their rating for 24 hours after submitting it. */
@@ -74,3 +74,29 @@ bookingRatingSchema.index({ bookingId: 1 }, { unique: true });
 bookingRatingSchema.index({ operatorId: 1, createdAt: -1 });
 bookingRatingSchema.index({ createdAt: -1 });
 bookingRatingSchema.index({ customerId: 1, createdAt: -1 });
+
+export const RATING_LINK_MODEL = 'RatingLink';
+
+/** Public rating links expire 30 days after the trip. */
+export const RATING_LINK_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+export interface RatingLink {
+  bookingId: Types.ObjectId;
+  tokenHash: string;
+  expiresAt: Date;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+export const ratingLinkSchema = new Schema<RatingLink>(
+  {
+    bookingId: { type: Schema.Types.ObjectId, required: true },
+    tokenHash: { type: String, required: true, trim: true, maxlength: 64 },
+    expiresAt: { type: Date, required: true },
+  },
+  { collection: 'rating_links', timestamps: true, versionKey: false },
+);
+
+ratingLinkSchema.index({ bookingId: 1 }, { unique: true });
+ratingLinkSchema.index({ tokenHash: 1 }, { unique: true });
+ratingLinkSchema.index({ expiresAt: 1 });

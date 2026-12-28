@@ -64,7 +64,7 @@ export class IncidentsAdminManageService {
     return `INC-${year}-${rand}`;
   }
 
-  async list(filters?: { status?: string; severity?: string; search?: string }): Promise<Incident[]> {
+  async list(filters?: { status?: string; severity?: string; search?: string }, limit = 100): Promise<Incident[]> {
     const query: Record<string, unknown> = {};
     if (filters?.status) query.status = filters.status.toUpperCase();
     if (filters?.severity) query.severity = filters.severity.toUpperCase();
@@ -76,7 +76,7 @@ export class IncidentsAdminManageService {
         { busRegistration: { $regex: filters.search, $options: 'i' } },
       ];
     }
-    const rows = await this.incidents.find(query).sort({ createdAt: -1 }).limit(100).lean<Incident[]>().exec();
+    const rows = await this.incidents.find(query).sort({ createdAt: -1 }).limit(limit).lean<Incident[]>().exec();
     return this.withTripLabels(rows);
   }
 
@@ -262,12 +262,12 @@ export class IncidentsAdminManageService {
     });
   }
 
-  async exportIncidents(filters?: { status?: string; severity?: string }): Promise<{
+  async exportIncidents(filters?: { status?: string; severity?: string; search?: string }): Promise<{
     exportedAt: string;
     count: number;
     incidents: Incident[];
   }> {
-    const list = await this.list(filters);
+    const list = await this.list(filters, 20_000);
     return {
       exportedAt: new Date().toISOString(),
       count: list.length,

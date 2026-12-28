@@ -40,6 +40,23 @@ SeatToggleOutcome toggleSeat(WidgetRef ref, String tripId, Seat seat) {
 /// Chooses the first boarding and the last dropping point of [trip] when
 /// nothing is chosen yet, so a customer who comes straight to the seats
 /// (a link, a restart) still has a complete choice.
+/// The dropping points of [trip] that come after the chosen boarding point:
+/// nobody gets off before they get on. All of them when none is chosen yet.
+List<TripPoint> droppingPointsAfter(TripDetail trip, String? boardingPointId) {
+  final boarding = trip.boardingPoints
+      .where((p) => p.id == boardingPointId)
+      .firstOrNull;
+  if (boarding == null) return trip.droppingPoints;
+  return trip.droppingPoints
+      .where((p) => p.time.isAfter(boarding.time))
+      .toList(growable: false);
+}
+
+/// Boarding points with a dropping point after them.
+List<TripPoint> usableBoardingPoints(TripDetail trip) => trip.boardingPoints
+    .where((b) => trip.droppingPoints.any((d) => d.time.isAfter(b.time)))
+    .toList(growable: false);
+
 void applyTripDefaults(WidgetRef ref, TripDetail trip) {
   final selection = ref.read(tripSelectionProvider(trip.id));
   if (selection.boardingPointId != null && selection.droppingPointId != null) {

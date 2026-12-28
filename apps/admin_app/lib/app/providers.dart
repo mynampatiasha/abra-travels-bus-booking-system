@@ -7,6 +7,7 @@ import 'package:shared_notifications/shared_notifications.dart';
 import 'package:shared_permissions/shared_permissions.dart';
 
 import '../bootstrap/app_dependencies.dart';
+import '../features/auth/signed_out_arrival.dart';
 
 /// Active theme mode (Light or Dark).
 final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
@@ -103,6 +104,9 @@ enum AccessLevel {
   /// refuses everything else for this session.
   mfaSetupRequired,
 
+  /// Signed in with a password somebody else made: a new one comes first.
+  passwordChangeRequired,
+
   /// The permissions could not be loaded.
   failed,
   granted,
@@ -158,6 +162,9 @@ class AccessController extends Notifier<AccessState> {
         if (mfaEnrollmentRequired) {
           return AccessState(AccessLevel.mfaSetupRequired, user: user);
         }
+        if (user.mustChangePassword) {
+          return AccessState(AccessLevel.passwordChangeRequired, user: user);
+        }
         Future<void>.microtask(() => _load(user));
         return AccessState(AccessLevel.pending, user: user);
     }
@@ -205,6 +212,11 @@ class StartupController extends Notifier<AppFailure?> {
 
   Future<void> restore() async {
     state = null;
+    if (ref.read(signedOutArrivalProvider)) {
+      // Signed out of Corporate Travels: end this session, do not reopen it.
+      await ref.read(sessionManagerProvider).signOut();
+      return;
+    }
     final result = await ref.read(sessionManagerProvider).restore();
     if (!ref.mounted) return;
     state = result.failureOrNull;

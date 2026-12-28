@@ -68,6 +68,8 @@ export const environmentShape = z.object({
   FLEET_API_URL: z.url().optional(),
   FLEET_WEB_URL: z.url().optional(),
   FLEET_PORTAL_SECRET: z.string().min(24).optional(),
+  /** HRM, TMS and Sales & Marketing of Corporate Travels inside the admin app. OFF by default. */
+  COMMON_MODULES_ENABLED: booleanFlag.default(false),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
   API_DOCS_ENABLED: booleanFlag.optional(),
 

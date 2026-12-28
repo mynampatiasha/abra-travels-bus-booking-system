@@ -128,15 +128,15 @@ describe('Fares Management e2e (abra_supply_test)', () => {
 
     // Verify customer pays calculation:
     // fare = 100000
-    // cm = 8% = 8000
-    // gst = 5% of (100000 + 8000) = 5400
-    // fee = 500
-    // total = 100000 + 8000 + 5400 + 500 = 113900
+    // cm = 0: no commission rule is set in this test, and none is made up
+    // gst = 5% of 100000 = 5000
+    // fee = 4900, the standard convenience fee
+    // total = 100000 + 5000 + 4900 = 109900
     expect(fare.customerPaysWeekday.fare).toBe(100000);
-    expect(fare.customerPaysWeekday.cm).toBe(8000);
-    expect(fare.customerPaysWeekday.gst).toBe(5400);
-    expect(fare.customerPaysWeekday.fee).toBe(500);
-    expect(fare.customerPaysWeekday.total).toBe(113900);
+    expect(fare.customerPaysWeekday.cm).toBe(0);
+    expect(fare.customerPaysWeekday.gst).toBe(5000);
+    expect(fare.customerPaysWeekday.fee).toBe(4900);
+    expect(fare.customerPaysWeekday.total).toBe(109900);
   });
 
   it('A2: refuses a seat type that is not an active bus type', async () => {

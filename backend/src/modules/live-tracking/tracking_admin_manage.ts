@@ -16,8 +16,11 @@ export class TrackingAdminManageController {
   async listTrips(
     @Query('status') status?: string,
     @Query('search') search?: string,
+    @Query('operatorId') operatorId?: string,
+    @Query('routeId') routeId?: string,
+    @Query('busType') busType?: string,
   ) {
-    return this.trackingService.getAdminTrackingTrips({ status, search });
+    return this.trackingService.getAdminTrackingTrips({ status, search, operatorId, routeId, busType });
   }
 
   @Get('trips/:id')
@@ -40,8 +43,11 @@ export class TrackingAdminManageController {
   async exportTracking(
     @Query('status') status?: string,
     @Query('search') search?: string,
+    @Query('operatorId') operatorId?: string,
+    @Query('routeId') routeId?: string,
+    @Query('busType') busType?: string,
   ) {
-    const data = await this.trackingService.getAdminTrackingTrips({ status, search });
+    const data = await this.trackingService.getAdminTrackingTrips({ status, search, operatorId, routeId, busType });
     return {
       exportedAt: new Date().toISOString(),
       count: data.length,

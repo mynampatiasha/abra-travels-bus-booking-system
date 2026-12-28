@@ -22,6 +22,7 @@ describe('TripSharingCoreService', () => {
       find: jest.fn(),
       findById: jest.fn(),
       findOneAndUpdate: jest.fn(),
+      updateOne: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue({}) }),
     };
     mockTripsModel = {
       findById: jest.fn(),
@@ -169,6 +170,18 @@ describe('TripSharingCoreService', () => {
       expect(res.active).toBe(true);
       expect(res.latitude).toBe(17.385);
       expect(res.speed).toBe(55);
+      // Reading alone (a website server, a chat preview) is not an opening
+      expect(mockSharesModel.updateOne).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('recordOpened', () => {
+    it('saves the time, only on a link that still works', async () => {
+      await expect(service.recordOpened('validtoken')).resolves.toEqual({ success: true });
+      expect(mockSharesModel.updateOne).toHaveBeenCalledWith(
+        { token: 'validtoken', isRevoked: false, expiresAt: { $gt: expect.any(Date) } },
+        { $set: { openedAt: expect.any(Date) } },
+      );
     });
   });
 

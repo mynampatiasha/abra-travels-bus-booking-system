@@ -71,6 +71,8 @@ export interface ClientFareView {
   version: number;
   fareRuleSetVersionId: string;
   customerPaysWeekday: CustomerPayBreakdown;
+  customerPaysWeekend: CustomerPayBreakdown;
+  customerPaysFestival: CustomerPayBreakdown;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -206,6 +208,13 @@ export class FaresClientManageService {
       routeId: fare.routeId.toHexString(),
       busTypeKey: keys.get(fare.seatType.trim()),
     });
+    // The same live rates for all three days
+    const pricing = {
+      commissionMode: rate?.mode,
+      commissionValue: rate?.value,
+      gstPct: resolvedFees.gstPct,
+      convenienceFeePaise: resolvedFees.convenienceFeePaise,
+    };
     return {
       id: fare._id.toString(),
       operatorId: fare.operatorId.toString(),
@@ -219,12 +228,9 @@ export class FaresClientManageService {
       status: fare.status,
       version: fare.version ?? 1,
       fareRuleSetVersionId: (fare.fareRuleSetVersionId ?? fare._id).toString(),
-      customerPaysWeekday: calculateCustomerPays(fare.weekday, {
-        commissionMode: rate?.mode,
-        commissionValue: rate?.value,
-        gstPct: resolvedFees.gstPct,
-        convenienceFeePaise: resolvedFees.convenienceFeePaise,
-      }),
+      customerPaysWeekday: calculateCustomerPays(fare.weekday, pricing),
+      customerPaysWeekend: calculateCustomerPays(fare.weekend, pricing),
+      customerPaysFestival: calculateCustomerPays(fare.festival, pricing),
       createdAt: fare.createdAt ? fare.createdAt.toISOString() : undefined,
       updatedAt: fare.updatedAt ? fare.updatedAt.toISOString() : undefined,
     };

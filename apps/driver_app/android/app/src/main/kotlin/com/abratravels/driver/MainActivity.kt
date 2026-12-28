@@ -1,9 +1,11 @@
 package com.abratravels.driver
 
 import android.Manifest
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -13,6 +15,23 @@ private const val NOTIFICATION_REQUEST = 4201
 
 class MainActivity : FlutterActivity() {
     private var waiting: MethodChannel.Result? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        createPushChannel()
+    }
+
+    /** The channel push messages arrive on while the app is closed (Android 8 and newer). */
+    private fun createPushChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = getSystemService(NotificationManager::class.java)
+        val channel = NotificationChannel(
+            "high_priority_channel",
+            "Trip and duty updates",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply { description = "Trip assignments, trip changes and important service alerts" }
+        manager.createNotificationChannel(channel)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)

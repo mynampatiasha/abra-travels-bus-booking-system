@@ -313,7 +313,7 @@ class _ClientRoutesScreenState extends ConsumerState<ClientRoutesScreen> {
                           const SizedBox(height: 12),
                           const Text('No routes yet', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AbraColors.textPrimary)),
                           const SizedBox(height: 4),
-                          const Text('Ask Abra to assign routes, or create trips on existing routes.', style: TextStyle(fontSize: 13, color: AbraColors.textSecondary)),
+                          const Text('Press Add route to make your first route.', style: TextStyle(fontSize: 13, color: AbraColors.textSecondary)),
                           const SizedBox(height: 16),
                           FilledButton.icon(
                             icon: const Icon(Icons.add, size: 16),
@@ -789,7 +789,13 @@ class _ClientRoutesScreenState extends ConsumerState<ClientRoutesScreen> {
                           onPressed: () {
                             setDlgState(() {
                               final lastOffset = formStops.isNotEmpty ? (formStops.last['offset'] as int) : 0;
-                              final first = places.first;
+                              // A place of the right city that is not on the route yet.
+                              final city = formStops.isEmpty ? fromCity : toCity;
+                              final used = <Object?>{for (final s in formStops) s['placeId']};
+                              final free = places.where((p) => !used.contains(p['id'])).toList();
+                              final first = free.where((p) => p['city'] == city).firstOrNull ??
+                                  free.firstOrNull ??
+                                  places.first;
                               formStops.add({
                                 'placeId': first['id'],
                                 'name': first['name'],
@@ -885,8 +891,9 @@ class _ClientRoutesScreenState extends ConsumerState<ClientRoutesScreen> {
                             ),
                             const SizedBox(width: 6),
                             SizedBox(
-                              width: 65,
+                              width: 84,
                               child: TextFormField(
+                                key: ObjectKey(formStops[i]),
                                 initialValue: '${formStops[i]['offset']}',
                                 keyboardType: TextInputType.number,
                                 decoration: const InputDecoration(isDense: true, labelText: '+Min'),

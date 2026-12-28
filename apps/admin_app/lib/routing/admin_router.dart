@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_authentication/shared_authentication.dart';
 import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
 
@@ -18,8 +19,10 @@ import '../features/catalogue/pages/locations_page.dart';
 import '../features/catalogue/pages/operators_page.dart';
 import '../features/catalogue/pages/routes_page.dart';
 import '../features/commission/commission_admin_manage_screen.dart';
+import '../features/common_modules/common_module_page.dart';
 import '../features/customers/admin_customers.dart';
 import '../features/dashboard/admin_dashboard_page.dart';
+import '../features/dashboard/dashboard_scope.dart';
 import '../features/invitations/invitations_page.dart';
 import '../features/kyc/admin_kyc_configuration.dart';
 import '../features/portal/choose_system_screen.dart';
@@ -62,9 +65,9 @@ import 'admin_routes.dart';
 
 final adminRouterProvider = Provider<GoRouter>((ref) {
   final accessChanges = _ChangeSignal();
-  // The welcome page is for someone who opens the app signed out. Once a
-  // session has existed in this visit (signing out, a session the server
-  // ended), sign-in opens directly, with its explanation.
+  // The welcome page (Nexa.AI) is for someone who opens the app signed out or
+  // has signed out, here or in Corporate Travels. Only when the server ended
+  // a session of this visit does sign-in open directly, with its explanation.
   var hadSession = false;
   ref
     ..listen(accessProvider, (_, next) {
@@ -75,6 +78,7 @@ final adminRouterProvider = Provider<GoRouter>((ref) {
       accessChanges.notify();
     })
     ..listen(portalChoicePendingProvider, (_, _) => accessChanges.notify())
+    ..listen(fleetOnlyTicketProvider, (_, _) => accessChanges.notify())
     ..onDispose(accessChanges.dispose);
 
   final pages = <String, Widget>{
@@ -153,8 +157,12 @@ final adminRouterProvider = Provider<GoRouter>((ref) {
       path: state.uri.path,
       from: state.uri.queryParameters[AdminRoutes.fromParameter],
       tab: state.uri.queryParameters['tab'],
-      welcomeFirst: !hadSession,
+      welcomeFirst:
+          !hadSession ||
+          ref.read(sessionManagerProvider).state !=
+              const AuthSignedOut(SignedOutReason.sessionExpired),
       choosePending: ref.read(portalChoicePendingProvider),
+      hasFleetTicket: ref.read(fleetOnlyTicketProvider) != null,
     ),
     errorBuilder: (context, state) =>
         const Scaffold(body: AbraStateView(kind: AbraStateKind.notFound)),
@@ -181,7 +189,9 @@ final adminRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: AdminRoutes.chooseSystem,
-        builder: (context, state) => const ChooseSystemScreen(),
+        builder: (context, state) => ChooseSystemScreen(
+          from: state.uri.queryParameters[AdminRoutes.fromParameter],
+        ),
       ),
       GoRoute(
         path: AdminRoutes.home,
@@ -201,16 +211,26 @@ final adminRouterProvider = Provider<GoRouter>((ref) {
               pageBuilder: (context, state) {
                 final search = state.uri.queryParameters['search'];
                 final openId = state.uri.queryParameters['open'];
+                final scope = DashboardScope.of(state.uri);
                 final Widget page = switch (entry.key) {
-                  AdminRoutes.bookings => AdminBookingsPage(initialSearch: search),
-                  AdminRoutes.operators => OperatorsPage(initialSearch: search),
-                  AdminRoutes.buses => BusesAdminManageScreen(initialSearch: search),
-                  AdminRoutes.trips => AdminTripsPage(initialSearch: search),
+                  AdminRoutes.bookings => AdminBookingsPage(initialSearch: search, scope: scope),
+                  AdminRoutes.operators => OperatorsPage(initialSearch: search, scope: scope),
+                  AdminRoutes.buses => BusesAdminManageScreen(initialSearch: search, scope: scope),
+                  AdminRoutes.trips => AdminTripsPage(initialSearch: search, scope: scope),
                   AdminRoutes.customers => AdminCustomersPage(initialSearch: search),
                   AdminRoutes.tickets => AdminTicketsPage(initialSearch: search, initialOpenId: openId),
-                  AdminRoutes.refunds => AdminRefundsPage(initialOpenId: openId),
-                  AdminRoutes.settlements => AdminSettlementsPage(initialOpenId: openId),
+                  AdminRoutes.refunds => AdminRefundsPage(initialOpenId: openId, scope: scope),
+                  AdminRoutes.settlements => AdminSettlementsPage(initialOpenId: openId, scope: scope),
                   AdminRoutes.sos => AdminSosPage(initialOpenId: openId),
+                  AdminRoutes.reports => AdminReportsPage(
+                    initialType: state.uri.queryParameters['type'],
+                    scope: scope,
+                  ),
+                  AdminRoutes.payments when scope != null => AdminPaymentsPage(scope: scope),
+                  AdminRoutes.tracking when scope != null => AdminTrackingPage(scope: scope),
+                  AdminRoutes.ratings => AdminRatingsPage(scope: scope, initialOpenId: openId),
+                  AdminRoutes.reviews when scope != null => const ReviewsPage(initialStatus: 'PENDING'),
+                  AdminRoutes.places when scope != null => const PlacesAdminManageScreen(waitingRequests: true),
                   _ => entry.value,
                 };
                 return CustomTransitionPage<void>(
@@ -221,10 +241,27 @@ final adminRouterProvider = Provider<GoRouter>((ref) {
                       AbraMotion.isReduced(context)
                       ? child
                       : FadeTransition(opacity: animation, child: child),
-                  child: _PermissionGate(path: entry.key, child: page),
+                  child: _PermissionGate(
+                    path: entry.key,
+                    // Other dashboard filters or another report are a new page, not the old one kept
+                    child: KeyedSubtree(
+                      key: ValueKey<String>(
+                        scope != null || entry.key == AdminRoutes.reports ? state.uri.query : '',
+                      ),
+                      child: page,
+                    ),
+                  ),
                 );
               },
             ),
+          // One page for all of them, so the frame stays while moving between them
+          GoRoute(
+            path: '${AdminRoutes.common}/:pageId',
+            pageBuilder: (context, state) => NoTransitionPage<void>(
+              key: const ValueKey<String>('common-modules'),
+              child: CommonModulePage(pageId: state.pathParameters['pageId']!),
+            ),
+          ),
           GoRoute(
             path: '${AdminRoutes.operators}/:id',
             builder: (context, state) => _PermissionGate(

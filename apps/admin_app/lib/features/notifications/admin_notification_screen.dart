@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shared_notifications/shared_notifications.dart';
 import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
 import 'admin_notification_opener.dart';
+import 'admin_notification_tile.dart';
 
 class AdminNotificationScreen extends ConsumerStatefulWidget {
   const AdminNotificationScreen({super.key});
@@ -24,29 +24,6 @@ class _AdminNotificationScreenState
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) ref.read(notificationCenterProvider).refresh();
     });
-  }
-
-  /// Icon, background and colour of a notification, by what it is about.
-  (IconData, Color, Color) _look(NotificationItem item) {
-    if (item.type.contains('approved')) {
-      return (
-        Icons.verified_user_outlined,
-        AbraColors.tealContainer,
-        AbraColors.teal,
-      );
-    }
-    if (item.type.contains('rejected')) {
-      return (
-        Icons.error_outline,
-        AbraColors.dangerContainer,
-        AbraColors.danger,
-      );
-    }
-    return (
-      Icons.description_outlined,
-      AbraColors.skyContainer,
-      AbraColors.blue,
-    );
   }
 
   @override
@@ -166,67 +143,9 @@ class _AdminNotificationScreenState
                       const SizedBox(height: AbraSpacing.sm),
                   itemBuilder: (context, index) {
                     final item = items[index];
-                    final look = _look(item);
-                    return AbraCard(
-                      semanticLabel:
-                          '${item.title}. ${item.body}${item.read ? '' : '. Unread'}',
+                    return AdminNotificationTile(
+                      item: item,
                       onTap: () => AdminNotificationOpener.open(context, item),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            width: 44,
-                            height: 44,
-                            decoration: BoxDecoration(
-                              color: look.$2,
-                              borderRadius: AbraRadius.medium,
-                            ),
-                            child: Icon(look.$1, color: look.$3),
-                          ),
-                          const SizedBox(width: AbraSpacing.md),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  item.title,
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    fontWeight: item.read
-                                        ? FontWeight.w600
-                                        : FontWeight.w800,
-                                  ),
-                                ),
-                                const SizedBox(height: AbraSpacing.xxs),
-                                Text(
-                                  item.body,
-                                  maxLines: 3,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    color: AbraColors.textSecondary,
-                                  ),
-                                ),
-                                const SizedBox(height: AbraSpacing.xs),
-                                Text(
-                                  timeAgo(item.createdAt),
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: AbraColors.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (!item.read)
-                            Container(
-                              width: 10,
-                              height: 10,
-                              margin: const EdgeInsets.only(top: 6),
-                              decoration: const BoxDecoration(
-                                color: AbraColors.blue,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                        ],
-                      ),
                     );
                   },
               ),

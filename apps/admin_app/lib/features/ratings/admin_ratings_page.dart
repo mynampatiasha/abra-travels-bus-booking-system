@@ -1,31 +1,53 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_permissions/shared_permissions.dart';
 import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
+import '../../core/failure_text.dart';
 import '../../l10n/admin_strings.dart';
+import '../../routing/admin_routes.dart';
+import '../dashboard/dashboard_scope.dart';
 
 class RatingsFilter {
-  const RatingsFilter({this.from, this.to, this.stars});
+  const RatingsFilter({
+    this.from,
+    this.to,
+    this.stars,
+    this.followUpStatus,
+    this.scope,
+  });
 
   final DateTime? from;
   final DateTime? to;
   final int? stars;
+  final String? followUpStatus;
+
+  /// The dashboard's filters, when "Customer rating" opened the page. Its days are [from] and [to].
+  final DashboardScope? scope;
 
   RatingsFilter copyWith({
     DateTime? from,
     DateTime? to,
     int? stars,
+    String? followUpStatus,
     bool clearDates = false,
     bool clearStars = false,
+    bool clearFollowUpStatus = false,
   }) =>
       RatingsFilter(
         from: clearDates ? null : (from ?? this.from),
         to: clearDates ? null : (to ?? this.to),
         stars: clearStars ? null : (stars ?? this.stars),
+        followUpStatus: clearFollowUpStatus
+            ? null
+            : (followUpStatus ?? this.followUpStatus),
+        scope: scope,
       );
 
   @override
@@ -33,10 +55,12 @@ class RatingsFilter {
       other is RatingsFilter &&
       other.from == from &&
       other.to == to &&
-      other.stars == stars;
+      other.stars == stars &&
+      other.followUpStatus == followUpStatus &&
+      other.scope == scope;
 
   @override
-  int get hashCode => Object.hash(from, to, stars);
+  int get hashCode => Object.hash(from, to, stars, followUpStatus, scope);
 }
 
 String _apiDate(DateTime dt) {
@@ -45,17 +69,25 @@ String _apiDate(DateTime dt) {
   return '${dt.year}-$m-$d';
 }
 
+Map<String, Object?> _adminRatingsQuery(RatingsFilter filter, {int page = 1}) =>
+    <String, Object?>{
+      'page': page,
+      'pageSize': 50,
+      ...?filter.scope?.listFilters,
+      if (filter.from != null) 'from': _apiDate(filter.from!),
+      if (filter.to != null) 'to': _apiDate(filter.to!),
+      if (filter.stars != null) 'stars': filter.stars,
+      if (filter.followUpStatus != null)
+        'followUpStatus': filter.followUpStatus,
+    };
+
 final adminRatingsProvider = FutureProvider.autoDispose
     .family<AbraRatingsPageData, RatingsFilter>((ref, filter) async {
   final client = ref.watch(appDependenciesProvider).apiClient;
-  final query = <String, Object?>{
-    'page': 1,
-    'pageSize': 50,
-    if (filter.from != null) 'from': _apiDate(filter.from!),
-    if (filter.to != null) 'to': _apiDate(filter.to!),
-    if (filter.stars != null) 'stars': filter.stars,
-  };
-  final response = await client.get('admin/ratings', query: query);
+  final response = await client.get(
+    'admin/ratings',
+    query: _adminRatingsQuery(filter),
+  );
   return AbraRatingsPageData.fromJson(
     Map<String, Object?>.from(response.data as Map),
   );
@@ -63,14 +95,111 @@ final adminRatingsProvider = FutureProvider.autoDispose
 
 /// Admin customer ratings list, average summary, 5..1 breakdown, and follow-up actions.
 class AdminRatingsPage extends ConsumerStatefulWidget {
-  const AdminRatingsPage({super.key});
+  const AdminRatingsPage({this.scope, this.initialOpenId, super.key});
+
+  final DashboardScope? scope;
+
+  /// The PNR (or id) of one feedback to show at once.
+  final String? initialOpenId;
 
   @override
   ConsumerState<AdminRatingsPage> createState() => _AdminRatingsPageState();
 }
 
 class _AdminRatingsPageState extends ConsumerState<AdminRatingsPage> {
-  RatingsFilter _filter = const RatingsFilter();
+  late RatingsFilter _filter = RatingsFilter(
+    from: DateTime.tryParse(widget.scope?.from ?? ''),
+    to: DateTime.tryParse(widget.scope?.to ?? ''),
+    scope: widget.scope,
+  );
+  int _loadedPage = 1;
+  bool _loadingMore = false;
+  final List<AbraRatingItem> _extraItems = <AbraRatingItem>[];
+
+  void _updateFilter(RatingsFilter next) {
+    setState(() {
+      _filter = next;
+      _loadedPage = 1;
+      _extraItems.clear();
+      _loadingMore = false;
+    });
+  }
+
+  Future<void> _loadMore() async {
+    if (_loadingMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final client = ref.read(appDependenciesProvider).apiClient;
+      final nextPage = _loadedPage + 1;
+      final response = await client.get(
+        'admin/ratings',
+        query: _adminRatingsQuery(_filter, page: nextPage),
+      );
+      final pageData = AbraRatingsPageData.fromJson(
+        Map<String, Object?>.from(response.data as Map),
+      );
+      if (!mounted) return;
+      setState(() {
+        _loadedPage = nextPage;
+        _extraItems.addAll(pageData.items);
+        _loadingMore = false;
+      });
+    } on Object catch (err) {
+      if (!mounted) return;
+      setState(() => _loadingMore = false);
+      AbraToast.error(
+        context,
+        failureText(AbraLocalizations.of(context), err),
+      );
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _openAfterBuild();
+  }
+
+  @override
+  void didUpdateWidget(covariant AdminRatingsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialOpenId != oldWidget.initialOpenId) _openAfterBuild(refresh: true);
+  }
+
+  /// Shows the feedback named in the address (a tapped notification), over the list.
+  void _openAfterBuild({bool refresh = false}) {
+    final open = widget.initialOpenId ?? '';
+    if (open.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (refresh) ref.invalidate(adminRatingsProvider(_filter));
+      unawaited(_open(open));
+    });
+  }
+
+  Future<void> _open(String open) async {
+    final client = ref.read(appDependenciesProvider).apiClient;
+    final AbraRatingItem item;
+    try {
+      final response = await client.get('admin/ratings/${Uri.encodeComponent(open)}');
+      item = AbraRatingItem.fromJson(Map<String, Object?>.from(response.data as Map));
+    } on Object {
+      if (!mounted) return;
+      AbraToast.error(context, AbraLocalizations.of(context).text(AbraStrings.stateNotFoundTitle));
+      return;
+    }
+    if (!mounted) return;
+    await showAbraRating(
+      context,
+      item: item,
+      labels: _labels(context),
+      canManage: ref.read(accessProvider).can(PermissionKeys.ratingsManage),
+      showOperatorName: true,
+      onMarkComplete: _markComplete,
+    );
+    // Back to the plain list, so tapping the same notification opens it again
+    if (mounted && widget.initialOpenId == open) context.go(AdminRoutes.ratings);
+  }
 
   Future<void> _pickDateRange() async {
     final now = DateTime.now();
@@ -91,17 +220,22 @@ class _AdminRatingsPageState extends ConsumerState<AdminRatingsPage> {
 
   Future<void> _markComplete(String id, String? note) async {
     final client = ref.read(appDependenciesProvider).apiClient;
-    await client.patch(
-      'admin/ratings/$id/complete',
-      body: <String, Object?>{
-        if (note != null && note.isNotEmpty) 'note': note,
-      },
-    );
+    final l10n = AbraLocalizations.of(context);
+    try {
+      await client.patch(
+        'admin/ratings/$id/complete',
+        body: <String, Object?>{
+          if (note != null && note.isNotEmpty) 'note': note,
+        },
+      );
+    } on Object catch (err) {
+      throw Exception(failureText(l10n, err));
+    }
     if (!mounted) return;
     ref.invalidate(adminRatingsProvider(_filter));
     AbraToast.success(
       context,
-      AbraLocalizations.of(context).text(AdminStrings.ratingsFollowUpSaved),
+      l10n.text(AdminStrings.ratingsFollowUpSaved),
     );
   }
 
@@ -123,6 +257,8 @@ class _AdminRatingsPageState extends ConsumerState<AdminRatingsPage> {
       markCompleteAction: l10n.text(AdminStrings.ratingsMarkComplete),
       followUpCompleted: l10n.text(AdminStrings.ratingsFollowUpCompleted),
       followUpPending: l10n.text(AdminStrings.ratingsFollowUpPending),
+      followUpNotNeeded: l10n.text(AdminStrings.ratingsFollowUpNotNeeded),
+      loadMoreAction: l10n.text(AdminStrings.ratingsLoadMore),
       followUpDialogTitle: l10n.text(AdminStrings.ratingsFollowUpDialogTitle),
       followUpNoteLabel: l10n.text(AdminStrings.ratingsFollowUpNoteLabel),
       confirmComplete: l10n.text(AdminStrings.ratingsFollowUpConfirm),
@@ -149,7 +285,7 @@ class _AdminRatingsPageState extends ConsumerState<AdminRatingsPage> {
     final access = ref.watch(accessProvider);
     final state = ref.watch(adminRatingsProvider(_filter));
 
-    final title = Row(
+    final heading = Row(
             children: [
               Expanded(
                 child: Column(
@@ -177,6 +313,13 @@ class _AdminRatingsPageState extends ConsumerState<AdminRatingsPage> {
               ),
             ],
           );
+    final scope = _filter.scope;
+    final title = scope == null
+        ? heading
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [heading, AbraFilterChips(chips: scope.chips(showDays: false))],
+          );
     // The title scrolls with the board
     return state.when(
             loading: () => _below(title, const Center(child: CircularProgressIndicator())),
@@ -197,24 +340,43 @@ class _AdminRatingsPageState extends ConsumerState<AdminRatingsPage> {
                 ),
               ),
             )),
-            data: (data) => AbraRatingsBoard(
-              header: title,
-              data: data,
-              labels: _labels(context),
-              canManage: access.can(PermissionKeys.ratingsManage),
-              fromDate: _filter.from,
-              toDate: _filter.to,
-              selectedStar: _filter.stars,
-              showOperatorName: true,
-              onPickDateRange: _pickDateRange,
-              onClearFilters: () => setState(() => _filter = const RatingsFilter()),
-              onSelectStar: (star) => setState(
-                () => _filter = star == null
-                    ? _filter.copyWith(clearStars: true)
-                    : _filter.copyWith(stars: star),
-              ),
-              onMarkComplete: _markComplete,
-            ),
+            data: (data) {
+              final allItems = _extraItems.isEmpty
+                  ? data.items
+                  : <AbraRatingItem>[...data.items, ..._extraItems];
+              final merged = AbraRatingsPageData(
+                summary: data.summary,
+                items: allItems,
+                total: data.total,
+              );
+              return AbraRatingsBoard(
+                header: title,
+                data: merged,
+                labels: _labels(context),
+                canManage: access.can(PermissionKeys.ratingsManage),
+                fromDate: _filter.from,
+                toDate: _filter.to,
+                selectedStar: _filter.stars,
+                selectedFollowUpStatus: _filter.followUpStatus,
+                hasMore: allItems.length < data.total,
+                loadingMore: _loadingMore,
+                onLoadMore: _loadMore,
+                showOperatorName: true,
+                onPickDateRange: _pickDateRange,
+                onClearFilters: () => _updateFilter(const RatingsFilter()),
+                onSelectStar: (star) => _updateFilter(
+                  star == null
+                      ? _filter.copyWith(clearStars: true)
+                      : _filter.copyWith(stars: star),
+                ),
+                onSelectFollowUpStatus: (status) => _updateFilter(
+                  status == null
+                      ? _filter.copyWith(clearFollowUpStatus: true)
+                      : _filter.copyWith(followUpStatus: status),
+                ),
+                onMarkComplete: _markComplete,
+              );
+            },
           );
   }
 

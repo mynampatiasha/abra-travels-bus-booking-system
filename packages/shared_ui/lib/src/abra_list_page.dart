@@ -103,6 +103,7 @@ class AbraFilterBar extends StatelessWidget {
     required this.filters,
     this.onClear,
     this.clearLabel = 'Clear',
+    this.clearButtonKey,
     this.actions = const <Widget>[],
     this.chips,
     super.key,
@@ -113,6 +114,7 @@ class AbraFilterBar extends StatelessWidget {
   /// Clears every filter; null hides ✕ Clear (nothing to clear).
   final VoidCallback? onClear;
   final String clearLabel;
+  final Key? clearButtonKey;
   final List<Widget> actions;
 
   /// Shown under the bar: usually [AbraFilterChips].
@@ -122,7 +124,11 @@ class AbraFilterBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final clear = onClear == null
         ? null
-        : AbraClearFiltersButton(onPressed: onClear!, label: clearLabel);
+        : AbraClearFiltersButton(
+            key: clearButtonKey,
+            onPressed: onClear!,
+            label: clearLabel,
+          );
     final bar = DecoratedBox(
       key: const Key('abraFilterBar'),
       decoration: const BoxDecoration(

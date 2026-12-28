@@ -17,7 +17,7 @@ import { CurrentActor } from '../../common/decorators/current-actor.decorator';
 import { clientRequestInfo } from '../../common/http/client-request-info';
 import { type PaginatedResult } from '../../common/interceptors/response-envelope.interceptor';
 import { ZodApiBody } from '../../common/openapi/zod-api-body';
-import { objectIdString } from '../../common/pipes/list-query';
+import { dateRangeShape, objectIdString } from '../../common/pipes/list-query';
 import { createZodDto } from '../../common/pipes/zod-dto.factory';
 import { RequestContextService } from '../../common/request-context/request-context.service';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
@@ -28,8 +28,10 @@ import {
   timeOf,
 } from '../catalogue-shared/catalogue_export_manage.service';
 import { RequirePermission } from '../rbac/decorators/require-permission.decorator';
+import { dashboardCardShape } from '../reports/dashboard_scope';
 import {
   type ClientSeatInventoryView,
+  type ClientSeatPreviewView,
   type ClientTripKpis,
   type ClientTripView,
   type TripManifestView,
@@ -41,8 +43,8 @@ export const ClientCreateTripSchema = z.object({
   routeId: objectIdString,
   busId: objectIdString,
   travelDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
-  departureTime: z.string().regex(/^\d{1,2}:\d{2}$/, 'Departure time must be HH:mm'),
-  startingFarePaise: z.coerce.number().min(10000, 'Lowest fare must be at least Rs 100'),
+  departureTime: z.string().regex(/^\d{1,2}:\d{2}$/, 'Enter the departure time as hours and minutes, for example 21:30'),
+  startingFarePaise: z.coerce.number().min(10000, 'The fare must be at least ₹100'),
   publish: z.boolean().optional(),
   driverId: objectIdString.optional(),
   conductorId: objectIdString.optional(),
@@ -93,6 +95,9 @@ export const ClientTripUnblockSeatsSchema = z.object({
 });
 
 export const ClientTripListQuerySchema = z.object({
+  ...dashboardCardShape,
+  /** Read with dashboardCard only: departure days (India) of the dashboard's period. */
+  ...dateRangeShape,
   status: z.string().optional(),
   when: z.enum(['up', 'today', 'past', 'all']).optional(),
   routeId: objectIdString.optional(),
@@ -301,6 +306,18 @@ export class TripsClientController {
     @Param() params: ClientTripIdParamDto,
   ): Promise<ClientSeatInventoryView[]> {
     return this.service.listSeats(actor, params.id);
+  }
+
+  @Get(':id/seats/preview')
+  @RequirePermission('trips.read')
+  @ApiOperation({
+    summary: 'Seat layout preview of a trip without seat inventory (draft); read-only, creates nothing',
+  })
+  previewSeats(
+    @CurrentActor() actor: AuthenticatedUserActor,
+    @Param() params: ClientTripIdParamDto,
+  ): Promise<ClientSeatPreviewView[]> {
+    return this.service.previewSeats(actor, params.id);
   }
 
   @Post(':id/seats/block')

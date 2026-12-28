@@ -18,16 +18,21 @@ String timeAgo(DateTime time, {DateTime? now}) {
       '${time.month.toString().padLeft(2, '0')}/${time.year}';
 }
 
+/// Builds one notification of the panel; `open` marks it read and opens it.
+typedef NotificationItemBuilder =
+    Widget Function(BuildContext context, NotificationItem item, VoidCallback open);
+
 /// The bell for the top bar: a badge with the unread count and a panel with
 /// the latest notifications. Tapping one marks it read and calls [onOpen] so
 /// the app can go to the screen it is about.
-class NotificationBell extends StatelessWidget {
+class NotificationBell extends StatefulWidget {
   const NotificationBell({
     required this.center,
     required this.onOpen,
     this.color,
     this.title = 'Notifications',
     this.unreadLabel,
+    this.itemBuilder,
     super.key,
   });
 
@@ -43,26 +48,17 @@ class NotificationBell extends StatelessWidget {
   /// (English when not given).
   final String Function(int unread)? unreadLabel;
 
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: center,
-    builder: (context, _) {
-      final unread = center.unreadCount;
-      return IconButton(
-        tooltip: unread == 0
-            ? title
-            : unreadLabel?.call(unread) ?? '$unread unread notifications',
-        onPressed: () => _showPanel(context),
-        icon: Badge(
-          isLabelVisible: unread > 0,
-          label: Text(unread > 99 ? '99+' : '$unread'),
-          child: Icon(Icons.notifications_outlined, color: color),
-        ),
-      );
-    },
-  );
+  /// An app's own row for a notification in the panel; the plain row when not given.
+  final NotificationItemBuilder? itemBuilder;
 
-  Future<void> _showPanel(BuildContext context) {
+  /// Opens the notifications panel using [center] and [onOpen].
+  static Future<void> showPanel(
+    BuildContext context, {
+    required NotificationCenter center,
+    required void Function(NotificationItem item) onOpen,
+    String title = 'Notifications',
+    NotificationItemBuilder? itemBuilder,
+  }) {
     unawaited(center.refresh());
     return showGeneralDialog<void>(
       context: context,
@@ -78,6 +74,7 @@ class NotificationBell extends StatelessWidget {
             child: _NotificationPanel(
               center: center,
               title: title,
+              itemBuilder: itemBuilder,
               onOpen: (item) {
                 Navigator.of(dialogContext).pop();
                 onOpen(item);
@@ -88,6 +85,136 @@ class NotificationBell extends StatelessWidget {
       ),
     );
   }
+
+  @override
+  State<NotificationBell> createState() => _NotificationBellState();
+}
+
+class _NotificationBellState extends State<NotificationBell>
+    with TickerProviderStateMixin {
+  late final AnimationController _ringController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  );
+  late final AnimationController _popController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 400),
+  );
+
+  late final Animation<double> _ringAngle = TweenSequence<double>(
+    <TweenSequenceItem<double>>[
+      TweenSequenceItem<double>(tween: Tween<double>(begin: 0, end: 0.28), weight: 15),
+      TweenSequenceItem<double>(tween: Tween<double>(begin: 0.28, end: -0.24), weight: 15),
+      TweenSequenceItem<double>(tween: Tween<double>(begin: -0.24, end: 0.17), weight: 15),
+      TweenSequenceItem<double>(tween: Tween<double>(begin: 0.17, end: -0.10), weight: 15),
+      TweenSequenceItem<double>(tween: Tween<double>(begin: -0.10, end: 0.05), weight: 15),
+      TweenSequenceItem<double>(tween: Tween<double>(begin: 0.05, end: 0), weight: 25),
+    ],
+  ).animate(CurvedAnimation(parent: _ringController, curve: Curves.ease));
+
+  late final Animation<double> _badgeScale = TweenSequence<double>(
+    <TweenSequenceItem<double>>[
+      TweenSequenceItem<double>(tween: Tween<double>(begin: 1.0, end: 1.45), weight: 50),
+      TweenSequenceItem<double>(tween: Tween<double>(begin: 1.45, end: 1.0), weight: 50),
+    ],
+  ).animate(CurvedAnimation(parent: _popController, curve: Curves.ease));
+
+  StreamSubscription<NotificationItem>? _arrivalsSub;
+  int _lastUnread = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastUnread = widget.center.unreadCount;
+    _arrivalsSub = widget.center.arrivals.listen((_) => _triggerArrival());
+    widget.center.addListener(_onCenterChanged);
+  }
+
+  @override
+  void didUpdateWidget(NotificationBell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.center != widget.center) {
+      unawaited(_arrivalsSub?.cancel());
+      oldWidget.center.removeListener(_onCenterChanged);
+      _lastUnread = widget.center.unreadCount;
+      _arrivalsSub = widget.center.arrivals.listen((_) => _triggerArrival());
+      widget.center.addListener(_onCenterChanged);
+    }
+  }
+
+  void _onCenterChanged() {
+    final current = widget.center.unreadCount;
+    if (current > _lastUnread) {
+      _triggerArrival();
+    }
+    _lastUnread = current;
+  }
+
+  void _triggerArrival() {
+    if (!mounted) return;
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) return;
+    unawaited(_ringController.forward(from: 0));
+    unawaited(_popController.forward(from: 0));
+  }
+
+  @override
+  void dispose() {
+    unawaited(_arrivalsSub?.cancel());
+    widget.center.removeListener(_onCenterChanged);
+    _ringController.dispose();
+    _popController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.center,
+    builder: (context, _) {
+      final unread = widget.center.unreadCount;
+      return IconButton(
+        tooltip: unread == 0
+            ? widget.title
+            : widget.unreadLabel?.call(unread) ?? '$unread unread notifications',
+        onPressed: () => NotificationBell.showPanel(
+          context,
+          center: widget.center,
+          onOpen: widget.onOpen,
+          title: widget.title,
+          itemBuilder: widget.itemBuilder,
+        ),
+        icon: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.center,
+          children: <Widget>[
+            AnimatedBuilder(
+              animation: _ringAngle,
+              builder: (context, child) => Transform.rotate(
+                angle: _ringAngle.value,
+                alignment: const Alignment(0, -0.8),
+                child: child,
+              ),
+              child: Icon(Icons.notifications_outlined, color: widget.color),
+            ),
+            if (unread > 0)
+              Positioned(
+                top: -4,
+                right: -6,
+                child: AnimatedBuilder(
+                  animation: _badgeScale,
+                  builder: (context, child) => Transform.scale(
+                    scale: _badgeScale.value,
+                    child: child,
+                  ),
+                  child: Badge(
+                    label: Text(unread > 99 ? '99+' : '$unread'),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _NotificationPanel extends StatelessWidget {
@@ -95,9 +222,11 @@ class _NotificationPanel extends StatelessWidget {
     required this.center,
     required this.onOpen,
     required this.title,
+    this.itemBuilder,
   });
 
   final NotificationCenter center;
+  final NotificationItemBuilder? itemBuilder;
   final String title;
   final void Function(NotificationItem item) onOpen;
 
@@ -176,11 +305,14 @@ class _NotificationPanel extends StatelessWidget {
       separatorBuilder: (_, _) => const Divider(height: 1),
       itemBuilder: (context, index) {
         final item = center.items[index];
+        void open() {
+          center.markRead(item);
+          onOpen(item);
+        }
+
+        if (itemBuilder case final build?) return build(context, item, open);
         return ListTile(
-          onTap: () {
-            center.markRead(item);
-            onOpen(item);
-          },
+          onTap: open,
           leading: Icon(
             Icons.circle,
             size: 10,

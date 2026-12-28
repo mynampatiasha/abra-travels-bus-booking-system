@@ -144,13 +144,24 @@ export function tripSummaryOf(trip: CatalogueTrip, cities: CityNames): TripSumma
   };
 }
 
+/** The cities on the way: each once, without the start and the end. */
+function middleCitiesOf(trip: CatalogueTrip): CatalogueTrip['stopCityIds'] {
+  const seen = new Set([trip.originCityId.toHexString(), trip.destinationCityId.toHexString()]);
+  return trip.stopCityIds.filter((cityId) => {
+    const key = cityId.toHexString();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function tripDetailOf(trip: CatalogueTrip, cities: CityNames): TripDetailView {
   const summary = tripSummaryOf(trip, cities);
   return {
     ...summary,
     status: trip.status,
     bus: { ...summary.bus, registrationNumber: trip.bus.registrationNumber },
-    stops: trip.stopCityIds.map((cityId) => placeOf(cities, cityId)),
+    stops: middleCitiesOf(trip).map((cityId) => placeOf(cities, cityId)),
     boardingPoints: [...trip.boardingPoints].sort(byTime).map((p) => pointDetail(p, cities)),
     droppingPoints: [...trip.droppingPoints].sort(byTime).map((p) => pointDetail(p, cities)),
   };

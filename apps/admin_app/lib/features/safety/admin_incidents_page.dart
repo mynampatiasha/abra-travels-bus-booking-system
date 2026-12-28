@@ -6,6 +6,8 @@ import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
 
 import '../../app/providers.dart';
+import '../../core/browser_files.dart';
+import '../../core/failure_text.dart';
 
 final adminIncidentsProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   try {
@@ -94,6 +96,29 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
     _searchIncidentsController.dispose();
     _searchSharingController.dispose();
     super.dispose();
+  }
+
+  Future<void> _exportIncidents() async {
+    final messenger = AbraToast.of(context);
+    try {
+      final client = ref.read(appDependenciesProvider).apiClient;
+      final q = _searchIncidentsController.text.trim();
+      final query = <String, String>{
+        'format': 'xlsx',
+        if (_selectedIncidentStatus != 'ALL') 'status': _selectedIncidentStatus,
+        if (_selectedIncidentSeverity != 'ALL') 'severity': _selectedIncidentSeverity,
+        if (q.isNotEmpty) 'search': q,
+      };
+      final bytes = await client.getBytes('admin/incidents/export?${Uri(queryParameters: query).query}');
+      if (!mounted) return;
+      downloadBytesFile(
+        AbraExcel.fileName('incidents'),
+        bytes,
+        mimeType: AbraExcel.mimeType,
+      );
+    } on Object catch (error) {
+      if (mounted) messenger.error(failureText(AbraLocalizations.of(context), error));
+    }
   }
 
   void _showNewIncidentDialog() {
@@ -452,6 +477,10 @@ class _AdminIncidentsPageState extends ConsumerState<AdminIncidentsPage>
                 })
               : null,
           actions: [
+            AbraBarButton.export(
+              key: const Key('incidentsExportExcel'),
+              onPressed: _exportIncidents,
+            ),
             if (canManage)
               AbraBarButton.create(
                 label: 'Log incident',

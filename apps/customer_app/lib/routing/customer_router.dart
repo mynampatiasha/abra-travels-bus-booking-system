@@ -81,6 +81,7 @@ final customerRouterProvider = Provider<GoRouter>((ref) {
       // Old links that showed "Not found": trips and trip safety live under My trips
       // (each trip has its own /my-trips/<PNR>/safety page).
       GoRoute(path: '/trips', redirect: (_, _) => AppRoutes.myTrips),
+      GoRoute(path: '/sos', redirect: (_, _) => AppRoutes.myTrips),
       GoRoute(path: AppRoutes.womenSafety, redirect: (_, _) => AppRoutes.myTrips),
       _page(AppRoutes.terms, (_) => const InfoPage(kind: InfoPageKind.terms)),
       _page(

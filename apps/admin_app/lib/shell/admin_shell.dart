@@ -13,7 +13,10 @@ import 'package:shared_ui/shared_ui.dart';
 
 import '../app/providers.dart';
 import '../features/assistant/assistant_admin.dart';
+import '../features/common_modules/common_menu_tree.dart';
+import '../features/common_modules/common_modules.dart';
 import '../features/notifications/admin_notification_opener.dart';
+import '../features/notifications/admin_notification_tile.dart';
 import '../features/portal/portal_choice.dart';
 import '../l10n/admin_strings.dart';
 import '../routing/admin_route_guard.dart';
@@ -33,7 +36,15 @@ class AdminSection {
     this.badgeKey,
     this.isUrgentBadge = false,
     this.keywords = const <String>[],
+    this.headings = const <String>[],
+    this.iconColor,
   });
+
+  /// The groups inside its menu that hold this page (common modules only).
+  final List<String> headings;
+
+  /// Its own icon colour in the menu; null takes the colour of the group.
+  final Color? iconColor;
 
   /// Other words people search for this page with (top search, Ctrl K).
   final List<String> keywords;
@@ -300,6 +311,15 @@ abstract final class AdminNavigationRegistry {
           badgeKey: 'tickets',
         ),
         AdminSection(
+          path: AdminRoutes.ratings,
+          keywords: <String>['feedback', 'rating', 'review', 'stars'],
+          title: 'Customer feedback',
+          titleKey: AdminStrings.ratingsTitle,
+          hint: 'Feedback from completed trips and follow-up status',
+          hintKey: AdminStrings.ratingsSubtitle,
+          icon: Icons.rate_review_outlined,
+        ),
+        AdminSection(
           path: AdminRoutes.messages,
           keywords: <String>['whatsapp', 'email', 'sms'],
           title: 'Messages sent',
@@ -488,13 +508,16 @@ abstract final class AdminNavigationRegistry {
   /// [visibleGroups], so it always matches the side menu.
   static List<ShellPageEntry> searchablePages(
     AccessState access,
-    AbraLocalizations l10n,
-  ) => <ShellPageEntry>[
-    for (final group in visibleGroups(access))
+    AbraLocalizations l10n, {
+    List<AdminNavGroup> more = const <AdminNavGroup>[],
+  }) => <ShellPageEntry>[
+    for (final group in <AdminNavGroup>[...visibleGroups(access), ...more])
       for (final section in group.sections)
         ShellPageEntry(
           title: section.localizedTitle(l10n),
-          group: shellGroupLabel(group.localizedTitle(l10n)),
+          group: group.id.startsWith(commonGroupPrefix)
+              ? section.hint
+              : shellGroupLabel(group.localizedTitle(l10n)),
           path: section.path,
           icon: section.icon,
           keywords: section.keywords,
@@ -529,6 +552,11 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     if (oldWidget.currentPath != widget.currentPath) {}
   }
 
+  /// The menu drawer is open (over the page).
+  bool _drawerOpen = false;
+
+  void _onDrawerChanged(bool open) => setState(() => _drawerOpen = open);
+
   Future<void> _signOut() async {
     final l10n = AbraLocalizations.of(context);
     final confirmed = await showAbraConfirmDialog(
@@ -551,6 +579,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     final pages = AdminNavigationRegistry.searchablePages(
       ref.read(accessProvider),
       AbraLocalizations.of(context),
+      more: ref.read(commonModulesProvider).navGroups,
     );
     showDialog<void>(
       context: context,
@@ -604,7 +633,17 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     final badgeCounts =
         ref.watch(navBadgeCountsProvider(widget.currentPath)).value ??
         const <String, int>{};
-    final navGroups = AdminNavigationRegistry.visibleGroups(access);
+    // HRM, TMS and Sales & Marketing of Corporate Travels: right after the
+    // dashboard, only for a person who has access there.
+    final commonGroups = ref.watch(commonModulesProvider).navGroups;
+    final ownGroups = AdminNavigationRegistry.visibleGroups(access);
+    final navGroups = commonGroups.isEmpty
+        ? ownGroups
+        : <AdminNavGroup>[
+            ...ownGroups.where((group) => group.id == 'overview'),
+            ...commonGroups,
+            ...ownGroups.where((group) => group.id != 'overview'),
+          ];
     final breakpoint = AbraBreakpoint.of(context);
     final isWide = breakpoint == AbraBreakpoint.desktop;
     final screenWidth = MediaQuery.sizeOf(context).width;
@@ -615,8 +654,14 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     // at most 85% of the width (and 300px) so the page is never fully covered.
     final isRail = breakpoint == AbraBreakpoint.tablet;
     final drawerWidth = AbraSidebar.drawerWidthFor(screenWidth);
-    final current = AdminNavigationRegistry
-        .byPath[AdminRoutes.sectionOf(widget.currentPath)];
+    final current =
+        AdminNavigationRegistry.byPath[AdminRoutes.sectionOf(
+          widget.currentPath,
+        )] ??
+        commonGroups
+            .expand((group) => group.sections)
+            .where((section) => section.path == widget.currentPath)
+            .firstOrNull;
     final userName = access.user?.name ?? 'Admin User';
     // The signed-in person's own email and role(s), shown in the top bar and the account menu.
     final userEmail = access.user?.email ?? '';
@@ -639,7 +684,14 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     );
 
     final l10n = AbraLocalizations.of(context);
-    final pageTitle = current?.localizedTitle(l10n) ?? 'Abra Travels Admin';
+    final pageTitle =
+        current?.localizedTitle(l10n) ??
+        // Lists that live under "Places and cities" and have no menu item.
+        switch (widget.currentPath) {
+          AdminRoutes.cities => l10n.text(AdminStrings.placesTabCities),
+          AdminRoutes.locations => l10n.text(AdminStrings.placesTabPlaces),
+          _ => 'Abra Travels Admin',
+        };
     // On phones the icons leave almost no room beside them, so the page name
     // gets its own line under them. Pages have no heading of their own.
     final isPhone = screenWidth < 600;
@@ -720,6 +772,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
         NotificationBell(
           center: ref.watch(notificationCenterProvider),
           onOpen: _openNotification,
+          itemBuilder: (_, item, open) => AdminNotificationTile(item: item, onTap: open, compact: true),
           color: Colors.white,
           title: l10n.text(AbraStrings.commonNotifications),
           unreadLabel: (count) => l10n.text(
@@ -842,7 +895,12 @@ class _AdminShellState extends ConsumerState<AdminShell> {
           child: ShellBackToTop(
             enabled: isPhone,
             pageKey: widget.currentPath,
-            child: widget.child,
+            child: CommonFrameCover(
+              covered:
+                  commonGroups.isNotEmpty &&
+                  (_drawerOpen || !(ModalRoute.isCurrentOf(context) ?? true)),
+              child: widget.child,
+            ),
           ),
         ),
       ],
@@ -864,6 +922,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                 ? const Color(0xFF0B1620)
                 : const Color(0xFFF3F5F7),
             appBar: !isWide && !isRail ? appBar : null,
+            onDrawerChanged: _onDrawerChanged,
             drawer: !isWide && !isRail
                 ? Drawer(
                     width: drawerWidth,
@@ -888,6 +947,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                                 ? const Color(0xFF0B1620)
                                 : const Color(0xFFF3F5F7),
                             appBar: appBar,
+                            onDrawerChanged: _onDrawerChanged,
                             // Beside the rail the full, labelled menu is
                             // still one tap away in the drawer.
                             drawer: isRail
@@ -899,7 +959,13 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                                     ),
                                   )
                                 : null,
-                            body: pageBody,
+                            // Its own part for screen readers: a page would
+                            // otherwise hide the whole side menu from them.
+                            body: Semantics(
+                              container: true,
+                              explicitChildNodes: true,
+                              child: pageBody,
+                            ),
                           ),
                         ),
                       ],
@@ -1454,6 +1520,46 @@ class _SideNavigationState extends State<_SideNavigation> {
   /// The id of the open group, or null when every group is closed.
   String? _openGroupId;
 
+  /// The open groups inside the common modules, see [commonGroupKeys].
+  final Set<String> _openInside = <String>{};
+
+  /// The row of the open common page, so it can be scrolled into view.
+  final GlobalKey _activeRow = GlobalKey();
+
+  /// Opens without the animation, so the row is in its place at once.
+  bool _jump = false;
+
+  /// Opens the groups inside a common module that hold the current page.
+  void _showCommonPage() {
+    if (!AdminRoutes.isCommon(widget.currentPath)) return;
+    for (final group in widget.groups) {
+      for (final section in group.sections) {
+        if (section.path == widget.currentPath) {
+          _openInside.addAll(commonGroupKeys(group.id, section.headings));
+        }
+      }
+    }
+    if (widget.compact) return;
+    _jump = true;
+    // The second frame has the final sizes.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      WidgetsBinding.instance
+        ..addPostFrameCallback((_) {
+          _jump = false;
+          final row = _activeRow.currentContext;
+          if (!mounted || row == null) return;
+          for (final policy in <ScrollPositionAlignmentPolicy>[
+            ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+            ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+          ]) {
+            unawaited(Scrollable.ensureVisible(row, alignmentPolicy: policy));
+          }
+        })
+        ..scheduleFrame();
+    });
+  }
+
   /// One icon per group, shown on the group header.
   /// The colour family of each group, shared with the operator portal.
   static AbraNavKind _groupKind(String id) => switch (id) {
@@ -1467,6 +1573,9 @@ class _SideNavigationState extends State<_SideNavigation> {
     'marketing' => AbraNavKind.marketing,
     'safety' => AbraNavKind.safety,
     'insights' => AbraNavKind.insights,
+    'common-hrm' => AbraNavKind.partners,
+    'common-tms' => AbraNavKind.customers,
+    'common-sales_marketing' => AbraNavKind.marketing,
     _ => AbraNavKind.system,
   };
 
@@ -1482,6 +1591,9 @@ class _SideNavigationState extends State<_SideNavigation> {
     'safety' => Icons.shield_outlined,
     'insights' => Icons.insights_outlined,
     'system' => Icons.settings_outlined,
+    'common-hrm' => Icons.people_alt_outlined,
+    'common-tms' => Icons.confirmation_number_outlined,
+    'common-sales_marketing' => Icons.trending_up,
     _ => Icons.folder_outlined,
   };
 
@@ -1498,6 +1610,7 @@ class _SideNavigationState extends State<_SideNavigation> {
   void initState() {
     super.initState();
     _openGroupId = _groupIdOf(AdminRoutes.sectionOf(widget.currentPath));
+    _showCommonPage();
   }
 
   @override
@@ -1509,6 +1622,18 @@ class _SideNavigationState extends State<_SideNavigation> {
     if (oldWidget.currentPath != widget.currentPath) {
       final id = _groupIdOf(AdminRoutes.sectionOf(widget.currentPath));
       if (id != null) _openGroupId = id;
+      _showCommonPage();
+    } else if (AdminRoutes.isCommon(widget.currentPath) &&
+        !oldWidget.groups.any(
+          (group) => group.sections.any((s) => s.path == widget.currentPath),
+        )) {
+      // The common modules come from the server a moment after the app opens:
+      // show the page the person is already on.
+      final id = _groupIdOf(widget.currentPath);
+      if (id != null) {
+        _openGroupId = id;
+        _showCommonPage();
+      }
     }
   }
 
@@ -1521,10 +1646,12 @@ class _SideNavigationState extends State<_SideNavigation> {
     AdminSection section,
     String activeSection, {
     bool nested = false,
+    bool deep = false,
   }) => _NavItem(
     section: section,
     nested: nested,
-    iconColor: _groupKind(group.id).iconColor,
+    deep: deep,
+    iconColor: section.iconColor ?? _groupKind(group.id).iconColor,
     isSelected: section.path == activeSection,
     badgeCount: section.badgeKey != null
         ? (widget.badgeCounts[section.badgeKey] ?? 0)
@@ -1598,7 +1725,9 @@ class _SideNavigationState extends State<_SideNavigation> {
                         Expanded(
                           child: Text(
                             group.localizedTitle(l10n).toUpperCase(),
-                            maxLines: 1,
+                            // "Sales & Marketing" must stay readable next to
+                            // this app's own Sales and Marketing groups.
+                            maxLines: _isCommon(group) ? 2 : 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               color: headerColor,
@@ -1670,8 +1799,16 @@ class _SideNavigationState extends State<_SideNavigation> {
                       width: double.infinity,
                       child: AbraSidebarChildList(
                         children: <Widget>[
-                          for (final section in group.sections)
-                            _item(group, section, activeSection, nested: true),
+                          if (_isCommon(group))
+                            _commonTree(group, activeSection, duration)
+                          else
+                            for (final section in group.sections)
+                              _item(
+                                group,
+                                section,
+                                activeSection,
+                                nested: true,
+                              ),
                         ],
                       ),
                     )
@@ -1682,6 +1819,54 @@ class _SideNavigationState extends State<_SideNavigation> {
       ),
     );
   }
+
+  static bool _isCommon(AdminNavGroup group) =>
+      group.id.startsWith(commonGroupPrefix);
+
+  /// The pages of a common module, in groups that open and close.
+  Widget _commonTree(
+    AdminNavGroup group,
+    String activeSection,
+    Duration duration,
+  ) => CommonMenuTree(
+    moduleId: group.id,
+    sections: group.sections,
+    activePath: activeSection,
+    openGroups: _openInside,
+    duration: duration,
+    onToggle: (key) => setState(() {
+      if (!_openInside.remove(key)) _openInside.add(key);
+    }),
+    itemBuilder: (section, level) => KeyedSubtree(
+      key: section.path == activeSection ? _activeRow : null,
+      child: _item(
+        group,
+        section,
+        activeSection,
+        nested: true,
+        deep: level > 0,
+      ),
+    ),
+  );
+
+  /// Tells the common modules apart from this app's own menu.
+  static Widget _menuLabel(String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 16, 10, 2),
+    child: Text(
+      text,
+      style: const TextStyle(
+        color: Color(0xFFD3E2EE),
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+      ),
+    ),
+  );
+
+  /// Whether the menu changes between this app's own groups and the common ones
+  /// at [index].
+  bool _startsPart(int index) =>
+      index > 0 &&
+      _isCommon(widget.groups[index]) != _isCommon(widget.groups[index - 1]);
 
   /// Sum of the badges of [group], and whether any of them is urgent.
   (int, bool) _groupBadge(AdminNavGroup group) {
@@ -1823,7 +2008,22 @@ class _SideNavigationState extends State<_SideNavigation> {
             ),
           ),
         ),
-        for (final section in group.sections)
+        if (_isCommon(group))
+          _RailTree(
+            group: group,
+            activeSection: activeSection,
+            item: (section, level, onTap) => _NavItem(
+              section: section,
+              nested: true,
+              deep: level > 0,
+              iconColor: section.iconColor ?? _groupKind(group.id).iconColor,
+              isSelected: section.path == activeSection,
+              badgeCount: 0,
+              onTap: onTap,
+            ),
+          )
+        else
+          for (final section in group.sections)
           PopupMenuItem<AdminSection>(
             key: Key('nav-rail-flyout-${section.path}'),
             value: section,
@@ -1905,13 +2105,16 @@ class _SideNavigationState extends State<_SideNavigation> {
             padding: const EdgeInsets.symmetric(vertical: 10),
             child: Column(
               children: <Widget>[
-                for (final group in widget.groups)
+                for (final (index, group) in widget.groups.indexed) ...<Widget>[
+                  if (_startsPart(index))
+                    const Divider(color: Color(0x33FFFFFF), height: 13),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 3),
-                    child: group.sections.length == 1
+                    child: group.sections.length == 1 && !_isCommon(group)
                         ? _railItem(group, group.sections.first, activeSection)
                         : _railGroup(group, activeSection),
                   ),
+                ],
               ],
             ),
           ),
@@ -1925,8 +2128,9 @@ class _SideNavigationState extends State<_SideNavigation> {
     final activeSection = AdminRoutes.sectionOf(widget.currentPath);
     if (widget.compact) return _buildRail(activeSection);
     final l10n = AbraLocalizations.of(context);
-    final duration = MediaQuery.of(context).disableAnimations
-        ? Duration.zero
+    // Not zero: AnimatedSize may not finish inside its own layout.
+    final duration = _jump || MediaQuery.of(context).disableAnimations
+        ? const Duration(milliseconds: 1)
         : const Duration(milliseconds: 220);
 
     return Material(
@@ -1983,14 +2187,21 @@ class _SideNavigationState extends State<_SideNavigation> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  for (final group in widget.groups)
-                    if (group.sections.length == 1)
+                  for (final (index, group) in widget.groups.indexed) ...<Widget>[
+                    if (_startsPart(index))
+                      _menuLabel(
+                        _isCommon(group)
+                            ? 'Common modules'
+                            : 'Abra Travels',
+                      ),
+                    if (group.sections.length == 1 && !_isCommon(group))
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: _item(group, group.sections.first, activeSection),
                       )
                     else
                       _group(group, activeSection, l10n, duration),
+                  ],
                 ],
               ),
             ),
@@ -2001,12 +2212,69 @@ class _SideNavigationState extends State<_SideNavigation> {
   }
 }
 
+/// The pages of a common module beside the icons-only rail. Its groups open
+/// and close without closing the flyout.
+class _RailTree extends PopupMenuEntry<AdminSection> {
+  const _RailTree({
+    required this.group,
+    required this.activeSection,
+    required this.item,
+  });
+
+  final AdminNavGroup group;
+  final String activeSection;
+  final Widget Function(AdminSection section, int level, VoidCallback onTap)
+  item;
+
+  @override
+  double get height => kMinInteractiveDimension;
+
+  @override
+  bool represents(AdminSection? value) => false;
+
+  @override
+  State<_RailTree> createState() => _RailTreeState();
+}
+
+class _RailTreeState extends State<_RailTree> {
+  late final Set<String> _open = <String>{
+    for (final section in widget.group.sections)
+      if (section.path == widget.activeSection)
+        ...commonGroupKeys(widget.group.id, section.headings),
+  };
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 264,
+    padding: const EdgeInsets.symmetric(horizontal: 10),
+    child: CommonMenuTree(
+      moduleId: widget.group.id,
+      sections: widget.group.sections,
+      activePath: widget.activeSection,
+      openGroups: _open,
+      duration: const Duration(milliseconds: 1),
+      onToggle: (key) => setState(() {
+        if (!_open.remove(key)) _open.add(key);
+      }),
+      itemBuilder: (section, level) => KeyedSubtree(
+        key: Key('nav-rail-flyout-${section.path}'),
+        child: widget.item(
+          section,
+          level,
+          () => Navigator.of(context).pop(section),
+        ),
+      ),
+    ),
+  );
+}
+
 /// A navigation item matching the demo .ni class.
 class _NavItem extends StatelessWidget {
   const _NavItem({
     required this.section,
     required this.iconColor,
     this.nested = false,
+    this.deep = false,
     required this.isSelected,
     required this.badgeCount,
     required this.onTap,
@@ -2019,6 +2287,9 @@ class _NavItem extends StatelessWidget {
 
   /// A page inside an open group: smaller, in the softer page colour.
   final bool nested;
+
+  /// In a group inside a group: narrower, so a long name keeps its room.
+  final bool deep;
   final bool isSelected;
   final int badgeCount;
   final VoidCallback onTap;
@@ -2043,14 +2314,16 @@ class _NavItem extends StatelessWidget {
             constraints: BoxConstraints(
               minHeight: nested ? AbraSidebar.childMinHeight : 48,
             ),
-            padding: nested
+            padding: deep
+                ? commonDeepPadding
+                : nested
                 ? AbraSidebar.childPadding
                 : const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             child: Row(
               children: <Widget>[
                 Icon(
                   section.icon,
-                  size: nested ? 20 : 22,
+                  size: deep ? 18 : (nested ? 20 : 22),
                   color: isSelected ? foreground : iconColor,
                 ),
                 SizedBox(width: nested ? 10 : 12),
@@ -2067,8 +2340,9 @@ class _NavItem extends StatelessWidget {
                       fontSize: nested ? AbraSidebar.childFontSize : 15,
                     ),
                     // One line at 250px; a long (translated) name shortens.
-                    maxLines: 1,
-                    softWrap: false,
+                    // The longer names of the common modules may take more.
+                    maxLines: AdminRoutes.isCommon(section.path) ? 3 : 1,
+                    softWrap: AdminRoutes.isCommon(section.path),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -2175,7 +2449,11 @@ class _NotificationLifecycleState
       if (!mounted) return;
       final center = ref.read(notificationCenterProvider);
       unawaited(center.start(ref.read(sessionManagerProvider).accessToken));
-      _toasts = center.arrivals.listen(_toast);
+      _toasts = center.arrivals.listen((item) {
+        // The numbers in the menu may have changed with it.
+        if (mounted) ref.invalidate(navBadgeCountsProvider);
+        _toast(item);
+      });
       _pushSub = center.routeOpens.listen((route) {
         if (mounted) AdminNotificationOpener.openRoute(context, route);
       });
@@ -2184,20 +2462,35 @@ class _NotificationLifecycleState
 
   void _toast(NotificationItem item) {
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text(
-          '${item.title}: ${item.body}',
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-        ),
-        duration: const Duration(seconds: 8),
-        persist: false,
-        action: SnackBarAction(
-          label: 'Open',
-          onPressed: () => widget.onOpen(item),
-        ),
+    final center = ref.read(notificationCenterProvider);
+    final hasTarget =
+        (item.route != null && item.route!.trim().isNotEmpty) ||
+        item.data.isNotEmpty ||
+        NotificationDestination.fromItem(item).path != '/dashboard';
+    AbraPushNotice.show(
+      context,
+      spec: AbraPushNoticeSpec.fromNotification(
+        type: item.type,
+        title: item.title,
+        body: item.body,
+        data: item.data,
       ),
+      onOpen: hasTarget ? () => widget.onOpen(item) : null,
+      onMarkRead: () => unawaited(center.markRead(item)),
+      onOpenNotificationsPanel: () {
+        if (!mounted) return;
+        unawaited(
+          NotificationBell.showPanel(
+            context,
+            center: center,
+            onOpen: widget.onOpen,
+            itemBuilder: (_, item, open) => AdminNotificationTile(item: item, onTap: open, compact: true),
+            title: AbraLocalizations.of(context).text(
+              AbraStrings.commonNotifications,
+            ),
+          ),
+        );
+      },
     );
   }
 

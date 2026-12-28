@@ -42,7 +42,10 @@ FakeBackend withInsights(Persona persona) {
       card(
         'bookings',
         'Bookings',
-        request.options.queryParameters['range'] == '30d' ? 5 : 4,
+        request.options.queryParameters['from'] ==
+                request.options.queryParameters['to']
+            ? 5
+            : 4,
         'count',
         change: 25,
       ),
@@ -217,23 +220,29 @@ void main() {
         );
         expect(find.text('₹1,100.01'), findsOneWidget);
         expect(find.text('50%'), findsOneWidget);
-        expect(find.textContaining('+25%'), findsOneWidget);
+        expect(find.textContaining('▲ 25%'), findsOneWidget);
         expect(find.text('KYC waiting for review'), findsOneWidget);
         expect(find.text('Vijayawada to Guntur'), findsOneWidget);
         expect(find.text('Approved a settlement'), findsOneWidget);
         expect(find.text('1,428'), findsNothing);
+        expect(find.text('This Month'), findsOneWidget);
 
-        await tester.tap(find.byKey(const Key('range-30d')));
+        await tester.tap(find.byKey(const Key('date-range-dropdown')));
         await settle(tester);
-        expect(
-          app
-              .requestsTo('admin/dashboard', 'GET')
-              .last
-              .options
-              .queryParameters['range'],
-          '30d',
-        );
+        await tester.tap(find.byKey(const Key('preset-today')));
+        await settle(tester);
+        final lastQuery = app
+            .requestsTo('admin/dashboard', 'GET')
+            .last
+            .options
+            .queryParameters;
+        expect(lastQuery['from'], isNotNull);
+        expect(lastQuery['from'], lastQuery['to']);
         expect(find.text('5'), findsWidgets);
+
+        await tester.tap(find.byKey(const Key('filter-clear')));
+        await settle(tester);
+        expect(find.text('This Month'), findsOneWidget);
       },
     );
 

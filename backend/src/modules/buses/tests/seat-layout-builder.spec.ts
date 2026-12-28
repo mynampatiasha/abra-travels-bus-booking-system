@@ -6,15 +6,36 @@
 describe('SeatLayoutBuilder', () => {
   describe('defaultSeatMap', () => {
     it('generates 4-seat rows for 2+2 Seater', () => {
-      const map = defaultSeatMap('2+2 Seater', 40);
+      const { map, decks } = defaultSeatMap('2+2 Seater', 40);
+      expect(decks).toBe(1);
       expect(map.length).toBe(10);
       expect(map[0]).toBe('SS_SS');
     });
 
-    it('generates 3-seat rows for 2+1 Sleeper', () => {
-      const map = defaultSeatMap('2+1 Sleeper', 30);
-      expect(map.length).toBe(10);
-      expect(map[0]).toBe('SS_S');
+    it('starts a sleeper bus with berths on two decks', () => {
+      const drawn = defaultSeatMap('2+1 Sleeper', 30);
+      expect(drawn).toEqual({
+        decks: 2,
+        map: Array(5).fill('BB_B'),
+        upperDeckMap: Array(5).fill('BB_B'),
+      });
+    });
+
+    it('draws a bus with seats below and berths above', () => {
+      for (const capacity of [2, 7, 8, 30, 36, 45]) {
+        const drawn = defaultSeatMap('Seater + Sleeper', capacity);
+        expect(drawn.decks).toBe(2);
+        expect(drawn.map.join('')).not.toContain('B');
+        expect(drawn.upperDeckMap!.join('')).not.toContain('S');
+        expect(parseSeatMapToSeats(drawn.map, drawn.upperDeckMap).totalSeats).toBe(capacity);
+      }
+    });
+
+    it('never makes more berths than the bus has', () => {
+      for (const capacity of [1, 3, 4, 31, 32, 36, 40]) {
+        const drawn = defaultSeatMap('2+1 Sleeper', capacity);
+        expect(parseSeatMapToSeats(drawn.map, drawn.upperDeckMap).totalSeats).toBe(capacity);
+      }
     });
   });
 

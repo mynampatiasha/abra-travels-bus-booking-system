@@ -17,6 +17,7 @@ import '../catalogue/catalogue_repository.dart';
 import '../catalogue/widgets/catalogue_common.dart';
 import '../catalogue/widgets/resource_form.dart';
 import '../catalogue/widgets/server_import_dialog.dart';
+import '../dashboard/dashboard_scope.dart';
 
 // ===== 1. MODELS & STATE =====
 
@@ -76,6 +77,12 @@ class AdminBusesFilterNotifier extends Notifier<AdminBusesFilterState> {
   void setOperator(String v) => state = state.copyWith(operatorId: v, page: 1);
   void setBusType(String v) => state = state.copyWith(busTypeId: v, page: 1);
   void setDocuments(String v) => state = state.copyWith(documents: v, page: 1);
+  /// What the dashboard's "Bus documents expiring" opens: only those buses, of that operator.
+  void showExpiringPapers(String operatorId) => state = AdminBusesFilterState(
+    operatorId: operatorId,
+    documents: 'EXPIRING',
+    viewMode: state.viewMode,
+  );
   void setPage(int p) => state = state.copyWith(page: p);
   void setViewMode(BusesViewMode m) => state = state.copyWith(viewMode: m);
   // Clear resets the filters only: the chosen Table or List view stays
@@ -99,6 +106,7 @@ final adminBusesListProvider = FutureProvider.autoDispose<PageOf>((ref) async {
   if (filter.documents == 'EXPIRED') {
     filters['expiredDocuments'] = 'true';
   }
+  if (filter.documents == 'EXPIRING') filters['papersExpiring'] = 'true';
 
   return repo.list(
     ResourceQuery(
@@ -135,9 +143,12 @@ final adminBusTypesOptionsProvider =
 // ===== 2. MAIN ADMIN BUSES SCREEN =====
 
 class BusesAdminManageScreen extends ConsumerStatefulWidget {
-  const BusesAdminManageScreen({this.initialSearch, super.key});
+  const BusesAdminManageScreen({this.initialSearch, this.scope, super.key});
 
   final String? initialSearch;
+
+  /// The dashboard's filters, when "Bus documents expiring" opened the page.
+  final DashboardScope? scope;
 
   @override
   ConsumerState<BusesAdminManageScreen> createState() =>
@@ -148,10 +159,18 @@ class _BusesAdminManageScreenState
     extends ConsumerState<BusesAdminManageScreen> {
   final Set<String> _selectedBusIds = <String>{};
   final TextEditingController _searchController = TextEditingController();
+  late final AdminBusesFilterNotifier _filters = ref.read(adminBusesFilterProvider.notifier);
 
   @override
   void initState() {
     super.initState();
+    final scope = widget.scope;
+    final filters = _filters;
+    if (scope != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) filters.showExpiringPapers(scope.operatorId);
+      });
+    }
     final search = widget.initialSearch?.trim() ?? '';
     if (search.isNotEmpty) {
       _searchController.text = search;
@@ -165,6 +184,8 @@ class _BusesAdminManageScreenState
 
   @override
   void dispose() {
+    // The filters outlive the page: the dashboard's must not stay for the next visit
+    if (widget.scope != null) Future<void>.microtask(_filters.reset);
     _searchController.dispose();
     super.dispose();
   }
@@ -180,6 +201,7 @@ class _BusesAdminManageScreenState
         if (filter.operatorId.isNotEmpty && filter.operatorId != 'ALL') 'operatorId': filter.operatorId,
         if (filter.busTypeId.isNotEmpty && filter.busTypeId != 'ALL') 'busTypeId': filter.busTypeId,
         if (filter.documents == 'EXPIRED') 'expiredDocuments': 'true',
+        if (filter.documents == 'EXPIRING') 'papersExpiring': 'true',
       };
       final rows = <List<Object?>>[];
       for (var page = 1; page <= 100; page++) {
@@ -590,6 +612,7 @@ class _BusesAdminManageScreenState
           items: const <String?, String>{
             '': 'All',
             'EXPIRED': 'Expired',
+            'EXPIRING': 'Expiring in 14 days',
             'VALID': 'Valid',
           },
           onChanged: (v) => notifier.setDocuments(v ?? ''),
@@ -656,7 +679,10 @@ class _BusesAdminManageScreenState
                   filter.busTypeId,
             ),
           if (filter.documents.isNotEmpty && filter.documents != 'ALL')
-            AbraFilterChipData('Documents', filter.documents),
+            AbraFilterChipData(
+              'Documents',
+              filter.documents == 'EXPIRING' ? 'Expiring in 14 days' : filter.documents,
+            ),
         ],
       ),
     );
@@ -750,38 +776,36 @@ class _BusesAdminManageScreenState
   }
 
   Widget _buildTableView(BuildContext context, List<JsonMap> items, bool canManage) {
-
     const double rowHeight = 56.0;
     const double headingHeight = 56.0;
 
-    final dataTable = SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: AbraGridTable(
-        table: DataTable(
-          headingRowHeight: headingHeight,
-          dataRowMinHeight: rowHeight,
-          dataRowMaxHeight: rowHeight,
-          horizontalMargin: 16,
-          columnSpacing: 20,
-          showCheckboxColumn: true,
-          onSelectAll: (v) {
-            setState(() {
-              if (v == true) {
-                _selectedBusIds.addAll(items.map((i) => '${i['id']}'));
-              } else {
-                _selectedBusIds.clear();
-              }
-            });
-          },
-          columns: const [
-            DataColumn(label: Text('Registration')),
-            DataColumn(label: Text('Operator')),
-            DataColumn(label: Text('Type')),
-            DataColumn(label: Text('Seats'), numeric: true),
-            DataColumn(label: Text('Layout')),
-            DataColumn(label: Text('Insurance')),
-            DataColumn(label: Text('Status')),
-          ],
+    return PinnedActionsTable(
+      table: DataTable(
+        headingRowHeight: headingHeight,
+        dataRowMinHeight: rowHeight,
+        dataRowMaxHeight: rowHeight,
+        horizontalMargin: 16,
+        columnSpacing: 20,
+        showCheckboxColumn: true,
+        onSelectAll: (v) {
+          setState(() {
+            if (v == true) {
+              _selectedBusIds.addAll(items.map((i) => '${i['id']}'));
+            } else {
+              _selectedBusIds.clear();
+            }
+          });
+        },
+        columns: const [
+          DataColumn(label: Text('Registration')),
+          DataColumn(label: Text('Operator')),
+          DataColumn(label: Text('Type')),
+          DataColumn(label: Text('Seats'), numeric: true),
+          DataColumn(label: Text('Layout')),
+          DataColumn(label: Text('Insurance')),
+          DataColumn(label: Text('Status')),
+          DataColumn(label: Text('Actions')),
+        ],
         rows: items.map((bus) {
           final id = '${bus['id']}';
           final isSelected = _selectedBusIds.contains(id);
@@ -830,75 +854,40 @@ class _BusesAdminManageScreenState
               DataCell(Text(layout)),
               DataCell(Text(insuranceFormatted)),
               DataCell(_buildStatusBadge(status)),
+              DataCell(
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.visibility_outlined, size: 18),
+                      tooltip: 'View details',
+                      onPressed: () => _showBusDetailsModal(context, bus),
+                    ),
+                    if (canManage) ...[
+                      IconButton(
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        tooltip: 'Edit',
+                        onPressed: () => _showEditBusModal(context, bus),
+                      ),
+                      if (status != 'RETIRED')
+                        IconButton(
+                          icon: const Icon(Icons.build_circle_outlined, size: 18),
+                          tooltip: 'Change status',
+                          onPressed: () => _showStatusDialog(context, bus),
+                        ),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline, size: 18, color: AbraColors.danger),
+                        tooltip: 'Retire bus',
+                        onPressed: () => _handleDeleteBus(context, bus),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ],
           );
         }).toList(),
       ),
-    ),
-    );
-
-    final pinnedActions = DecoratedBox(
-      decoration: const BoxDecoration(
-        color: AbraColors.white,
-        border: Border(left: BorderSide(color: AbraTableStyle.bodyColumnLine)),
-      ),
-      child: Column(
-        children: [
-          Container(
-            height: headingHeight,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            alignment: Alignment.center,
-            color: AbraTableStyle.headerEnd,
-            child: const Text('Actions', style: AbraTableStyle.headerTextStyle),
-          ),
-          for (final (index, bus) in items.indexed)
-            Container(
-              height: rowHeight,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: index.isOdd ? AbraTableStyle.stripe : null,
-                border: const Border(top: BorderSide(color: AbraTableStyle.rowLine)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.visibility_outlined, size: 18),
-                    tooltip: 'View details',
-                    onPressed: () => _showBusDetailsModal(context, bus),
-                  ),
-                  if (canManage) ...[
-                    IconButton(
-                      icon: const Icon(Icons.edit_outlined, size: 18),
-                      tooltip: 'Edit',
-                      onPressed: () => _showEditBusModal(context, bus),
-                    ),
-                    if ('${bus['status'] ?? 'ACTIVE'}' != 'RETIRED')
-                      IconButton(
-                        icon: const Icon(Icons.build_circle_outlined, size: 18),
-                        tooltip: 'Change status',
-                        onPressed: () => _showStatusDialog(context, bus),
-                      ),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline, size: 18, color: AbraColors.danger),
-                      tooltip: 'Retire bus',
-                      onPressed: () => _handleDeleteBus(context, bus),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(child: dataTable),
-        pinnedActions,
-      ],
     );
   }
 

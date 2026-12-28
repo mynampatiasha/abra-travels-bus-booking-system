@@ -16,7 +16,7 @@ export class CitiesController {
     summary: 'Cities to travel from and to',
     description:
       'Public. With `query`: active cities whose name starts with it (English name, or the ' +
-      'name in the Accept-Language language). Without `query`: the popular cities. Names are ' +
+      'name in the Accept-Language language). Without `query`: the popular cities, or every active city with `all=true`. Names are ' +
       'returned in the Accept-Language language when a translation exists.',
   })
   @ApiResponse({ status: 200, description: 'Cities: id, name, state, slug' })
@@ -25,6 +25,6 @@ export class CitiesController {
     @Query() query: CityQueryDto,
     @Headers('accept-language') acceptLanguage?: string,
   ): Promise<CityView[]> {
-    return this.cities.search(query.query, preferredLanguage(acceptLanguage), query.limit);
+    return this.cities.search(query.query, preferredLanguage(acceptLanguage), query.limit, query.all === 'true');
   }
 }

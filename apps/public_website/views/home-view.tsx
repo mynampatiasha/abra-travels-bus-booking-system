@@ -4,6 +4,7 @@ import { getDictionary } from '../lib/i18n';
 import { Icon } from '../components/icon';
 import { HomeSearchForm } from '../components/home-search-form';
 import { PromotionalBannerCarousel } from '../components/promotional-banner-carousel';
+import { GetAppSection } from '../components/get-app-section';
 import { PopularRouteGrid } from '../components/popular-route-grid';
 import { StructuredDataScript } from '../components/structured-data-script';
 import { buildOrganizationJsonLd, buildWebSiteJsonLd } from '../lib/seo-metadata-builder';
@@ -25,11 +26,6 @@ export async function HomeView({ locale = 'en' }: HomeViewProps) {
   ]);
 
   const dict = getDictionary(locale);
-  // Store addresses come later: until then the buttons say "Coming soon" and open nothing
-  const stores = [
-    ['Google Play', process.env.NEXT_PUBLIC_PLAY_STORE_URL, 'play'],
-    ['App Store', process.env.NEXT_PUBLIC_APP_STORE_URL, 'phone'],
-  ] as const;
   const orgJsonLd = buildOrganizationJsonLd(contact.phone);
   const webSiteJsonLd = buildWebSiteJsonLd();
 
@@ -139,29 +135,7 @@ export async function HomeView({ locale = 'en' }: HomeViewProps) {
         </section>
       )}
 
-      <section id="get-app">
-        <div className="w">
-          <div className="app">
-            <div>
-              <h2 style={{ color: '#fff' }}>{dict.app.title}</h2>
-              <p style={{ opacity: 0.85, marginTop: '6px' }}>{dict.app.subtitle}</p>
-            </div>
-            <div className="row rw">
-              {stores.map(([name, url, icon]) =>
-                url ? (
-                  <a key={name} className="badge" href={url} target="_blank" rel="noopener noreferrer">
-                    <Icon name={icon} size={16} /> {name}
-                  </a>
-                ) : (
-                  <span key={name} className="badge" aria-disabled="true">
-                    <Icon name={icon} size={16} /> {name} · {dict.app.comingSoon}
-                  </span>
-                ),
-              )}
-            </div>
-          </div>
-        </div>
-      </section>
+      <GetAppSection dict={dict} />
     </>
   );
 }

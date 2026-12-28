@@ -163,7 +163,10 @@ describe('One admin sign-in (portal)', () => {
     expect((await failureOf(service.verifyLaunch(token, undefined, CLIENT))).code).toBe(
       'UNAUTHENTICATED',
     );
-    expect(await service.verifyLaunch(token, SECRET, CLIENT)).toEqual({ email: 'admin@test.com' });
+    expect(await service.verifyLaunch(token, SECRET, CLIENT)).toEqual({
+      email: 'admin@test.com',
+      abraAccess: true,
+    });
     expect((await failureOf(service.verifyLaunch(token, SECRET, CLIENT))).code).toBe(
       'UNAUTHENTICATED',
     );
@@ -188,14 +191,39 @@ describe('One admin sign-in (portal)', () => {
     expect((await failureOf(accessTokens.verify(pass.token))).code).toBe('UNAUTHENTICATED');
   });
 
-  it('lets an admin who exists only in Fleet go straight in, and counts wrong passwords', async () => {
+  it('lets an admin who exists only in Fleet get a single-use ticket, exchange it once, and counts wrong passwords', async () => {
     const { service, fleet } = setup({ accepted: { 'fleet@only.com': 'right-password' } });
-    const { url } = await service.fleetOnly(
+    const issued = await service.fleetOnly(
       { identifier: ' Fleet@Only.com ', password: 'right-password' },
       CLIENT,
     );
-    expect(url).toContain('/#/sso?token=');
+    expect(issued.email).toBe('fleet@only.com');
+    expect(issued.ticket).toBeTruthy();
+    expect(issued.expiresInSeconds).toBeGreaterThan(60);
     expect(fleet.calls[0]!.body.email).toBe('fleet@only.com');
+
+    const { url } = await service.fleetLaunch(issued.ticket, CLIENT);
+    expect(url).toContain('/#/sso?token=');
+    // Fleet is told that this person has no Abra Travels access, so it hides its switch button.
+    const launchToken = decodeURIComponent(url.split('token=')[1]!);
+    expect(await service.verifyLaunch(launchToken, SECRET, CLIENT)).toEqual({
+      email: 'fleet@only.com',
+      abraAccess: false,
+    });
+    // Single-use: a second exchange is refused.
+    expect((await failureOf(service.fleetLaunch(issued.ticket, CLIENT))).code).toBe(
+      'UNAUTHENTICATED',
+    );
+
+    // Cancelling a pending ticket on sign-out makes it unusable.
+    const issued2 = await service.fleetOnly(
+      { identifier: 'fleet@only.com', password: 'right-password' },
+      CLIENT,
+    );
+    expect(await service.fleetCancel(issued2.ticket)).toEqual({ cancelled: true });
+    expect((await failureOf(service.fleetLaunch(issued2.ticket, CLIENT))).code).toBe(
+      'UNAUTHENTICATED',
+    );
 
     for (let attempt = 0; attempt < 3; attempt += 1) {
       expect(
@@ -211,6 +239,43 @@ describe('One admin sign-in (portal)', () => {
     ).toBe('ACCOUNT_LOCKED');
     expect(fleet.calls).toHaveLength(sent);
   });
+
+  it('correct Fleet-only sign-ins never lock the person, but an Abra account keeps its count', async () => {
+    const { service, throttle } = setup({
+      accepted: { 'fleet@only.com': 'right-password', 'admin@test.com': 'fleet-password' },
+    });
+    // What the app does: the Abra sign-in fails first, then Fleet accepts. Twice the lock limit.
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      await throttle.assertNotLocked('password', 'fleet@only.com');
+      await throttle.recordFailure('password', 'fleet@only.com');
+      await service.fleetOnly({ identifier: 'Fleet@Only.com', password: 'right-password' }, CLIENT);
+    }
+    await throttle.assertNotLocked('password', 'fleet@only.com');
+
+    // admin@test.com has an account here: a Fleet password must not give more guesses at it
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await throttle.recordFailure('password', 'admin@test.com');
+      await service.fleetOnly({ identifier: 'admin@test.com', password: 'fleet-password' }, CLIENT);
+    }
+    expect((await failureOf(throttle.assertNotLocked('password', 'admin@test.com'))).code).toBe(
+      'ACCOUNT_LOCKED',
+    );
+  });
+
+  it.each(['down', 'error'] as const)(
+    'a Fleet that is %s is not called a wrong password and never locks the person',
+    async (mode) => {
+      const { service, fleet } = setup({ mode });
+      // One more than the lock limit: every try still reaches Fleet
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        expect(
+          (await failureOf(service.fleetOnly({ identifier: 'fleet@only.com', password: 'any' }, CLIENT)))
+            .code,
+        ).toBe('SERVICE_UNAVAILABLE');
+      }
+      expect(fleet.calls).toHaveLength(4);
+    },
+  );
 
   it('does not take a phone number for the Fleet-only path', async () => {
     const { service, fleet } = setup();

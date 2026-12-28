@@ -325,10 +325,18 @@ describe('OtpService email backup', () => {
     }) as const;
 
   /** The real backup service over one account and a mail server that records what it gets. */
-  function backupFor(user: Record<string, unknown> | null) {
+  function backupFor(user: Record<string, unknown> | null, others: Record<string, unknown>[] = []) {
     const sent: { to: string; text: string }[] = [];
+    const accounts = [...(user ? [user] : []), ...others];
     const emailBackup = new OtpEmailBackupService(
-      { findByPhone: () => Promise.resolve(user) } as never,
+      {
+        findAccountsByPhone: (_phone: string, userTypes?: readonly string[]) =>
+          Promise.resolve(
+            accounts.filter(
+              (one) => !userTypes || userTypes.includes(String(one['userType'] ?? 'CUSTOMER')),
+            ),
+          ),
+      } as never,
       {
         send: (message: { to: string; text: string }) => {
           sent.push(message);
@@ -367,6 +375,31 @@ describe('OtpService email backup', () => {
     );
     expect(sent).toHaveLength(0);
     expect(challenges.challenges[0]?.consumedAt).toBeTruthy();
+  });
+
+  it('with a customer and a driver account on the phone, emails only the asking app’s account', async () => {
+    const driver = { ...account, userType: 'DRIVER', email: 'driver@example.com' };
+    const { sent, emailBackup } = backupFor({ ...account, userType: 'CUSTOMER' }, [driver]);
+    const { service } = setup({ ...down(), emailBackup });
+
+    const result = await service.request(PHONE, 'SIGN_IN', CLIENT, {
+      deliver: true,
+      userTypes: ['DRIVER'],
+    });
+
+    expect(result.channel).toBe('EMAIL');
+    expect(sent.map((message) => message.to)).toEqual(['driver@example.com']);
+  });
+
+  it('with several accounts and no app named, sends no email (it cannot tell whose)', async () => {
+    const driver = { ...account, userType: 'DRIVER', email: 'driver@example.com' };
+    const { sent, emailBackup } = backupFor({ ...account, userType: 'CUSTOMER' }, [driver]);
+    const { service } = setup({ ...down(), emailBackup });
+
+    expect((await failure(service.request(PHONE, 'SIGN_IN', CLIENT))).code).toBe(
+      'SERVICE_UNAVAILABLE',
+    );
+    expect(sent).toHaveLength(0);
   });
 
   it('does not email when WhatsApp takes the code', async () => {

@@ -190,8 +190,13 @@ export class AssistantInboxService implements DomainEventHandler, OnModuleInit {
           [new Types.ObjectId(text(payload.customerId))],
           `refund.updated:${event.eventId}`,
           'REFUND_UPDATED',
-          `Refund ${text(payload.refundNo)} of ${text(payload.amountText)} for booking ${text(payload.pnr)} is now ${text(payload.statusLabel)}.` +
-            (text(payload.reference) ? ` Bank reference: ${text(payload.reference)}.` : ''),
+          `Refund ${text(payload.refundNo)} of ${text(payload.amountText)} for booking ${text(payload.pnr)} ` +
+            (payload.status === 'COMPLETED'
+              ? 'has been sent. Your bank may take 5 to 7 working days to show it.'
+              : `is now ${text(payload.statusLabel)}.`) +
+            (text(payload.reference)
+              ? ` ${payload.paidManually === true ? 'Bank reference' : 'Razorpay refund number'}: ${text(payload.reference)}.`
+              : ''),
           'Refund status',
           { bookingId: payload.bookingId },
         );

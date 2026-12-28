@@ -926,8 +926,11 @@ class _ClientStaffRolesScreenState
                       } catch (e) {
                         setDState(() {
                           isSaving = false;
-                          dialogError = e.toString().contains('already exists')
-                              ? 'This email already has an account'
+                          final text = e.toString();
+                          dialogError =
+                              text.contains('already exists') ||
+                                  text.contains('already used')
+                              ? 'This email already has an operator account'
                               : 'Failed to invite user: $e';
                         });
                       }

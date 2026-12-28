@@ -15,6 +15,8 @@ import { type ClientRequestInfo } from '../../common/http/client-request-info';
 import { escapeRegExp, skipOf } from '../../common/pipes/list-query';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
 import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
+import { type DashboardScope, dashboardTrips } from '../reports/dashboard_scope';
+import { indiaDay } from '../reports/report_ranges';
 import { ProofFilesService } from '../files/files_core.service';
 import { OutboxService } from '../../events/outbox.service';
 import {
@@ -28,6 +30,7 @@ import { SEAT_INVENTORY_MODEL, type SeatInventoryItem } from './schemas/seat-inv
 import { layoutPlaces, type SeatLayoutPlace } from '../inventory/seat_locks_customer.service';
 import { assertBusDocumentsValid } from './bus_document_check';
 import { allocateTripCodes, tripCodeOf } from './trip_codes';
+import { insertTripSeats, layoutSeatsOf } from './trip_seat_inventory';
 import {
   busSnapshotOf,
   crewFieldsFor,
@@ -44,6 +47,34 @@ export type TripHydratedDoc = HydratedDocument<Trip>;
 export type ClientSeatInventoryView = SeatInventoryItem & {
   layout?: SeatLayoutPlace & { columns: number; aisleColumns: number[] };
 };
+
+/**
+ * One seat of a trip that has no seat inventory yet (a draft): the bus's seat layout shown as a
+ * read-only preview, every seat AVAILABLE. Nothing is stored.
+ */
+export interface ClientSeatPreviewView {
+  seatNumber: string;
+  deck: 'LOWER' | 'UPPER';
+  seatType: string;
+  status: 'AVAILABLE';
+  preview: true;
+  layout?: SeatLayoutPlace & { columns: number; aisleColumns: number[] };
+}
+
+/** The bus's seat layout as stored in `seat_layouts` (only what the portal and manifest need). */
+interface TripSeatLayoutDoc {
+  decks?: number;
+  map?: string[];
+  upperDeckMap?: string[];
+  seats?: Array<{
+    seatNumber: string;
+    deck?: number;
+    row: number;
+    col: number;
+    type?: string;
+    isLadies?: boolean;
+  }>;
+}
 
 export interface ClientTripKpis {
   onSale: number;
@@ -106,7 +137,7 @@ export interface UpdateClientTripInput {
   routeId?: string;
 }
 
-export interface ClientTripQueryInput {
+export interface ClientTripQueryInput extends DashboardScope {
   status?: string;
   when?: 'up' | 'today' | 'past' | 'all';
   routeId?: string;
@@ -130,6 +161,8 @@ export interface TripManifestView {
     driver?: string;
   };
   totalSeats?: number;
+  /** Every seat of the trip's layout (or its seat inventory), in seat order: the manifest lists them all. */
+  seats?: string[];
   passengers: Array<{
     seat: string;
     name: string;
@@ -234,7 +267,14 @@ export class TripsClientManageService {
     }
 
     const now = new Date();
-    const todayStr = now.toISOString().slice(0, 10);
+    // travelDate is an India day, so "today" is India's date too
+    const todayStr = indiaDay(now);
+
+    // Opened from a dashboard card: exactly the trips that card counted
+    if (query.dashboardCard) {
+      const { status, ...card } = dashboardTrips(query, operatorId, now);
+      filter.$and = [card, ...(filter.status ? [] : [{ status }])];
+    }
 
     if (query.when === 'up') {
       filter.departureAt = { $gt: now };
@@ -409,6 +449,7 @@ export class TripsClientManageService {
       input.travelDate,
       `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`,
     );
+    this.requireFuture(depDate);
     const durationHours = route.hours ?? 8;
     const arrDate = new Date(depDate.getTime() + durationHours * 3600000);
 
@@ -549,6 +590,12 @@ export class TripsClientManageService {
     return this.toView(created.toObject());
   }
 
+  private requireFuture(departure: Date): void {
+    if (departure.getTime() <= Date.now()) {
+      throw new ApiException('VALIDATION_FAILED', 'This date and time have already passed. Choose a later one.');
+    }
+  }
+
   private async populateSeatInventory(
     trip: TripHydratedDoc,
     layoutVersionId: Types.ObjectId | undefined,
@@ -558,51 +605,12 @@ export class TripsClientManageService {
     /** Only these seat numbers (a bus change adds the seats the old bus did not have). */
     only?: ReadonlySet<string>,
   ): Promise<void> {
-    const layout = layoutVersionId
-      ? await this.connection
-          .collection('seat_layouts')
-          .findOne<{ seats?: { seatNumber: string; deck?: string; seatType?: string }[] }>({
-            _id: layoutVersionId,
-          })
-      : null;
-
-    const seatsToInsert: Record<string, unknown>[] = [];
-    if (layout?.seats && layout.seats.length > 0) {
-      for (const s of layout.seats) {
-        if (only && !only.has(s.seatNumber)) continue;
-        seatsToInsert.push({
-          tripId: trip._id,
-          operatorId: trip.operatorId,
-          seatNumber: s.seatNumber,
-          deck: s.deck === 'UPPER' ? 'UPPER' : 'LOWER',
-          seatType: s.seatType ?? 'SEATER',
-          status: 'AVAILABLE',
-          pricePaise,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        });
-      }
-    } else {
-      for (let i = 1; i <= seatCap; i++) {
-        seatsToInsert.push({
-          tripId: trip._id,
-          operatorId: trip.operatorId,
-          seatNumber: String(i),
-          deck: 'LOWER',
-          seatType: 'SEATER',
-          status: 'AVAILABLE',
-          pricePaise,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        });
-      }
-    }
-
-    if (seatsToInsert.length > 0) {
-      await this.connection
-        .collection('seat_inventory')
-        .insertMany(seatsToInsert, { ...(session ? { session } : {}) });
-    }
+    const layoutSeats = await layoutSeatsOf(this.connection, layoutVersionId, session);
+    const seats =
+      layoutSeats.length > 0
+        ? layoutSeats.filter((seat) => !only || only.has(seat.seatNumber))
+        : Array.from({ length: seatCap }, (_, index) => ({ seatNumber: String(index + 1) }));
+    await insertTripSeats(this.connection, trip, seats, pricePaise, session);
   }
 
   async update(
@@ -655,6 +663,7 @@ export class TripsClientManageService {
             trip.travelDate,
             `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`,
           );
+          this.requireFuture(dep);
           const shiftMs = dep.getTime() - trip.departureAt.getTime();
           const shift = (points: Array<{ time?: Date | null }>) => {
             for (const point of points) {
@@ -1209,6 +1218,21 @@ export class TripsClientManageService {
       }
     }
     passengers.sort((a, b) => a.seat.localeCompare(b.seat, undefined, { numeric: true }));
+    // Every seat, so the conductor gets a full sheet: the layout's seats (works for drafts too),
+    // else the seats on sale
+    const layoutSeats = (await this.tripSeatLayout(tripId))?.seats ?? [];
+    const seatNumbers =
+      layoutSeats.length > 0
+        ? layoutSeats.map((s) => s.seatNumber)
+        : (
+            await this.seatModel
+              .find({ tripId }, { seatNumber: 1 })
+              .lean<Array<{ seatNumber: string }>>()
+              .exec()
+          ).map((s) => s.seatNumber);
+    const seats = [...new Set(seatNumbers)].sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true }),
+    );
     return {
       trip: {
         id,
@@ -1220,6 +1244,7 @@ export class TripsClientManageService {
         driver: trip.driver ?? '',
       },
       totalSeats: trip.totalSeats,
+      seats,
       passengers,
       message:
         passengers.length === 0
@@ -1274,6 +1299,65 @@ export class TripsClientManageService {
         },
       };
     });
+  }
+
+  /**
+   * A trip without seat inventory (a draft: inventory is made when it is published): its bus's
+   * seat layout as a read-only preview, every seat AVAILABLE. Reads only; creates nothing.
+   */
+  async previewSeats(actor: AuthenticatedUserActor, tripId: string): Promise<ClientSeatPreviewView[]> {
+    await this.get(actor, tripId);
+    const layoutDoc = await this.tripSeatLayout(new Types.ObjectId(tripId));
+    const seats = layoutDoc?.seats ?? [];
+    if (seats.length === 0) return [];
+    const layout = layoutPlaces(
+      layoutDoc,
+      seats.map((s) => ({ id: s.seatNumber })),
+    );
+    return seats.map((s): ClientSeatPreviewView => {
+      const place = layout?.places.get(s.seatNumber);
+      return {
+        seatNumber: s.seatNumber,
+        deck: s.deck === 2 ? 'UPPER' : 'LOWER',
+        seatType: (s.type ?? 'SEAT').toUpperCase(),
+        status: 'AVAILABLE',
+        preview: true,
+        ...(place && layout
+          ? {
+              layout: {
+                ...place,
+                columns: layout.shape.columns[place.deck],
+                aisleColumns: layout.shape.aisleColumns[place.deck],
+              },
+            }
+          : {}),
+      };
+    });
+  }
+
+  /**
+   * The trip's seat layout: the one it was published with (`seatLayoutVersionId`), else, for a
+   * draft (the id is set at publishing), its bus's active layout, the one publishing will use.
+   */
+  private async tripSeatLayout(tripId: Types.ObjectId): Promise<TripSeatLayoutDoc | null> {
+    const trip = await this.tripModel
+      .findById(tripId, { seatLayoutVersionId: 1, busId: 1 })
+      .lean<{ seatLayoutVersionId?: Types.ObjectId; busId?: Types.ObjectId }>()
+      .exec();
+    let layoutId = trip?.seatLayoutVersionId;
+    if (!layoutId && trip?.busId) {
+      const bus = await this.connection
+        .collection('buses')
+        .findOne<{ activeSeatLayoutVersionId?: Types.ObjectId }>(
+          { _id: trip.busId, isDeleted: { $ne: true } },
+          { projection: { activeSeatLayoutVersionId: 1 } },
+        );
+      layoutId = bus?.activeSeatLayoutVersionId;
+    }
+    if (!layoutId) return null;
+    return this.connection
+      .collection<TripSeatLayoutDoc>('seat_layouts')
+      .findOne({ _id: layoutId }, { projection: { decks: 1, map: 1, upperDeckMap: 1, seats: 1 } });
   }
 
   async blockSeats(

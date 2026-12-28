@@ -25,6 +25,7 @@ import {
   timeOf,
 } from '../catalogue-shared/catalogue_export_manage.service';
 import { RequirePermission } from '../rbac/decorators/require-permission.decorator';
+import { dashboardCardShape } from '../reports/dashboard_scope';
 import {
   type AdminTripKpis,
   type AdminTripView,
@@ -33,9 +34,15 @@ import {
 import { type SeatInventoryItem } from './schemas/seat-inventory.schema';
 
 export const AdminTripListQuerySchema = z.object({
+  ...dashboardCardShape,
   operatorId: objectIdString.optional(),
   status: z.string().optional(),
   routeId: objectIdString.optional(),
+  busId: objectIdString.optional(),
+  when: z.enum(['up', 'today', 'past', 'all']).optional(),
+  travelDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   search: z.string().optional(),
   occupancy: z.enum(['low', 'high', 'all']).optional(),
   page: z.coerce.number().int().positive().default(1),
@@ -61,11 +68,13 @@ export class AdminUnblockSeatsDto extends createZodDto(AdminUnblockSeatsSchema) 
 export const ADMIN_TRIPS_EXPORT_KIND: ExportKind<AdminTripView> = {
   key: 'admin_trips',
   columns: [
-    { header: 'Trip ID', value: (t) => t.id },
+    { header: 'Trip', value: (t) => t.code },
     { header: 'Operator', value: (t) => t.operatorName },
-    { header: 'Route', value: (t) => t.route },
+    { header: 'Route', value: (t) => (t.routeRemoved ? 'Route removed' : t.route) },
     { header: 'Bus', value: (t) => t.bus },
+    { header: 'Captain', value: (t) => t.driver ?? '' },
     { header: 'Departs', value: (t) => timeOf(t.departureAt) },
+    { header: 'Fare (Rs)', value: (t) => t.startingFarePaise / 100 },
     { header: 'Sold', value: (t) => String(t.bookedSeats) },
     { header: 'Held', value: (t) => String(t.heldSeats) },
     { header: 'Blocked', value: (t) => String(t.blockedSeats) },

@@ -138,7 +138,10 @@ class _BoardingDroppingScreenState
     final boarding = trip?.boardingPoints
         .where((p) => p.id == selection.boardingPointId)
         .firstOrNull;
-    final dropping = trip?.droppingPoints
+    final droppingChoices = trip == null
+        ? const <TripPoint>[]
+        : droppingPointsAfter(trip, selection.boardingPointId);
+    final dropping = droppingChoices
         .where((p) => p.id == selection.droppingPointId)
         .firstOrNull;
     final canContinue = boarding != null && dropping != null;
@@ -194,14 +197,25 @@ class _BoardingDroppingScreenState
                 Widget list(_PointKind kind) => _PointList(
                   trip: trip,
                   points: kind == _PointKind.boarding
-                      ? trip.boardingPoints
-                      : trip.droppingPoints,
+                      ? usableBoardingPoints(trip)
+                      : droppingChoices,
                   selectedId: kind == _PointKind.boarding
                       ? selection.boardingPointId
                       : selection.droppingPointId,
-                  onSelected: (id) => kind == _PointKind.boarding
-                      ? selector.selectBoardingPoint(id)
-                      : selector.selectDroppingPoint(id),
+                  onSelected: (id) {
+                    if (kind == _PointKind.dropping) {
+                      selector.selectDroppingPoint(id);
+                      return;
+                    }
+                    selector.selectBoardingPoint(id);
+                    // A dropping point that is no longer ahead gives way to
+                    // the last stop.
+                    final ahead = droppingPointsAfter(trip, id);
+                    if (ahead.isNotEmpty &&
+                        !ahead.any((p) => p.id == selection.droppingPointId)) {
+                      selector.selectDroppingPoint(ahead.last.id);
+                    }
+                  },
                   onMap: _openMap,
                 );
 

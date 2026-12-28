@@ -248,6 +248,40 @@ describe('Place requests e2e', () => {
       expect(mine.status).toBe('APPROVED');
     });
 
+    it('the map position the operator gave goes on to the approved place', async () => {
+      const sent = dataOf<RequestBody & { latitude: number; longitude: number }>(
+        await call(owner)
+          .post('/client/place-requests', {
+            cityId: network.bengaluru.id,
+            name: 'Position Gate',
+            address: 'Main Road',
+            latitude: 13.067439,
+            longitude: 80.195641,
+          })
+          .expect(201),
+      );
+      expect(sent).toMatchObject({ latitude: 13.067439, longitude: 80.195641 });
+      // Half a position is refused
+      await call(owner)
+        .post('/client/place-requests', {
+          cityId: network.bengaluru.id,
+          name: 'Half Gate',
+          address: 'Main Road',
+          latitude: 13.067439,
+        })
+        .expect(400);
+      const approved = dataOf<RequestBody>(
+        await call(admin).post(`/admin/place-requests/${sent.id}/approve`).expect(200),
+      );
+      const place = await context.connection
+        .collection('locations')
+        .findOne({ _id: new Types.ObjectId(approved.placeId!) });
+      expect(place?.location).toMatchObject({
+        type: 'Point',
+        coordinates: [80.195641, 13.067439],
+      });
+    });
+
     it('rejecting needs a reason the operator reads', async () => {
       const [request] = dataOf<RequestBody[]>(
         await call(admin).get('/admin/place-requests?query=other%20pickup').expect(200),

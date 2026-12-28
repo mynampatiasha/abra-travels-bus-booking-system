@@ -133,6 +133,8 @@ export const AUDIT_ACTIONS = [
   'safety.sos.resolved',
   'safety.sos.false-alarm',
   'safety.sos.note',
+  'safety.sos.operator-handling',
+  'safety.sos.operator-update',
   'safety.settings.updated',
   'settings.approvers-updated',
   'safety.team.added',

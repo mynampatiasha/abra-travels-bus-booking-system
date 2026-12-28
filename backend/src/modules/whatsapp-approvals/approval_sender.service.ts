@@ -11,6 +11,7 @@ import {
   type ApprovalAction,
   type ApprovalKind,
   KEEP_APPROVALS_DAYS,
+  VIEW_TEMPLATE_OF,
   WHATSAPP_APPROVAL_MODEL,
   type WhatsAppApproval,
   buttonPayload,
@@ -155,10 +156,14 @@ export class WhatsAppApprovalSender {
     page: string,
   ): Promise<boolean> {
     try {
-      const templateName = APPROVAL_TEMPLATE_OF[kind];
       const settings = await this.settings.effective();
+      const viewTemplate = VIEW_TEMPLATE_OF[kind];
+      const viewOnly = settings.approvedTemplateKeys.includes(viewTemplate);
+      const templateName = viewOnly ? viewTemplate : APPROVAL_TEMPLATE_OF[kind];
+      const actions = viewOnly ? [] : BUTTONS[kind];
+      if (!settings.enabled || !person.phone) return false;
       // Without the app secret a tap could not be checked, so no buttons are sent
-      if (!settings.enabled || !settings.appSecret || !person.phone) return false;
+      if (actions.length > 0 && !settings.appSecret) return false;
       if (!settings.approvedTemplateKeys.includes(templateName)) return false;
       const languageCode =
         settings.templateLanguages[templateName] ?? settings.notificationTemplateLanguage;
@@ -186,14 +191,15 @@ export class WhatsAppApprovalSender {
         return Boolean(earlier?.sentAt);
       }
 
-      const actions = BUTTONS[kind];
       try {
         await this.whatsApp.sendTemplate({
           to: person.phone,
           templateName,
           languageCode,
           bodyParameters: message.bodyParameters,
-          quickReplyPayloads: actions.map((action) => buttonPayload(token, action)),
+          ...(actions.length > 0
+            ? { quickReplyPayloads: actions.map((action) => buttonPayload(token, action)) }
+            : {}),
           // "View Details" comes after the quick replies in the template
           urlButtonParameter: page,
           urlButtonIndex: actions.length,

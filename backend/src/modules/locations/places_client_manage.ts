@@ -29,6 +29,9 @@ export class CreatePlaceRequestDto extends createZodDto(
     name: z.string().trim().min(2).max(120),
     address: z.string().trim().min(3).max(300),
     landmark: z.string().trim().min(2).max(160).optional(),
+    /** The map position; the two go together. */
+    latitude: z.number().min(-90).max(90).optional(),
+    longitude: z.number().min(-180).max(180).optional(),
     /** Only for staff of several operators; left out, the request is for their one operator. */
     operatorId: objectIdString.optional(),
   }),

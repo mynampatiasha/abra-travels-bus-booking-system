@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import '../../shell/portal_refresh_provider.dart';
+import '../../shell/portal_sidebar_badges.dart' show portalSidebarBadgesProvider;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_core/shared_core.dart';
 import 'package:shared_network/shared_network.dart';
@@ -202,9 +203,31 @@ class _State extends ConsumerState<ClientDriverReportsScreen> {
   }
 
   Future<bool> _approve(String id) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Approve this report?'),
+        content: const Text(
+          'Approving marks this captain report as final. This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('confirm-approve'),
+            onPressed: () => Navigator.of(dialog).pop(true),
+            child: const Text('Approve'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return false;
     try {
       await _api.approve(id);
       _say('Report approved.', kind: AbraToastKind.success);
+      ref.invalidate(portalSidebarBadgesProvider);
       setState(_reload);
       return true;
     } catch (e) {
@@ -215,20 +238,48 @@ class _State extends ConsumerState<ClientDriverReportsScreen> {
 
   Future<bool> _sendBack(String id) async {
     final reason = TextEditingController();
+    String? reasonError;
     final comment = await showDialog<String>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Send this report back'),
-        content: TextField(
-          key: const Key('send-back-reason'),
-          controller: reason,
-          maxLines: 3,
-          decoration: const InputDecoration(labelText: 'What should the captain fix?', border: OutlineInputBorder()),
+      builder: (dialog) => StatefulBuilder(
+        builder: (dialog, setDialogState) => AlertDialog(
+          title: const Text('Send this report back'),
+          content: TextField(
+            key: const Key('send-back-reason'),
+            controller: reason,
+            maxLines: 3,
+            onChanged: (_) {
+              if (reasonError != null) {
+                setDialogState(() => reasonError = null);
+              }
+            },
+            decoration: InputDecoration(
+              labelText: 'What should the captain fix?',
+              border: const OutlineInputBorder(),
+              errorText: reasonError,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialog).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const Key('confirm-send-back'),
+              onPressed: () {
+                final text = reason.text.trim();
+                if (text.isEmpty) {
+                  setDialogState(
+                    () => reasonError = 'Please enter a reason before sending back.',
+                  );
+                  return;
+                }
+                Navigator.of(dialog).pop(text);
+              },
+              child: const Text('Send back'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(dialog).pop(), child: const Text('Cancel')),
-          FilledButton(key: const Key('confirm-send-back'), onPressed: () => Navigator.of(dialog).pop(reason.text.trim()), child: const Text('Send back')),
-        ],
       ),
     );
     if (comment == null || comment.isEmpty) return false;
@@ -238,6 +289,7 @@ class _State extends ConsumerState<ClientDriverReportsScreen> {
         'Report sent back to the captain.',
         kind: AbraToastKind.success,
       );
+      ref.invalidate(portalSidebarBadgesProvider);
       setState(_reload);
       return true;
     } catch (e) {

@@ -14,7 +14,6 @@ import '../../l10n/customer_strings.dart';
 import '../../routing/app_routes.dart';
 
 import '../onboarding/first_launch.dart';
-import '../onboarding/onboarding_screen.dart';
 import '../profile/profile_repository.dart';
 
 /// Lets the user pick the app language, or follow the device. The choice
@@ -69,16 +68,9 @@ class LanguageScreen extends ConsumerWidget {
               actionIcon: Icons.arrow_forward,
               onAction: () {
                 ref.read(welcomeSeenProvider.notifier).markSeen();
-                // "Sign in" on the welcome page continues to the sign-in
-                // screen; "Skip" to Home.
-                final next = GoRouterState.of(context)
-                    .uri
-                    .queryParameters[OnboardingScreen.signInNextParameter];
-                context.go(
-                  next == OnboardingScreen.signInNextValue
-                      ? AppRoutes.login
-                      : AppRoutes.home,
-                );
+                // The first launch always ends on Home; customers sign in
+                // later, only when they want to (Account tab or booking).
+                context.go(AppRoutes.home);
               },
             )
           : null,

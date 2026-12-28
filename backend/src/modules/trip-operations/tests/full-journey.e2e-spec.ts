@@ -181,6 +181,10 @@ describe('Full trip journey (abra_journey_test)', () => {
   });
 
   it('4. boarding: the ticket QR from the booking checks the passenger in', async () => {
+    // A day ahead is too early; then it is time to leave
+    const early = await post(driver, driverUrl('/board')).expect(400);
+    expect(JSON.stringify(early.body)).toContain('Boarding opens on');
+    await db('trips').updateOne({ _id: tripId }, { $set: { departureAt: new Date(Date.now() + 30 * 60_000) } });
     await post(driver, driverUrl('/board')).expect(200);
     const checkIn = dataOf<any>(await post(driver, driverUrl('/check-in'), { qrData: qr, seatId: '1' }).expect(200));
     expect(checkIn.passengerName).toBe('Asha Passenger');

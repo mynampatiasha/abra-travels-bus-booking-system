@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_permissions/shared_permissions.dart';
 import 'package:shared_theme/shared_theme.dart';
 
 import '../../app/providers.dart';
@@ -64,6 +65,15 @@ class _ClientDashboardScreenState extends ConsumerState<ClientDashboardScreen> {
             'route': PortalRoutes.kycVerification,
           });
         }
+        final insuranceDocBusIds = ((op?['insuranceDocBusIds'] as List?) ?? const <Object?>[])
+            .map((e) => '$e')
+            .toSet();
+        final expiredInsuranceDocBusIds =
+            ((op?['expiredInsuranceDocBusIds'] as List?) ?? const <Object?>[])
+                .map((e) => '$e')
+                .toSet();
+        final now = DateTime.now();
+        final today = DateTime(now.year, now.month, now.day);
         for (final b in data.buses) {
           if (b['status'] == 'PENDING_APPROVAL') {
             alerts.add({
@@ -71,20 +81,53 @@ class _ClientDashboardScreenState extends ConsumerState<ClientDashboardScreen> {
               'route': PortalRoutes.buses,
             });
           }
+          final busId = '${b['id'] ?? b['_id'] ?? ''}';
           final ins = DateTime.tryParse(
-            b['insuranceExpiry']?.toString() ?? b['insExp']?.toString() ?? '',
+            b['insuranceExpiry']?.toString() ??
+                b['insExp']?.toString() ??
+                b['insuranceExpiryDate']?.toString() ??
+                '',
           );
-          if (ins != null && ins.difference(DateTime.now()).inDays < 30) {
-            alerts.add({
-              'msg': 'Bus ${b['registrationNumber'] ?? b['reg']} insurance expires within 30 days',
-              'route': PortalRoutes.buses,
-            });
+          if (ins != null) {
+            final insLocal = ins.toLocal();
+            final insDay = DateTime(insLocal.year, insLocal.month, insLocal.day);
+            final daysLeft = insDay.difference(today).inDays;
+            final reg = b['registrationNumber'] ?? b['reg'];
+            if (daysLeft < 0) {
+              // Never hide an expired insurance unless the exact same bus already
+              // has an expired INSURANCE document counted in expiredPapers (#1).
+              if (!expiredInsuranceDocBusIds.contains(busId)) {
+                alerts.add({
+                  'msg': 'Bus $reg insurance expired on ${_shortDate(insLocal)}',
+                  'route': PortalRoutes.buses,
+                });
+              }
+            } else if (!insuranceDocBusIds.contains(busId)) {
+              if (daysLeft == 0) {
+                alerts.add({
+                  'msg': 'Bus $reg insurance expires today',
+                  'route': PortalRoutes.buses,
+                });
+              } else if (daysLeft < 30) {
+                alerts.add({
+                  'msg': 'Bus $reg insurance expires in $daysLeft ${daysLeft == 1 ? 'day' : 'days'}',
+                  'route': PortalRoutes.buses,
+                });
+              }
+            }
           }
         }
+        final canReadRatings = access.can(PermissionKeys.ratingsRead);
         for (final item in listOf(op, 'attention')) {
           final count = item['count'];
           if (count is num && count > 0) {
-            alerts.add({'msg': '${item['title']}: $count', 'route': '${item['goTo']}'});
+            final key = '${item['key'] ?? ''}';
+            if (key == 'lowRatings' && !canReadRatings) continue;
+            alerts.add({
+              'msg': '${item['title']}: $count',
+              'route': '${item['goTo']}',
+              'info': item['info'] == true || key == 'refunds',
+            });
           }
         }
         if (data.buses.isEmpty) {
@@ -318,7 +361,7 @@ class _ClientDashboardScreenState extends ConsumerState<ClientDashboardScreen> {
         ),
         FilledButton.icon(
           icon: const Icon(Icons.add, size: 18),
-          label: const Text('+ New trip', style: TextStyle(fontWeight: FontWeight.w700)),
+          label: const Text('New trip', style: TextStyle(fontWeight: FontWeight.w700)),
           style: FilledButton.styleFrom(
             backgroundColor: AbraColors.blue,
             foregroundColor: Colors.white,
@@ -364,10 +407,20 @@ class _ClientDashboardScreenState extends ConsumerState<ClientDashboardScreen> {
                           width: 36,
                           height: 36,
                           decoration: BoxDecoration(
-                            color: AbraColors.orangeContainer,
+                            color: alert['info'] == true
+                                ? AbraColors.blue.withValues(alpha: 0.12)
+                                : AbraColors.orangeContainer,
                             borderRadius: BorderRadius.circular(AbraRadius.md),
                           ),
-                          child: const Icon(Icons.bar_chart_outlined, size: 18, color: AbraColors.orangeDark),
+                          child: Icon(
+                            alert['info'] == true
+                                ? Icons.info_outline
+                                : Icons.bar_chart_outlined,
+                            size: 18,
+                            color: alert['info'] == true
+                                ? AbraColors.blue
+                                : AbraColors.orangeDark,
+                          ),
                         ),
                         const SizedBox(width: AbraSpacing.md),
                         Expanded(
@@ -419,6 +472,11 @@ class _ErrorBox extends StatelessWidget {
       ),
     ),
   );
+}
+
+String _shortDate(DateTime d) {
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return '${d.day} ${months[d.month - 1]} ${d.year}';
 }
 
 class _Notice extends StatelessWidget {

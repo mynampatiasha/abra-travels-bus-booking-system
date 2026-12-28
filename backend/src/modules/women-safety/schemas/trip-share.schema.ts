@@ -14,6 +14,8 @@ export interface TripShare {
   message?: string;
   expiresAt: Date;
   isRevoked: boolean;
+  /** When the family last opened the link; missing until they do. */
+  openedAt?: Date;
   revokedAt?: Date;
   revokedBy?: Types.ObjectId;
   createdAt?: Date;
@@ -32,6 +34,7 @@ export const tripShareSchema = new Schema<TripShare>(
     message: { type: String },
     expiresAt: { type: Date, required: true, index: true },
     isRevoked: { type: Boolean, default: false },
+    openedAt: { type: Date },
     revokedAt: { type: Date },
     revokedBy: { type: Schema.Types.ObjectId },
   },

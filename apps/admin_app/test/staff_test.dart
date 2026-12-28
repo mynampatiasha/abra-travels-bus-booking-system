@@ -317,6 +317,12 @@ void main() {
       expect(find.text('Password is required'), findsOneWidget);
       expect(app.requestsTo('admin/staff', 'POST'), isEmpty);
 
+      // After the first failed Create a corrected field loses its message at once
+      await fillAddStaff(tester, password: 'Kx7#mQ2!vR9p');
+      await tester.pump();
+      expect(find.text('Full name is required'), findsNothing);
+      expect(find.text('Phone number is required'), findsNothing);
+
       await fillAddStaff(tester, phone: '12345', password: 'short');
       await tapOn(tester, find.byKey(const Key('add-staff-create')));
       expect(find.text('Enter a 10-digit mobile number'), findsOneWidget);

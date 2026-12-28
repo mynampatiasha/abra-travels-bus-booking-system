@@ -310,7 +310,7 @@ class _BusImportDialogState extends ConsumerState<BusImportDialog> {
               SizedBox(height: 6),
               Text(
                 'Required: Registration, Bus Name, Bus Type (as listed in Add bus), Seats (1 to 100).\n'
-                'Optional: Layout (2+2 Seater, 2+1 Seater, 2+1 Sleeper, 1+1 Sleeper or 2+1 Semi-sleeper), '
+                'Optional: Layout (2+2 Seater, 2+1 Seater, 2+1 Sleeper, 1+1 Sleeper, 2+1 Semi-sleeper or Seater + Sleeper), '
                 'Amenities (separated by ;), Make, Insurance Expiry (YYYY-MM-DD), Default Driver (the captain) and '
                 'Default Conductor (the phone number of a person in your crew list).\n'
                 'A registration number that already exists is refused. At most 500 buses per file. '

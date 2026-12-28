@@ -8,6 +8,7 @@ const PATHS: Record<string, string> = {
   bell: 'M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 01-3.4 0',
   search: 'M11 19a8 8 0 100-16 8 8 0 000 16zM21 21l-4.3-4.3',
   back: 'M15 18l-6-6 6-6',
+  menu: 'M4 6h16M4 12h16M4 18h16',
   chevR: 'M9 18l6-6-6-6',
   x: 'M18 6L6 18M6 6l12 12',
   check: 'M20 6L9 17l-5-5',

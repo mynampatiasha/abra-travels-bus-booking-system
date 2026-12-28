@@ -5,6 +5,7 @@ import { type Connection, type Model, Schema, Types } from 'mongoose';
 import { ApiException } from '../../common/errors/api-exception';
 import { type ClientRequestInfo } from '../../common/http/client-request-info';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
+import { escapeRegExp } from '../../common/pipes/list-query';
 import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
 import { type CouponRow, CouponsService, DISCOUNT_TYPES } from './coupons.service';
 
@@ -198,6 +199,50 @@ export class OfferRequestsService {
     const operatorId = this.operatorOf(actor);
     const rows = await this.requests.find({ operatorId }).sort({ createdAt: -1 }).limit(200).lean<Row[]>().exec();
     return this.views(rows);
+  }
+
+  async listMinePaged(
+    actor: AuthenticatedUserActor,
+    query: {
+      search?: string;
+      status?: string;
+      discountType?: string;
+      from?: string;
+      to?: string;
+      page?: number;
+      pageSize?: number;
+    },
+  ): Promise<{ items: OfferRequestView[]; page: number; pageSize: number; total: number }> {
+    const operatorId = this.operatorOf(actor);
+    const filter: Record<string, unknown> = { operatorId };
+    if (query.status && query.status !== 'ALL') {
+      filter.status = query.status.toUpperCase();
+    }
+    if (query.discountType && query.discountType !== 'ALL') {
+      filter.discountType = query.discountType.toUpperCase();
+    }
+    if (query.from || query.to) {
+      const range: Record<string, Date> = {};
+      if (query.from) range.$gte = new Date(`${query.from}T00:00:00.000Z`);
+      if (query.to) range.$lte = new Date(`${query.to}T23:59:59.999Z`);
+      filter.endsAt = range;
+    }
+    if (query.search && query.search.trim().length > 0) {
+      const rx = escapeRegExp(query.search.trim());
+      filter.$or = [
+        { code: { $regex: rx, $options: 'i' } },
+        { title: { $regex: rx, $options: 'i' } },
+        { description: { $regex: rx, $options: 'i' } },
+      ];
+    }
+    const page = Math.max(1, query.page ?? 1);
+    const pageSize = Math.min(200, Math.max(1, query.pageSize ?? 50));
+    const skip = (page - 1) * pageSize;
+    const [total, rows] = await Promise.all([
+      this.requests.countDocuments(filter).exec(),
+      this.requests.find(filter).sort({ createdAt: -1 }).skip(skip).limit(pageSize).lean<Row[]>().exec(),
+    ]);
+    return { items: await this.views(rows), page, pageSize, total };
   }
 
   async create(actor: AuthenticatedUserActor, client: ClientRequestInfo, input: OfferRequestInput): Promise<OfferRequestView> {

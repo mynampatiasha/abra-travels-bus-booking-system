@@ -116,7 +116,7 @@ class _PassengerCardState extends State<PassengerCard> {
   Widget build(BuildContext context) {
     final l10n = AbraLocalizations.of(context);
     final textTheme = Theme.of(context).textTheme;
-    final isLadies = widget.seat.status == SeatStatus.ladiesOnly;
+    final isLadies = widget.seat.isForWomenOnly;
     final errors = widget.errors;
     final show = widget.showErrors;
     final genderError = show && (errors.gender || errors.ladiesOnlyViolation);

@@ -281,8 +281,8 @@ describe('Client bus import e2e (abra_bus_import_test)', () => {
     const answer = dataOf<ImportAnswer>(await upload(operatorA, file, false).expect(200));
     expect(answer.rows.map((row) => row.status)).toEqual(['ERROR', 'ERROR', 'ERROR', 'CREATED']);
     expect(answer.rows[0]?.errors[0]).toMatch(/only add buses to your own company/);
-    expect(answer.rows[1]?.errors[0]).toMatch(/choose a driver from your crew list/);
-    expect(answer.rows[2]?.errors[0]).toMatch(/choose a driver from your crew list/);
+    expect(answer.rows[1]?.errors[0]).toMatch(/choose a captain from your crew list/);
+    expect(answer.rows[2]?.errors[0]).toMatch(/choose a captain from your crew list/);
     // Nothing was added to operator B; the created bus belongs to A
     expect((await busesOf(operatorBId)).length).toBe(before);
     const mine = await busesOf(network.operator.id);

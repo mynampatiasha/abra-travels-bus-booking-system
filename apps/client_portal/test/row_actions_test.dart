@@ -87,7 +87,18 @@ void main() {
       }
       await tester.tap(find.text('Edit Trip'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const Key('edit-trip-time')), '22:15');
+      await tester.tap(find.byKey(const Key('edit-trip-time')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.keyboard_outlined));
+      await tester.pumpAndSettle();
+      final timeParts = find.descendant(
+        of: find.byType(TimePickerDialog),
+        matching: find.byType(TextFormField),
+      );
+      await tester.enterText(timeParts.first, '22');
+      await tester.enterText(timeParts.last, '15');
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('edit-trip-save')));
       await tester.pumpAndSettle();
 

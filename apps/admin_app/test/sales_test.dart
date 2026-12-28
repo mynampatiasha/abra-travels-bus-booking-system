@@ -201,7 +201,7 @@ void main() {
   });
 }
 
-Map<String, Object?> refundJson({String id = 'r1', String status = 'INITIATED', bool rejected = false}) => <String, Object?>{
+Map<String, Object?> refundJson({String id = 'r1', String status = 'INITIATED', bool rejected = false, String? lastError}) => <String, Object?>{
   'id': id,
   'refundNo': 'RF-${id.toUpperCase()}AAAA',
   'bookingId': 'b1',
@@ -225,7 +225,7 @@ Map<String, Object?> refundJson({String id = 'r1', String status = 'INITIATED', 
   'requestedAt': '2026-11-04T10:00:00.000Z',
   'proofCount': 0,
   'attempts': 0,
-  'lastError': null,
+  'lastError': lastError,
 };
 
 void refundTests() {
@@ -238,7 +238,7 @@ void refundTests() {
           (request) => FakeResponse.ok(<String, Object?>{'waiting': 1, 'processing': 2, 'completed': 3, 'failed': 4});
       backend.overrides['GET admin/refunds'] = (request) {
         asked.add(Map<String, dynamic>.of(request.options.queryParameters));
-        return paged(<Object?>[refundJson(), refundJson(id: 'r2', status: 'FAILED')]);
+        return paged(<Object?>[refundJson(), refundJson(id: 'r2', status: 'FAILED', lastError: 'The gateway is not set up here')]);
       };
       backend.overrides['POST admin/refunds/r1/approve'] = (request) {
         approved++;
@@ -255,10 +255,12 @@ void refundTests() {
       }
       expect(find.text('₹675'), findsNWidgets(2));
       expect(find.text('Retry'), findsOneWidget);
+      // Why it is stuck, without opening View
+      expect(find.text('Not sent: The gateway is not set up here'), findsOneWidget);
 
       await tapOn(tester, find.text('Approve'));
       expect(approved, 1);
-      expect(find.text('Refund sent to the gateway'), findsOneWidget);
+      expect(find.text('Refund approved. It will be sent to the bank shortly.'), findsOneWidget);
 
       await tapOn(tester, find.text('Failed').first);
       expect(asked.last['status'], 'FAILED');

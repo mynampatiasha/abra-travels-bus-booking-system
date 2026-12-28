@@ -15,6 +15,8 @@ import {
   ContactMessageInput,
   PartnerEnquiryInput,
   GuideView,
+  PublicRatingState,
+  PublicRatingInput,
 } from './types';
 import { ApiClient } from './data/api/api-client';
 
@@ -34,6 +36,10 @@ export interface AbraPublicApi {
   contact(): Promise<ContactView>;
   trackBooking(pnr: string, phone: string): Promise<TrackingBookingView>;
   sharedJourney(token: string): Promise<SharedJourneyView | null>;
+  sharedJourneyOpened(token: string): Promise<void>;
+  publicRating(token: string): Promise<PublicRatingState | null>;
+  submitPublicRating(token: string, data: PublicRatingInput): Promise<{ ok: boolean; data: PublicRatingState | null; message: string; networkError?: boolean }>;
+  updatePublicRating(token: string, data: PublicRatingInput): Promise<{ ok: boolean; data: PublicRatingState | null; message: string; networkError?: boolean }>;
   guides(): Promise<GuideView[]>;
   guide(slug: string): Promise<GuideView | null>;
   sendContactMessage(data: ContactMessageInput): Promise<{ success: boolean; message: string }>;

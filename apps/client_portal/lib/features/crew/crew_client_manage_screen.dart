@@ -19,6 +19,9 @@ import '../../core/widgets/portal_filter_bar.dart';
 import '../../core/widgets/portal_table_style.dart';
 import '../../core/widgets/portal_status_chip.dart';
 import '../../l10n/portal_strings.dart';
+import '../dashboard/portal_dashboard_scope.dart';
+import '../dashboard/dashboard_data.dart' show DashCaptain;
+import '../dashboard/operator_dashboard_api.dart' show dashboardRowsProvider;
 
 // ===== 1. MODELS =====
 
@@ -291,14 +294,19 @@ String _size(int bytes) =>
 // ===== 3. MAIN SCREEN =====
 
 class CrewClientManageScreen extends ConsumerStatefulWidget {
-  const CrewClientManageScreen({super.key});
+  const CrewClientManageScreen({this.scope, super.key});
+
+  /// The dashboard's filters, when one of its cards opened the page.
+  final PortalDashboardScope? scope;
 
   @override
   ConsumerState<CrewClientManageScreen> createState() => _CrewClientManageScreenState();
 }
 
 class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen> {
-  String _roleFilter = 'ALL';
+  /// "Captains on duty" of the dashboard: only captains driving a running trip now.
+  late PortalDashboardScope? _scope = widget.scope;
+  late String _roleFilter = widget.scope == null ? 'ALL' : 'DRIVER';
   String _statusFilter = 'ALL';
 
   /// ALL, SOON (licence ends within 30 days) or EXPIRED. Applied here, on the
@@ -448,7 +456,15 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
 
   /// The people the table shows: the server's list, then the licence filter
   /// when the list is the whole crew.
-  List<ClientCrewItem> _shownRows(List<ClientCrewItem> crewList) {
+  List<ClientCrewItem> _shownRows(List<ClientCrewItem> all) {
+    var crewList = all;
+    if (_scope != null) {
+      final onDuty = <String>{
+        for (final c in ref.watch(dashboardRowsProvider('today')).value?.captains ?? const <DashCaptain>[])
+          if (c.onDuty) c.id,
+      };
+      crewList = [for (final c in all) if (onDuty.contains(c.id)) c];
+    }
     if (_licenceFilter == 'ALL' || !_isWholeList(crewList)) return crewList;
     return [
       for (final c in crewList)
@@ -532,6 +548,7 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
         _roleFilter = 'ALL';
         _statusFilter = 'ALL';
         _licenceFilter = 'ALL';
+        _scope = null;
       }),
       actions: [
         FilledButton.icon(
@@ -553,6 +570,7 @@ class _CrewClientManageScreenState extends ConsumerState<CrewClientManageScreen>
         ),
       ],
       chips: [
+        ...?_scope?.chips(),
         if (search.isNotEmpty) PortalFilterChipData('Search', search),
         if (_roleFilter != 'ALL') PortalFilterChipData('Role', _roleLabels[_roleFilter] ?? _roleFilter),
         if (_statusFilter != 'ALL') PortalFilterChipData('Status', _statusLabels[_statusFilter] ?? _statusFilter),

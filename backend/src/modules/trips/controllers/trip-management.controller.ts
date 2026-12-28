@@ -96,7 +96,7 @@ export class TripManagementController {
     description:
       `Requires trips.publish. ${SCOPE} DRAFT to SCHEDULED. Refused with VALIDATION_FAILED ` +
       'unless the operator, bus, bus type, route, its end cities and every boarding and ' +
-      'dropping location are active, the bus has a seat capacity, the departure is in the ' +
+      'dropping location are active, the bus has a seat capacity and layout, the departure is in the ' +
       'future and the bus is free at that time. From this moment customers can find the trip. ' +
       'Audited.',
   })

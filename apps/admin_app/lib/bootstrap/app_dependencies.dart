@@ -82,8 +82,9 @@ class AppDependencies {
         // A short automatic refresh whenever the live connection is down
         fallbackInterval: NotificationCenter.recommendedFallback,
         live: SocketLiveNotificationSource(config.apiBaseUrl.origin),
-        // Push when the page is closed needs a browser; the admin app is a web app
-        push: kIsWeb ? FirebaseDevicePush() : null,
+        // Push for a closed page or app. Phones read the Firebase file added at
+        // build time; without it push stays off and the app still works.
+        push: FirebaseDevicePush(),
       ),
     );
   }

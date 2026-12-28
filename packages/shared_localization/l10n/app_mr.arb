@@ -119,7 +119,6 @@
   "assistantWhatsappProposal": "मी हे करू शकतो: {proposal}. आपण पुष्टी करेपर्यंत काहीही बदलणार नाही.",
   "assistantWhatsappTextOnly": "मी फक्त मजकूर संदेश वाचू शकतो. कृपया आपला प्रश्न टाइप करा.",
   "assistantWhatsappVoiceNotSupported": "व्हॉइस नोट्स अद्याप समर्थित नाहीत. कृपया आपला प्रश्न टाइप करा.",
-
   "commonViewTable": "टेबल",
   "commonViewList": "यादी",
   "commonViewSwitchLabel": "या स्वरूपात दाखवा",
@@ -128,5 +127,10 @@
   "commonSwitchToDarkMode": "डार्क मोडवर जा",
   "commonAccount": "खाते",
   "commonNotifications": "सूचना",
-  "commonUnreadNotifications": "{count} न वाचलेल्या सूचना"
+  "commonUnreadNotifications": "{count} न वाचलेल्या सूचना",
+  "commonOpen": "उघडा",
+  "pushNoticeJustNow": "आत्ताच",
+  "pushNoticeMarkRead": "वाचले म्हणून चिन्हांकित करा",
+  "pushNoticeMore": "सूचनांमध्ये आणखी +{count}",
+  "pushNoticeFallbackTitle": "सूचना"
 }

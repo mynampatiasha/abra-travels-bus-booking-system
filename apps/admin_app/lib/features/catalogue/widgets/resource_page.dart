@@ -119,12 +119,20 @@ class ResourcePage extends ConsumerStatefulWidget {
     this.emptyTitle,
     this.emptyMessage,
     this.initialSearch,
+    this.initialFilters = const <String, String>{},
+    this.initialFilterChips = const <AbraFilterChipData>[],
     this.scrollWholePage = false,
     this.header,
     super.key,
   });
 
   final String? initialSearch;
+
+  /// Filters the list opens with, for the list and its export.
+  final Map<String, String> initialFilters;
+
+  /// Names those of [initialFilters] that have no field on the page; shown until they are cleared.
+  final List<AbraFilterChipData> initialFilterChips;
 
   /// The summary cards, filters, rows and pagination scroll together, instead
   /// of only the rows scrolling in the room left under the filters.
@@ -202,6 +210,7 @@ class _ResourcePageState extends ConsumerState<ResourcePage> {
       _filters['query'] = search;
       _filters['search'] = search;
     }
+    _filters.addAll(widget.initialFilters);
   }
 
   @override
@@ -303,7 +312,9 @@ class _ResourcePageState extends ConsumerState<ResourcePage> {
   /// The active filters, named under the bar.
   List<AbraFilterChipData> _chips() {
     final l10n = AbraLocalizations.of(context);
-    final chips = <AbraFilterChipData>[];
+    final chips = <AbraFilterChipData>[
+      if (widget.initialFilters.keys.any(_filters.containsKey)) ...widget.initialFilterChips,
+    ];
     final named = <String>{};
     for (final filter in widget.filters) {
       final params = filter is DateRangeFilter

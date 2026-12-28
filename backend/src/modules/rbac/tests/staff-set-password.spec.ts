@@ -139,7 +139,7 @@ describe('POST admin/staff/:id/password — permission', () => {
   const prototype = StaffAdminManageController.prototype as unknown as Record<string, () => void>;
 
   it('requires users.update (staff management)', () => {
-    expect(Reflect.getMetadata(REQUIRED_PERMISSIONS, prototype.setPassword)).toEqual([
+    expect(Reflect.getMetadata(REQUIRED_PERMISSIONS, prototype.setPassword as () => void)).toEqual([
       'users.update',
     ]);
     expect(findUndeclaredEndpoints([StaffAdminManageController])).toEqual([]);

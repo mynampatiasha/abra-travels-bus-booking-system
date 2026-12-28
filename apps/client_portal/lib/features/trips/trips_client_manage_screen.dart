@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/widgets/pinned_actions_table.dart';
 import '../../shell/portal_refresh_provider.dart';
+import '../../shell/portal_sidebar_badges.dart' show portalSidebarBadgesProvider;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_localization/shared_localization.dart';
 import 'package:shared_theme/shared_theme.dart';
@@ -14,6 +15,8 @@ import '../../core/widgets/portal_filter_bar.dart';
 import '../../core/widgets/portal_kpi_card.dart';
 import '../../core/widgets/portal_table_style.dart';
 import '../../core/widgets/portal_status_chip.dart';
+import '../dashboard/portal_dashboard_scope.dart';
+import '../dashboard/dashboard_data.dart' show pct1;
 
 String _formatRs(int paise) => '₹${(paise / 100).toStringAsFixed(0)}';
 
@@ -219,18 +222,22 @@ int compareSeatNumbers(String a, String b) {
 /// What the trips list is filtered by: status, when, search, and (all sent
 /// to the server, so they cover every trip) route id, bus id and the
 /// departure day (YYYY-MM-DD).
-typedef ClientTripsQuery = (String, String, String, {String? routeId, String? busId, String? travelDate});
+typedef ClientTripsQuery = (String, String, String, {String? routeId, String? busId, String? travelDate, PortalDashboardScope? scope});
 
 final clientTripsProvider = FutureProvider.autoDispose
     .family<(List<ClientTripItem>, ClientTripKpisData), ClientTripsQuery>((ref, args) async {
-  final (statusFilter, whenFilter, search, :routeId, :busId, :travelDate) = args;
+  final (statusFilter, whenFilter, search, :routeId, :busId, :travelDate, :scope) = args;
   try {
     final client = ref.watch(appDependenciesProvider).apiClient;
-    final query = <String, dynamic>{'pageSize': 100};
+    // The route and the bus of the dashboard are this page's own filters
+    final query = <String, dynamic>{
+      'pageSize': 100,
+      ...?scope?.listFiltersWithout(const <String>{'routeId', 'busId'}),
+    };
     if (statusFilter != 'ALL') {
       query['status'] = statusFilter;
     }
-    if (whenFilter != 'ALL') {
+    if (whenFilter != 'ALL' && whenFilter != 'DATE') {
       query['when'] = whenFilter;
     }
     if (search.trim().isNotEmpty) {
@@ -256,6 +263,14 @@ final clientTripsProvider = FutureProvider.autoDispose
       if (map['kpis'] is Map<String, dynamic>) {
         kpis = ClientTripKpisData.fromJson(map['kpis'] as Map<String, dynamic>);
       }
+      // Opened from a card: every trip the card counted, not only the first 100
+      final total = (map['total'] as num?)?.toInt() ?? 0;
+      for (var page = 2; scope != null && items.length < total && page <= 50; page++) {
+        final next = (await client.get('client/trips', query: {...query, 'page': page})).data;
+        final more = next is Map<String, dynamic> ? next['items'] : null;
+        if (more is! List || more.isEmpty) break;
+        items.addAll(more.whereType<Map<String, dynamic>>().map(ClientTripItem.fromJson));
+      }
     } else if (response.data is List) {
       for (final raw in response.data as List) {
         if (raw is Map<String, dynamic>) {
@@ -273,7 +288,10 @@ final clientTripsProvider = FutureProvider.autoDispose
 // ===== 3. SCREEN =====
 
 class ClientTripsScreen extends ConsumerStatefulWidget {
-  const ClientTripsScreen({super.key});
+  const ClientTripsScreen({this.scope, super.key});
+
+  /// The dashboard's filters, when one of its cards opened the page.
+  final PortalDashboardScope? scope;
 
   @override
   ConsumerState<ClientTripsScreen> createState() => _ClientTripsScreenState();
@@ -281,11 +299,14 @@ class ClientTripsScreen extends ConsumerStatefulWidget {
 
 class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
   String _statusFilter = 'ALL';
-  String _whenFilter = 'ALL';
-  String? _routeId;
-  String? _busId;
+  late PortalDashboardScope? _scope = widget.scope;
+  late String _whenFilter = widget.scope == null ? 'up' : 'ALL';
+  late String? _routeId = _orNull(widget.scope?.routeId);
+  late String? _busId = _orNull(widget.scope?.busId);
   DateTime? _travelDay;
   final _searchCtrl = TextEditingController();
+
+  static String? _orNull(String? id) => id == null || id.isEmpty ? null : id;
 
   String? get _travelDate => _travelDay == null
       ? null
@@ -313,7 +334,7 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
         'Departure',
         'Booked',
         'Total Seats',
-        'Fare',
+        'Your fare',
         'Captain',
         'Status',
       ],
@@ -345,11 +366,25 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
     AbraToast.success(context, 'The file is ready.');
   }
 
+  /// The name of a chosen route or bus; the dashboard's own words for it while the list loads.
+  static String _nameOf(List<FilterOption> options, String id, String? scopeId, String? scopeName) =>
+      id == scopeId && (scopeName ?? '').isNotEmpty && !options.any((o) => o.id == id)
+      ? scopeName!
+      : filterOptionLabel(options, id);
+
+  /// The trips on the page added up like the dashboard's card.
+  static String _tripsText(List<ClientTripItem> trips) {
+    final sold = trips.fold<int>(0, (sum, t) => sum + t.bookedSeats);
+    final seats = trips.fold<int>(0, (sum, t) => sum + t.totalSeats);
+    final share = pct1(sold, seats);
+    return '${trips.length} trip${trips.length == 1 ? '' : 's'}, $sold of $seats seats sold${share == null ? '' : ' ($share%)'}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final search = _searchCtrl.text.trim();
     final asyncTrips = ref.watch(clientTripsProvider(
-      (_statusFilter, _whenFilter, search, routeId: _routeId, busId: _busId, travelDate: _travelDate),
+      (_statusFilter, _whenFilter, search, routeId: _routeId, busId: _busId, travelDate: _travelDate, scope: _scope),
     ));
 
     return PortalPageRefreshHook(
@@ -378,7 +413,123 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
     ));
   }
 
-  Widget _buildContentView(BuildContext context, List<ClientTripItem> trips, ClientTripKpisData kpis) {
+  static bool _isExpiredTrip(ClientTripItem t, DateTime now) {
+    if (t.bookedSeats > 0) return false;
+    if (t.status != 'DRAFT' && t.status != 'SCHEDULED') return false;
+    final dep = DateTime.tryParse(t.departureAt)?.toLocal();
+    return dep != null && dep.isBefore(now);
+  }
+
+  static int _compareTripsDefault(ClientTripItem a, ClientTripItem b, DateTime now) {
+    final da = DateTime.tryParse(a.departureAt)?.toLocal();
+    final db = DateTime.tryParse(b.departureAt)?.toLocal();
+    if (da == null && db == null) return 0;
+    if (da == null) return 1;
+    if (db == null) return -1;
+    final aPast = da.isBefore(now);
+    final bPast = db.isBefore(now);
+    if (aPast != bPast) return aPast ? 1 : -1;
+    return aPast ? db.compareTo(da) : da.compareTo(db);
+  }
+
+  Widget _buildStatusBadge(ClientTripItem t, DateTime now) {
+    final dep = DateTime.tryParse(t.departureAt)?.toLocal();
+    final arr = DateTime.tryParse(t.arrivalAt)?.toLocal();
+    if (_isExpiredTrip(t, now)) {
+      return Tooltip(
+        message: 'Real status: ${t.status}',
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(99),
+            border: Border.all(color: const Color(0xFFCBD5E1)),
+          ),
+          child: const Text(
+            'Expired',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF475569),
+            ),
+          ),
+        ),
+      );
+    }
+    if ((t.status == 'SCHEDULED' || t.status == 'BOARDING') &&
+        dep != null &&
+        now.difference(dep) > const Duration(hours: 6)) {
+      return Tooltip(
+        message: 'Real status: ${t.status}',
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFEF3C7),
+            borderRadius: BorderRadius.circular(99),
+            border: Border.all(color: const Color(0xFFF59E0B)),
+          ),
+          child: const Text(
+            'Overdue',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFFB45309),
+            ),
+          ),
+        ),
+      );
+    }
+    final refEnd = arr ?? dep;
+    if ((t.status == 'IN_TRANSIT' || t.status == 'DEPARTED') &&
+        refEnd != null &&
+        now.difference(refEnd) > const Duration(hours: 12)) {
+      return Tooltip(
+        message: 'The trip was never ended. Open it to mark it Arrived or Cancelled. (Status: ${t.status})',
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFEE2E2),
+            borderRadius: BorderRadius.circular(99),
+            border: Border.all(color: const Color(0xFFEF4444)),
+          ),
+          child: const Text(
+            'Not closed',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFFB91C1C),
+            ),
+          ),
+        ),
+      );
+    }
+    return PortalStatusChip(status: t.status);
+  }
+
+  /// The same four numbers the server counts, over [trips] only.
+  static ClientTripKpisData _countBoxes(List<ClientTripItem> trips, DateTime now) {
+    int count(bool Function(ClientTripItem) test) => trips.where(test).length;
+    bool ahead(ClientTripItem t) => DateTime.tryParse(t.departureAt)?.isAfter(now) ?? false;
+    return ClientTripKpisData(
+      onSale: count((t) => t.status == 'SCHEDULED' && ahead(t)),
+      drafts: count((t) => t.status == 'DRAFT'),
+      running: count((t) => const {'BOARDING', 'IN_TRANSIT', 'DEPARTED', 'DELAYED'}.contains(t.status)),
+      noDriver: count((t) => t.status != 'CANCELLED' && ahead(t) && (t.driver ?? '').isEmpty),
+    );
+  }
+
+  Widget _buildContentView(BuildContext context, List<ClientTripItem> rawTrips, ClientTripKpisData fleetKpis) {
+    final now = DateTime.now();
+    // Opened from a dashboard card: every trip of its filters is loaded, so the boxes count those
+    final fromCard = _scope != null;
+    final kpis = fromCard ? _countBoxes(rawTrips, now) : fleetKpis;
+    final trips = List<ClientTripItem>.of(rawTrips)
+      ..sort((a, b) => _compareTripsDefault(a, b, now));
+    final expiredDrafts = trips.where((t) => t.status == 'DRAFT' && _isExpiredTrip(t, now)).length;
+    final expiredScheduled = trips.where((t) => t.status == 'SCHEDULED' && _isExpiredTrip(t, now)).length;
+    final onSaleCount = fromCard ? kpis.onSale : (kpis.onSale - expiredScheduled).clamp(0, kpis.onSale);
+    final draftsCount = (kpis.drafts - expiredDrafts).clamp(0, kpis.drafts);
+
     return SingleChildScrollView(
       padding: PortalListLayout.padding(context),
       child: Column(
@@ -386,18 +537,18 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
         children: [
           _filterBar(context, trips),
           const SizedBox(height: PortalListLayout.gap),
-          // The four numbers, counted by the server over all trips.
+          // The four numbers: over all trips (from the server), or over a dashboard card's trips.
           PortalKpiRow(
             cards: [
               PortalKpiCard(
                 icon: Icons.calendar_today,
-                value: '${kpis.onSale}',
+                value: '$onSaleCount',
                 label: 'On sale',
                 tone: PortalKpiTone.blue,
               ),
               PortalKpiCard(
                 icon: Icons.edit_note,
-                value: '${kpis.drafts}',
+                value: '$draftsCount',
                 label: 'Drafts',
                 tone: PortalKpiTone.green,
               ),
@@ -427,14 +578,22 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
                         children: [
                           const Icon(Icons.directions_bus_outlined, size: 48, color: AbraColors.textDisabled),
                           const SizedBox(height: 12),
-                          const Text(
-                            'No trips yet',
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AbraColors.textPrimary),
+                          Text(
+                            fromCard
+                                ? 'No trips match these filters'
+                                : kpis.drafts > 0
+                                ? 'No upcoming trips on this list'
+                                : 'No trips yet',
+                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AbraColors.textPrimary),
                           ),
                           const SizedBox(height: 4),
-                          const Text(
-                            'Create a trip or generate them from a schedule.',
-                            style: TextStyle(fontSize: 13, color: AbraColors.textSecondary),
+                          Text(
+                            fromCard
+                                ? 'Press Clear above to see your upcoming trips.'
+                                : kpis.drafts > 0
+                                ? 'You have ${kpis.drafts} draft ${kpis.drafts == 1 ? 'trip' : 'trips'}. Change the filters above to see ${kpis.drafts == 1 ? 'it' : 'them'}.'
+                                : 'Create a trip or generate them from a schedule.',
+                            style: const TextStyle(fontSize: 13, color: AbraColors.textSecondary),
                           ),
                           const SizedBox(height: 16),
                           FilledButton.icon(
@@ -451,16 +610,18 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
                     width: double.infinity,
                     child: PinnedActionsTable(
                       table: DataTable(
+                        columnSpacing: 20,
+                        horizontalMargin: 16,
                         headingTextStyle: const TextStyle(fontWeight: FontWeight.w700, color: AbraColors.textPrimary, fontSize: 13),
                         dataTextStyle: const TextStyle(color: AbraColors.textPrimary, fontSize: 13),
                         columns: const [
                           DataColumn(label: Text('Trip')),
+                          DataColumn(label: Text('Status')),
                           DataColumn(label: Text('Departs')),
                           DataColumn(label: Text('Bus')),
                           DataColumn(label: Text('Captain')),
                           DataColumn(label: Text('Booked')),
-                          DataColumn(label: Text('Fare')),
-                          DataColumn(label: Text('Status')),
+                          DataColumn(label: Text('Your fare')),
                           DataColumn(label: Text('Actions')),
                         ],
                         rows: trips.map((t) {
@@ -487,6 +648,7 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
                                   ),
                                 ),
                               ),
+                              DataCell(_buildStatusBadge(t, now)),
                               DataCell(Text(dep)),
                               DataCell(Text(t.bus.isNotEmpty ? t.bus : (t.busName ?? 'Bus'))),
                               DataCell(
@@ -509,7 +671,6 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
                                 ],
                               )),
                               DataCell(Text(_formatRs(t.startingFarePaise), style: const TextStyle(fontWeight: FontWeight.w600))),
-                              DataCell(PortalStatusChip(status: t.status)),
                               DataCell(
                                 Row(
                                   children: [
@@ -574,10 +735,12 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
     'up': 'Upcoming',
     'today': 'Today',
     'past': 'Past',
+    'ALL': 'All time',
+    'DATE': 'Pick a date…',
   };
 
-  /// Search, departure day, status, when, route and bus (all sent to the
-  /// server), ✕ Clear, then Export CSV and New trip.
+  /// Search, status, when (including Pick a date…), route and bus (all sent to
+  /// the server), ✕ Clear, then Export Excel and New trip.
   Widget _filterBar(BuildContext context, List<ClientTripItem> trips) {
     final routes = ref.watch(portalRouteOptionsProvider).value ?? const <FilterOption>[];
     final buses = ref.watch(portalBusOptionsProvider).value ?? const <FilterOption>[];
@@ -597,24 +760,6 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
       ),
       filters: [
         PortalFilter(
-          width: 160,
-          child: PortalDateField(
-            key: const Key('trips-departs-on'),
-            label: 'Departs on',
-            value: _travelDay,
-            onTap: () async {
-              final now = DateTime.now();
-              final picked = await showAbraDatePicker(
-                context: context,
-                initialDate: _travelDay ?? now,
-                firstDate: DateTime(now.year - 5),
-                lastDate: DateTime(now.year + 2, 12, 31),
-              );
-              if (picked != null) setState(() => _travelDay = picked);
-            },
-          ),
-        ),
-        PortalFilter(
           child: DropdownButtonFormField<String>(
             key: ValueKey('trips-status-$_statusFilter'),
             isExpanded: true,
@@ -631,19 +776,46 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
           ),
         ),
         PortalFilter(
-          width: 150,
+          width: 170,
           child: DropdownButtonFormField<String>(
-            key: ValueKey('trips-when-$_whenFilter'),
+            key: ValueKey('trips-when-$_whenFilter-${_travelDay?.toIso8601String()}'),
             isExpanded: true,
             initialValue: _whenFilter,
             decoration: portalFilterDecoration(label: 'When'),
             items: [
-              const DropdownMenuItem(value: 'ALL', child: Text('All time')),
               for (final e in _whenLabels.entries)
-                DropdownMenuItem(value: e.key, child: Text(e.value)),
+                DropdownMenuItem(
+                  value: e.key,
+                  child: Text(
+                    e.key == 'DATE' && _travelDay != null
+                        ? PortalDateField.show(_travelDay!)
+                        : e.value,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
             ],
-            onChanged: (val) {
-              if (val != null) setState(() => _whenFilter = val);
+            onChanged: (val) async {
+              if (val == null) return;
+              if (val == 'DATE') {
+                final now = DateTime.now();
+                final picked = await showAbraDatePicker(
+                  context: context,
+                  initialDate: _travelDay ?? now,
+                  firstDate: DateTime(now.year - 5),
+                  lastDate: DateTime(now.year + 2, 12, 31),
+                );
+                if (picked != null && mounted) {
+                  setState(() {
+                    _travelDay = picked;
+                    _whenFilter = 'DATE';
+                  });
+                }
+                return;
+              }
+              setState(() {
+                _whenFilter = val;
+                _travelDay = null;
+              });
             },
           ),
         ),
@@ -652,7 +824,8 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
           child: DropdownButtonFormField<String?>(
             key: ValueKey('trips-route-${routes.length}-$_routeId'),
             isExpanded: true,
-            initialValue: _routeId,
+            // From the dashboard the route can be chosen before the list of routes is here
+            initialValue: routes.any((r) => r.id == _routeId) ? _routeId : null,
             decoration: portalFilterDecoration(label: 'Route'),
             items: [
               const DropdownMenuItem<String?>(value: null, child: Text('All routes')),
@@ -667,7 +840,7 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
           child: DropdownButtonFormField<String?>(
             key: ValueKey('trips-bus-${buses.length}-$_busId'),
             isExpanded: true,
-            initialValue: _busId,
+            initialValue: buses.any((b) => b.id == _busId) ? _busId : null,
             decoration: portalFilterDecoration(label: 'Bus'),
             items: [
               const DropdownMenuItem<String?>(value: null, child: Text('All buses')),
@@ -681,8 +854,9 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
       onClear: () {
         _searchCtrl.clear();
         setState(() {
+          _scope = null;
           _statusFilter = 'ALL';
-          _whenFilter = 'ALL';
+          _whenFilter = 'up';
           _routeId = null;
           _busId = null;
           _travelDay = null;
@@ -702,12 +876,16 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
         ),
       ],
       chips: [
+        ...?_scope?.chips(showRoute: false, showBus: false),
+        if (_scope != null) PortalFilterChipData('Shown', _tripsText(trips)),
         if (_searchCtrl.text.isNotEmpty) PortalFilterChipData('Search', _searchCtrl.text.trim()),
-        if (_travelDay != null) PortalFilterChipData('Departs on', PortalDateField.show(_travelDay!)),
         if (_statusFilter != 'ALL') PortalFilterChipData('Status', _statusLabels[_statusFilter] ?? _statusFilter),
-        if (_whenFilter != 'ALL') PortalFilterChipData('When', _whenLabels[_whenFilter] ?? _whenFilter),
-        if (_routeId != null) PortalFilterChipData('Route', filterOptionLabel(routes, _routeId!)),
-        if (_busId != null) PortalFilterChipData('Bus', filterOptionLabel(buses, _busId!)),
+        if (_whenFilter == 'DATE' && _travelDay != null)
+          PortalFilterChipData('Date', PortalDateField.show(_travelDay!))
+        else if (_whenFilter != 'up' && _scope == null)
+          PortalFilterChipData('When', _whenLabels[_whenFilter] ?? _whenFilter),
+        if (_routeId != null) PortalFilterChipData('Route', _nameOf(routes, _routeId!, _scope?.routeId, _scope?.routeName)),
+        if (_busId != null) PortalFilterChipData('Bus', _nameOf(buses, _busId!, _scope?.busId, _scope?.busName)),
       ],
     );
   }
@@ -981,6 +1159,7 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
                             'driverId': d['id'],
                           });
                           nav.pop();
+                          ref.invalidate(portalSidebarBadgesProvider);
                           _refresh();
                           messenger.success('${d['name']} assigned');
                         } catch (err) {
@@ -1136,6 +1315,18 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
       final routesRes = await client.get('client/routes', query: {'pageSize': 100});
       final busesRes = await client.get('client/buses', query: {'pageSize': 100, 'status': 'ACTIVE'});
 
+      // The prices saved on the Fares page fill in the fare below. Without
+      // them (or without the permission) the owner types it as before.
+      final fares = <Map<Object?, Object?>>[];
+      try {
+        final faresRes = await client.get('client/fares', query: {'pageSize': 100, 'status': 'ACTIVE'});
+        final data = faresRes.data;
+        final rows = data is List ? data : (data is Map && data['items'] is List ? data['items'] as List : const <Object?>[]);
+        fares.addAll(rows.whereType<Map<Object?, Object?>>());
+      } on Object {
+        // Not needed to make a trip.
+      }
+
       final List<Map<String, dynamic>> routes = [];
       if (routesRes.data is List) {
         for (final r in routesRes.data as List) {
@@ -1175,6 +1366,26 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
       final fareCtrl = TextEditingController();
       bool publishImmediately = false;
 
+      // A fare the owner typed is never replaced.
+      String filled = '';
+      void fillFare() {
+        final typed = fareCtrl.text.trim();
+        if (typed.isNotEmpty && typed != filled) return;
+        final busType = buses.where((b) => b['id'] == selectedBusId).firstOrNull?['busTypeName'];
+        final fare = fares
+            .where((f) => f['routeId'] == selectedRouteId && f['seatType'] == busType && f['status'] != 'INACTIVE')
+            .firstOrNull;
+        final day = DateTime.tryParse(dateCtrl.text.trim())?.weekday;
+        final paise = fare?[day == DateTime.saturday || day == DateTime.sunday ? 'weekend' : 'weekday'];
+        filled = paise is num && paise > 0
+            ? (paise % 100 == 0 ? '${paise ~/ 100}' : (paise / 100).toStringAsFixed(2))
+            : '';
+        fareCtrl.text = filled;
+      }
+
+      fillFare();
+      dateCtrl.addListener(fillFare);
+
       await showDialog<void>(
         context: context,
         builder: (ctx) => StatefulBuilder(
@@ -1195,6 +1406,7 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
                       )).toList(),
                       onChanged: (v) {
                         if (v != null) setDlgState(() => selectedRouteId = v);
+                        fillFare();
                       },
                     ),
                     const SizedBox(height: 12),
@@ -1207,6 +1419,7 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
                       )).toList(),
                       onChanged: (v) {
                         if (v != null) setDlgState(() => selectedBusId = v);
+                        fillFare();
                       },
                     ),
                     const SizedBox(height: 12),
@@ -1241,6 +1454,15 @@ class _ClientTripsScreenState extends ConsumerState<ClientTripsScreen> {
               FilledButton(
                 onPressed: () async {
                   final fareVal = (double.tryParse(fareCtrl.text.trim()) ?? 0) * 100;
+                  final problem = timeCtrl.text.trim().isEmpty
+                      ? 'Choose the departure time.'
+                      : fareVal < 10000
+                      ? 'Enter the starting fare, at least ₹100.'
+                      : null;
+                  if (problem != null) {
+                    messenger.warning(problem);
+                    return;
+                  }
                   final nav = Navigator.of(ctx);
                   final l10n = AbraLocalizations.of(ctx);
                   try {
@@ -1306,6 +1528,8 @@ class _TripDetailDialogState extends ConsumerState<_TripDetailDialog> {
   List<ClientSeatItem>? _seats;
   bool _loadingSeats = false;
   String? _seatsError;
+  /// No seat inventory yet (a draft): the seats shown are the bus's layout, read-only.
+  bool _seatsArePreview = false;
 
   @override
   void initState() {
@@ -1320,19 +1544,29 @@ class _TripDetailDialogState extends ConsumerState<_TripDetailDialog> {
     });
     try {
       final client = ref.read(appDependenciesProvider).apiClient;
+      List<ClientSeatItem> parse(Object? data) => [
+            if (data is List)
+              for (final raw in data)
+                if (raw is Map<String, dynamic>) ClientSeatItem.fromJson(raw),
+          ];
       final res = await client.get('client/trips/${widget.trip.id}/seats');
-      final List<ClientSeatItem> seats = [];
-      if (res.data is List) {
-        for (final raw in res.data as List) {
-          if (raw is Map<String, dynamic>) {
-            seats.add(ClientSeatItem.fromJson(raw));
-          }
+      var seats = parse(res.data);
+      var preview = false;
+      if (seats.isEmpty) {
+        // Seats go on sale when the trip is published; until then show the bus's layout
+        try {
+          final layout = await client.get('client/trips/${widget.trip.id}/seats/preview');
+          seats = parse(layout.data);
+          preview = seats.isNotEmpty;
+        } on Object {
+          // No layout to preview: the "no seat layout" message stays
         }
       }
       // The server lists seats in stored order, which can be jumbled (17, 18, 28, 27, 8…)
       seats.sort((a, b) => compareSeatNumbers(a.seatNumber, b.seatNumber));
       setState(() {
         _seats = seats;
+        _seatsArePreview = preview;
         _loadingSeats = false;
       });
     } catch (err) {
@@ -1556,7 +1790,30 @@ class _TripDetailDialogState extends ConsumerState<_TripDetailDialog> {
                   padding: const EdgeInsets.all(12),
                   child: Text(l10n.text(PortalStrings.noSeatLayoutGenerated), style: const TextStyle(color: AbraColors.textSecondary)),
                 )
-              else if (hasUpper && upperSeats.isNotEmpty) ...[
+              else ...[
+              if (_seatsArePreview)
+                Container(
+                  key: const Key('trip-seats-preview-note'),
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AbraColors.lightGray,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.visibility_outlined, size: 16, color: AbraColors.textSecondary),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Preview: seats go on sale when you publish this trip.',
+                          style: TextStyle(fontSize: 12, color: AbraColors.textSecondary),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (hasUpper && upperSeats.isNotEmpty) ...[
                 Wrap(
                   spacing: 16,
                   runSpacing: 16,
@@ -1588,6 +1845,7 @@ class _TripDetailDialogState extends ConsumerState<_TripDetailDialog> {
                 ),
               ] else
                 _buildDeckGrid(lowerSeats, l10n, isUpper: false),
+              ],
             ],
           ),
         ),
@@ -1799,6 +2057,8 @@ class _TripDetailDialogState extends ConsumerState<_TripDetailDialog> {
       child: InkWell(
         key: Key('trip-seat-${s.seatNumber}'),
         onTap: () {
+          // A preview has no seats on sale yet: nothing to block
+          if (_seatsArePreview) return;
           if (s.status == 'AVAILABLE') {
             _blockSeat(s);
           } else if (s.status == 'BLOCKED') {

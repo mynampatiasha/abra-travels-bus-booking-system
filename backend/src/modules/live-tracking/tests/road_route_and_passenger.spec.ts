@@ -56,7 +56,7 @@ describe('LiveTrackingCoreService.getPassengerTracking', () => {
   const droppingPointId = new Types.ObjectId();
   const query = (value: unknown) => ({ lean: () => ({ exec: async () => value }) });
 
-  const service = (status: string) => {
+  const service = (status: string, position: unknown = null, firstStopHasNoPosition = false) => {
     const inMinutes = (m: number) => new Date(Date.now() + m * 60_000);
     const trip = {
       _id: tripId,
@@ -65,7 +65,10 @@ describe('LiveTrackingCoreService.getPassengerTracking', () => {
       status,
       arrivalAt: inMinutes(300),
       boardingPoints: [
-        { pointId: boardingPointId, name: 'Miyapur', address: 'Metro pillar 600', time: inMinutes(30), location: { coordinates: [78.36, 17.49] } },
+        { pointId: boardingPointId, name: 'Miyapur', address: 'Metro pillar 600', time: inMinutes(30), ...(firstStopHasNoPosition ? {} : { location: { coordinates: [78.36, 17.49] } }) },
+        ...(firstStopHasNoPosition
+          ? [{ pointId: new Types.ObjectId(), name: 'LB Nagar', address: 'Metro', time: inMinutes(60), location: { coordinates: [78.55, 17.35] } }]
+          : []),
       ],
       droppingPoints: [
         { pointId: droppingPointId, name: 'Benz Circle', address: 'Main road', time: inMinutes(300), location: { coordinates: [80.65, 16.49] } },
@@ -80,7 +83,7 @@ describe('LiveTrackingCoreService.getPassengerTracking', () => {
       findById: () => query(trip),
       db: { collection: (name: string) => ({ find: () => ({ toArray: async () => rows[name] ?? [] }) }) },
     };
-    const tracking = { findOne: () => query(null) };
+    const tracking = { findOne: () => query(position) };
     return new LiveTrackingCoreService(tracking as never, {} as never, trips as never, {} as never, {} as never, {} as never);
   };
   const points = { boardingPointId: String(boardingPointId), droppingPointId: String(droppingPointId) };
@@ -93,6 +96,14 @@ describe('LiveTrackingCoreService.getPassengerTracking', () => {
     expect(view.boardingStop?.etaMinutes).toBeGreaterThanOrEqual(29);
     expect(view.boardingStop?.etaMinutes).toBeLessThanOrEqual(30);
     expect(view.droppingStop?.etaMinutes).toBeGreaterThanOrEqual(299);
+  });
+
+  it('a first stop without a map position counts as passed once a later stop is', async () => {
+    const at = (latitude: number, longitude: number) => ({ tripId, latitude, longitude, recordedAt: new Date() });
+    const past = await service('IN_TRANSIT', at(17.0, 79.5), true).getPassengerTracking(String(tripId), points);
+    expect(past.boardingStop?.passed).toBe(true);
+    expect(past.boardingStop?.etaMinutes).toBeUndefined();
+    expect(past.droppingStop?.passed).toBe(false);
   });
 
   it('gives no driver phone and no countdown when the trip is not running', async () => {

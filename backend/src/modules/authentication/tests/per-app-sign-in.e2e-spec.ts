@@ -113,12 +113,20 @@ describe('Authentication e2e: one sign-in per app (web cookies)', () => {
   });
 
   it('the same person can be signed into two apps with two separate sessions', async () => {
+    // One person, one email: a driver account and a customer account. Each app signs in to its own
     const driver = await seedPasswordUser(context, { userType: 'DRIVER' });
+    const customer = await seedPasswordUser(context, {
+      userType: 'CUSTOMER',
+      email: driver.email,
+      phone: driver.phone,
+    });
     const one = cookieOf(await signIn('driver', driver), 'abra_refresh_token_driver')!;
-    const two = cookieOf(await signIn('customer', driver), 'abra_refresh_token_customer')!;
+    const two = cookieOf(await signIn('customer', customer), 'abra_refresh_token_customer')!;
     const first = await refresh('driver', [one, two]).expect(200);
     const second = await refresh('customer', [one, two]).expect(200);
     expect(dataOf<Tokens>(first).sessionId).not.toBe(dataOf<Tokens>(second).sessionId);
+    expect(dataOf<Tokens>(first).user.id).toBe(driver.id);
+    expect(dataOf<Tokens>(second).user.id).toBe(customer.id);
   });
 
   it('an unknown app name falls back to the shared cookie of older builds, never to another app', async () => {

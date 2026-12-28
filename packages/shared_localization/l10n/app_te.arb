@@ -119,7 +119,6 @@
   "assistantWhatsappProposal": "నేను దీన్ని చేయగలను: {proposal}. మీరు నిర్ధారించే వరకు ఏదీ మారదు.",
   "assistantWhatsappTextOnly": "నేను వచన సందేశాలను మాత్రమే చదవగలను. దయచేసి మీ ప్రశ్నను టైప్ చేయండి.",
   "assistantWhatsappVoiceNotSupported": "వాయిస్ నోట్‌లకు ఇంకా మద్దతు లేదు. దయచేసి మీ ప్రశ్నను టైప్ చేయండి.",
-
   "commonViewTable": "టేబుల్",
   "commonViewList": "జాబితా",
   "commonViewSwitchLabel": "ఇలా చూపించు",
@@ -128,5 +127,10 @@
   "commonSwitchToDarkMode": "డార్క్ మోడ్‌కు మారండి",
   "commonAccount": "ఖాతా",
   "commonNotifications": "నోటిఫికేషన్‌లు",
-  "commonUnreadNotifications": "{count} చదవని నోటిఫికేషన్‌లు"
+  "commonUnreadNotifications": "{count} చదవని నోటిఫికేషన్‌లు",
+  "commonOpen": "తెరవండి",
+  "pushNoticeJustNow": "ఇప్పుడే",
+  "pushNoticeMarkRead": "చదివినట్లు గుర్తించు",
+  "pushNoticeMore": "నోటిఫికేషన్‌లలో +{count} మరిన్ని",
+  "pushNoticeFallbackTitle": "నోటిఫికేషన్"
 }

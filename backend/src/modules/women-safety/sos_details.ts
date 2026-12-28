@@ -34,12 +34,47 @@ export function needsRaiserName(alert: Pick<SosAlert, 'raisedByName'>): boolean 
   return PLACEHOLDER_NAMES.has((alert.raisedByName ?? '').trim().toLowerCase());
 }
 
+/** The mobile number typed when booking; empty when the booking has none. */
+export function bookingMobile(booking: { contact?: { mobile?: string } } | null | undefined): string {
+  return `${booking?.contact?.mobile ?? ''}`.trim();
+}
+
+/**
+ * The phone of customers whose alert was saved without one, by alert id: the number on their
+ * profile, else the one on that alert's own booking. Never another booking's number. Nothing is
+ * written, and nothing is returned when it cannot be read.
+ */
+export async function missingCustomerPhones(
+  db: Connection | undefined,
+  alerts: readonly SosAlert[],
+): Promise<Map<string, string>> {
+  const phones = new Map<string, string>();
+  const without = alerts.filter((a) => a.raisedBy === 'CUSTOMER' && !a.contactPhone?.trim());
+  if (!db || without.length === 0) return phones;
+  const read = (name: string, ids: (Types.ObjectId | undefined)[]): Promise<Map<string, Row>> =>
+    rowsById(db, name, '_id', ids.filter((id): id is Types.ObjectId => Boolean(id))).catch(() => new Map<string, Row>());
+  const [profiles, bookings] = await Promise.all([
+    read('users', without.map((a) => a.raisedById)),
+    read('bookings', without.map((a) => a.bookingId)),
+  ]);
+  for (const alert of without) {
+    const profile = `${profiles.get(String(alert.raisedById))?.phone ?? ''}`.trim();
+    const phone = profile || bookingMobile(bookings.get(String(alert.bookingId)) as { contact?: { mobile?: string } } | undefined);
+    if (phone) phones.set(String(alert._id), phone);
+  }
+  return phones;
+}
+
 /**
  * Adds what a safety officer needs to act: route, operator, driver and where the bus is.
  * If any of it cannot be read, the alerts are still returned.
  */
 export async function withSosDetails(db: Connection | undefined, alerts: SosAlert[]): Promise<(SosAlert & SosDetails)[]> {
-  const base = alerts.map((alert) => ({ ...alert, id: String(alert._id) }));
+  const phones = await missingCustomerPhones(db, alerts).catch(() => new Map<string, string>());
+  const base = alerts.map((alert) => {
+    const phone = phones.get(String(alert._id));
+    return { ...alert, ...(phone ? { contactPhone: phone } : {}), id: String(alert._id) };
+  });
   if (!db || alerts.length === 0) return base;
   try {
     const ids = (list: (Types.ObjectId | undefined | null)[]) => list.filter((id): id is Types.ObjectId => Boolean(id));

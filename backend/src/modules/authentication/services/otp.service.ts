@@ -11,6 +11,7 @@ import { type OtpDeliveryChannel } from '../../../integrations/otp-delivery/otp-
 import { OtpDeliveryService } from '../../../integrations/otp-delivery/otp-delivery.service';
 import { OtpChallengeRepository } from '../repositories/otp-challenge.repository';
 import { type OtpPurpose } from '../schemas/otp-challenge.schema';
+import { type UserType } from '../../../common/request-context/request-actor';
 import { OtpEmailBackupService } from './otp-email-backup.service';
 
 export interface OtpRequestResult {
@@ -73,7 +74,7 @@ export class OtpService {
     phone: string,
     purpose: OtpPurpose,
     client: ClientRequestInfo,
-    options: { deliver: boolean } = { deliver: true },
+    options: { deliver: boolean; userTypes?: readonly UserType[] | undefined } = { deliver: true },
   ): Promise<OtpRequestResult> {
     await this.enforceSendLimits(phone, purpose, client.ip);
 
@@ -107,7 +108,7 @@ export class OtpService {
     try {
       result.channel = await this.delivery.deliver(message);
     } catch (error) {
-      if (await this.emailBackup.deliver(message)) {
+      if (await this.emailBackup.deliver(message, options.userTypes)) {
         result.channel = 'EMAIL';
         return result;
       }

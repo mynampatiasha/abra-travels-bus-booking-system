@@ -17,6 +17,7 @@ import '../../core/async_value_view.dart';
 import '../../core/browser_files.dart';
 import '../../core/failure_text.dart';
 import 'admin_refunds_page.dart' show pickRefundProof;
+import '../dashboard/dashboard_scope.dart';
 import 'sales_api.dart';
 import 'sales_widgets.dart';
 
@@ -30,6 +31,11 @@ import 'sales_widgets.dart';
 
 const settlementStatuses = <String>['DRAFT', 'APPROVED', 'ON_HOLD', 'PROCESSING', 'PAID', 'FAILED', 'CARRIED'];
 const settlementModes = <String>['AUTO_SPLIT', 'MANUAL'];
+
+/// What Generate says when no settlement was made. [holdDays] is the server's own setting.
+String nothingToSettleText(Object? holdDays) => holdDays is num && holdDays > 0
+    ? 'Nothing to settle yet. Trips are paid $holdDays day${holdDays == 1 ? '' : 's'} after they end.'
+    : 'Nothing to settle yet.';
 
 /// The words every GST statement carries.
 const gstDraftNotice = 'DRAFT - NOT ACCOUNTANT-APPROVED';
@@ -180,7 +186,11 @@ class SettlementsApi {
     return SalesPage<SettlementRow>(items: response.decodeList(SettlementRow.fromJson), page: info.page, pageSize: info.pageSize, total: info.total);
   }
 
-  Future<SettlementSummary> summary() async => (await _client.get('admin/settlements/summary')).decodeObject(SettlementSummary.fromJson);
+  /// The four boxes: of every operator (empty [operatorId]), or of one.
+  Future<SettlementSummary> summary(String operatorId) async => (await _client.get(
+    'admin/settlements/summary',
+    query: <String, Object?>{if (operatorId.isNotEmpty) 'operatorId': operatorId},
+  )).decodeObject(SettlementSummary.fromJson);
 
   Future<JsonMap> detail(String id) async => (await _client.get('admin/settlements/${Uri.encodeComponent(id)}')).decodeObject((json) => json);
 
@@ -246,7 +256,9 @@ final adminSettlementsProvider = FutureProvider.autoDispose.family<SalesPage<Set
   (ref, query) => ref.watch(settlementsApiProvider).list(query),
 );
 
-final adminSettlementSummaryProvider = FutureProvider.autoDispose<SettlementSummary>((ref) => ref.watch(settlementsApiProvider).summary());
+final adminSettlementSummaryProvider = FutureProvider.autoDispose.family<SettlementSummary, String>(
+  (ref, operatorId) => ref.watch(settlementsApiProvider).summary(operatorId),
+);
 
 final settlementOperatorsProvider = FutureProvider.autoDispose<List<(String, String)>>((ref) async {
   try {
@@ -275,8 +287,10 @@ String _paidByWord(String bearer) => bearer == 'OPERATOR' ? 'Operator' : 'Abra';
 class AdminSettlementsPage extends ConsumerStatefulWidget {
   const AdminSettlementsPage({
     this.initialOpenId,
-    super.key,
-  });
+    this.scope, super.key});
+
+  /// The dashboard's filters, when "Settlements to approve" opened the page.
+  final DashboardScope? scope;
 
   final String? initialOpenId;
 
@@ -286,7 +300,10 @@ class AdminSettlementsPage extends ConsumerStatefulWidget {
 
 class _AdminSettlementsPageState extends ConsumerState<AdminSettlementsPage> {
   final _search = TextEditingController();
-  SettlementQuery _query = const SettlementQuery();
+  late SettlementQuery _query = switch (widget.scope) {
+    null => const SettlementQuery(),
+    final scope => SettlementQuery(status: 'DRAFT', operatorId: scope.operatorId),
+  };
   // The viewer's Table/List choice; null until they pick one (then the width decides)
   AbraView? _shown;
   bool _busy = false;
@@ -339,13 +356,14 @@ class _AdminSettlementsPageState extends ConsumerState<AdminSettlementsPage> {
       ..invalidate(adminSettlementSummaryProvider);
   }
 
-  Future<void> _run(Future<void> Function() action, String done) async {
+  /// [done] is the message shown afterwards; null when [action] shows its own.
+  Future<void> _run(Future<void> Function() action, String? done) async {
     final messenger = AbraToast.of(context);
     final l10n = AbraLocalizations.of(context);
     setState(() => _busy = true);
     try {
       await action();
-      messenger.success(done);
+      if (done != null) messenger.success(done);
       _reload();
     } on Object catch (error) {
       messenger.error(failureText(l10n, error));
@@ -402,9 +420,26 @@ class _AdminSettlementsPageState extends ConsumerState<AdminSettlementsPage> {
       AbraToast.show(
         context,
         made == 0 ? AbraToastKind.info : AbraToastKind.success,
-        made == 0 ? 'Nothing new to settle for this cycle.' : '$made settlement${made == 1 ? '' : 's'} generated or refreshed.',
+        made == 0 ? nothingToSettleText(result['holdDays']) : '$made settlement${made == 1 ? '' : 's'} generated or refreshed.',
       );
-    }, 'Done');
+    }, null);
+  }
+
+  /// Approving agrees to pay the bus owner, so it asks first.
+  Future<void> _approve(SettlementRow row) async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Approve this settlement?'),
+        content: Text('${row.operator} will be paid ${money(row.netPaise)} (${row.settlementNo}).'),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Yes, approve')),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    await _run(() => ref.read(settlementsApiProvider).approve(row.id), '${row.settlementNo} approved.');
   }
 
   Future<void> _hold(SettlementRow row) async {
@@ -430,7 +465,7 @@ class _AdminSettlementsPageState extends ConsumerState<AdminSettlementsPage> {
     TextButton(onPressed: () => _view(row), child: const Text('View')),
     if (canManage && row.status == 'DRAFT')
       TextButton.icon(
-        onPressed: _busy ? null : () => _run(() => ref.read(settlementsApiProvider).approve(row.id), '${row.settlementNo} approved.'),
+        onPressed: _busy ? null : () => _approve(row),
         icon: const Icon(Icons.check, size: 16, color: AbraColors.teal),
         label: const Text('Approve'),
       ),
@@ -454,7 +489,7 @@ class _AdminSettlementsPageState extends ConsumerState<AdminSettlementsPage> {
     final canGst = access.can(PermissionKeys.settlementsGst);
     final canExport = access.can(PermissionKeys.settlementsExport);
     final page = ref.watch(adminSettlementsProvider(_query));
-    final summary = ref.watch(adminSettlementSummaryProvider).value;
+    final summary = ref.watch(adminSettlementSummaryProvider(_query.operatorId)).value;
     final operators = ref.watch(settlementOperatorsProvider).value ?? const <(String, String)>[];
     final api = ref.read(settlementsApiProvider);
     return Scaffold(
@@ -562,7 +597,11 @@ class _AdminSettlementsPageState extends ConsumerState<AdminSettlementsPage> {
                               .where((o) => o.$1 == _query.operatorId)
                               .map((o) => o.$2)
                               .firstOrNull ??
-                          _query.operatorId,
+                          // The names are still loading: the dashboard sent this one along
+                          (widget.scope?.operatorId == _query.operatorId &&
+                                  widget.scope!.operatorName.isNotEmpty
+                              ? widget.scope!.operatorName
+                              : 'Selected operator'),
                     ),
                   if (_query.mode.isNotEmpty)
                     AbraFilterChipData(
@@ -973,11 +1012,18 @@ class _SettlementDetailDialogState extends ConsumerState<_SettlementDetailDialog
             final lines = (s['lines'] as List<Object?>? ?? const <Object?>[]).whereType<Map<String, Object?>>().toList();
             final queries = (s['queries'] as List<Object?>? ?? const <Object?>[]).whereType<Map<String, Object?>>().toList();
             final hold = s['hold'] as Map<String, Object?>?;
+            int linePaise(Map<String, Object?> l, String key) => (l[key] as num?)?.toInt() ?? 0;
+            final couponShare = lines.fold(0, (sum, l) => sum + linePaise(l, 'couponSharePaise'));
             final abraRefunds = (s['platformRefunds'] as List<Object?>? ?? const <Object?>[]).whereType<Map<String, Object?>>().toList();
             final summary = <(String, String)>[
               ('Operator', '${s['operator']}'),
               ('Cycle', _cycleText('${s['cycleKey']}')),
               ('Status', readable('${s['status']}')),
+              // Why the gross is less than the seats were sold for.
+              if (couponShare > 0) ...<(String, String)>[
+                ('Seat fare', money(paise('grossPaise') + couponShare)),
+                ("Coupon (operator's share)", _minus(couponShare)),
+              ],
               ('Gross (fare of these bookings, before refunds)', money(paise('grossPaise'))),
               ('Commission', _minus(paise('commissionPaise'))),
               ('Refunds paid by the operator', _minus(paise('refundsPaise'))),
@@ -1028,6 +1074,7 @@ class _SettlementDetailDialogState extends ConsumerState<_SettlementDetailDialog
                         DataColumn(label: Text('PNR')),
                         DataColumn(label: Text('Route')),
                         DataColumn(label: Text('Fare')),
+                        DataColumn(label: Text('Coupon share')),
                         DataColumn(label: Text('Commission')),
                         DataColumn(label: Text('Refund')),
                         DataColumn(label: Text('Operator gets')),
@@ -1037,7 +1084,8 @@ class _SettlementDetailDialogState extends ConsumerState<_SettlementDetailDialog
                           DataRow(cells: <DataCell>[
                             DataCell(Text('${l['kind'] == 'REFUND' ? 'Refund paid by ${_paidByWord('OPERATOR').toLowerCase()} · ' : ''}${l['pnr']}')),
                             DataCell(Text('${l['route'] ?? ''}')),
-                            DataCell(Text(money((l['farePaise'] as num?)?.toInt() ?? 0))),
+                            DataCell(Text(money(linePaise(l, 'farePaise') + linePaise(l, 'couponSharePaise')))),
+                            DataCell(Text(linePaise(l, 'couponSharePaise') == 0 ? '-' : _minus(linePaise(l, 'couponSharePaise')))),
                             DataCell(Text(money((l['commissionPaise'] as num?)?.toInt() ?? 0))),
                             DataCell(Text(money((l['refundPaise'] as num?)?.toInt() ?? 0))),
                             DataCell(Text(money((l['operatorGetsPaise'] as num?)?.toInt() ?? 0))),

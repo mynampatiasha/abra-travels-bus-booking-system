@@ -55,8 +55,12 @@ class NotificationCenter extends ChangeNotifier with WidgetsBindingObserver {
   StreamSubscription<String>? _tokenSubscription;
   StreamSubscription<void>? _connectionSubscription;
   StreamSubscription<String>? _tapSubscription;
-  final StreamController<String> _routeOpens =
-      StreamController<String>.broadcast();
+  late final StreamController<String> _routeOpens =
+      StreamController<String>.broadcast(onListen: _openWaitingRoute);
+
+  /// A notification tapped while no screen was listening yet (the tap opened a
+  /// closed app): kept until the app's shell is on screen.
+  String? _waitingRoute;
   var _unread = 0;
   var _loading = false;
   Object? _error;
@@ -108,7 +112,7 @@ class NotificationCenter extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsFlutterBinding.ensureInitialized();
     WidgetsBinding.instance.addObserver(this);
     _tapSubscription = _push?.tappedRoutes.listen(
-      _routeOpens.add,
+      _onTapped,
       // Firebase is not set up on this build: nothing to open
       onError: (Object _) {},
     );
@@ -118,6 +122,23 @@ class NotificationCenter extends ChangeNotifier with WidgetsBindingObserver {
       _fallback = Timer.periodic(every, (_) => unawaited(_onFallbackTick()));
     }
     await refresh();
+  }
+
+  void _onTapped(String route) {
+    if (_routeOpens.hasListener) {
+      _routeOpens.add(route);
+    } else {
+      _waitingRoute = route;
+    }
+  }
+
+  void _openWaitingRoute() {
+    final route = _waitingRoute;
+    _waitingRoute = null;
+    if (route == null) return;
+    scheduleMicrotask(() {
+      if (!_routeOpens.isClosed) _routeOpens.add(route);
+    });
   }
 
   /// Whether the live channel says it is connected (unknown channels count as down).
@@ -207,6 +228,7 @@ class NotificationCenter extends ChangeNotifier with WidgetsBindingObserver {
     final connections = _connectionSubscription;
     final taps = _tapSubscription;
     _tapSubscription = null;
+    _waitingRoute = null;
     if (taps != null) unawaited(taps.cancel());
     _liveSubscription = null;
     _tokenSubscription = null;

@@ -1,3 +1,4 @@
+import { Types } from 'mongoose';
 import {
   type AuthTestContext,
   bearer,
@@ -21,7 +22,7 @@ import {
 } from './catalogue-e2e.support';
 import { clearDiscoveryData, indiaTime, runId, travelDateIn } from './discovery-e2e.fixture';
 
-const COLLECTIONS = ['trips', 'routes', 'buses', 'bus_types', 'locations', 'operators', 'cities'];
+const COLLECTIONS = ['trips', 'routes', 'buses', 'bus_types', 'locations', 'operators', 'cities', 'seat_layouts', 'seat_inventory'];
 
 async function clearCatalogue(context: AuthTestContext): Promise<void> {
   await clearDiscoveryData(context);
@@ -72,6 +73,17 @@ describe('Catalogue e2e: publishing a trip to customer search', () => {
       await client(context).get('/api/v1/cities').query({ query: 'Tirupati' }).expect(200),
     );
     expect(cities.map((city) => city.id)).toEqual([network.tirupati.id]);
+  });
+
+  it('the city list says how many places each city has', async () => {
+    const rows = dataOf<{ id: string; placesCount: number }[]>(
+      await admin.get('/cities?pageSize=100').expect(200),
+    );
+    const places = await context.connection
+      .collection('locations')
+      .countDocuments({ cityId: new Types.ObjectId(network.tirupati.id), deletedAt: null });
+    expect(places).toBeGreaterThan(0);
+    expect(rows.find((row) => row.id === network.tirupati.id)?.placesCount).toBe(places);
   });
 
   it('a draft is invisible; publishing puts it in customer search with real data', async () => {
@@ -130,6 +142,33 @@ describe('Catalogue e2e: publishing a trip to customer search', () => {
     });
     // Another date and the opposite direction stay empty
     expect(await customerSearch(8)).toEqual([]);
+  });
+
+  it('publishing creates every seat of the bus, so customers can choose and hold one', async () => {
+    const trip = await draft(8, { startingFarePaise: 85_000 });
+    const seatsOf = () =>
+      context.connection
+        .collection('seat_inventory')
+        .find({ tripId: new Types.ObjectId(trip.id) })
+        .toArray();
+    expect(await seatsOf()).toEqual([]);
+
+    const published = dataOf<ManagedTripView>(await publish(trip.id).expect(201));
+    expect(published.seatCounts).toEqual({ total: 36, available: 36, locked: 0, booked: 0, blocked: 0 });
+    const seats = await seatsOf();
+    expect(new Set(seats.map((seat) => String(seat.seatNumber))).size).toBe(36);
+    for (const seat of seats) {
+      expect(seat).toMatchObject({ status: 'AVAILABLE', pricePaise: 85_000 });
+      expect(String(seat.operatorId)).toBe(network.operator.id);
+    }
+
+    // What the customer's seat page asks for
+    const map = dataOf<{ seats: { status: string }[] }>(
+      await client(context).get(`/api/v1/trips/${trip.id}/seats`).expect(200),
+    );
+    expect(map.seats).toHaveLength(36);
+    expect(map.seats.every((seat) => seat.status === 'AVAILABLE')).toBe(true);
+    await admin.post(`/trips/${trip.id}/cancel`, { reason: 'Cleanup' }).expect(201);
   });
 
   it('a cancelled trip leaves customer search at once', async () => {
@@ -203,6 +242,25 @@ describe('Catalogue e2e: publishing a trip to customer search', () => {
       await admin.post(`/buses/${network.bus.id}/status`, { status: 'ACTIVE' }).expect(201);
       await publish(trip.id).expect(201);
       await admin.post(`/trips/${trip.id}/cancel`, { reason: 'Cleanup' }).expect(201);
+    });
+
+    it('a bus without a seat layout, or with an empty one', async () => {
+      const trip = await draft(13);
+      const buses = context.connection.collection('buses');
+      const layouts = context.connection.collection('seat_layouts');
+      const busId = new Types.ObjectId(network.bus.id);
+      const layoutId = (await buses.findOne({ _id: busId }))?.activeSeatLayoutVersionId as Types.ObjectId;
+      const message = 'The bus has no seat layout. Add its seats in Seat layouts, then publish the trip.';
+
+      await buses.updateOne({ _id: busId }, { $unset: { activeSeatLayoutVersionId: '' } });
+      expect(await refusal(trip.id)).toBe(message);
+      await buses.updateOne({ _id: busId }, { $set: { activeSeatLayoutVersionId: layoutId } });
+
+      const seats = (await layouts.findOne({ _id: layoutId }))?.seats as unknown[];
+      await layouts.updateOne({ _id: layoutId }, { $set: { seats: [] } });
+      expect(await refusal(trip.id)).toBe(message);
+      await layouts.updateOne({ _id: layoutId }, { $set: { seats } });
+      expect(await customerSearch(13)).toEqual([]);
     });
 
     it('an inactive route', async () => {

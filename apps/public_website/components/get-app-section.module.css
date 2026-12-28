@@ -1,0 +1,393 @@
+/* The "Get the app" section of the home page */
+.section {
+  /* The sticky header must not cover the title when the header button jumps here */
+  scroll-margin-top: 72px;
+}
+
+.panel {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 32px;
+  align-items: center;
+  padding: 44px 48px 0;
+  border-radius: 28px;
+  color: #fff;
+  background:
+    radial-gradient(circle at 88% 12%, rgba(54, 189, 245, 0.55), transparent 46%),
+    linear-gradient(125deg, #0a2747 0%, #0b4ea2 62%, #1677c8 100%);
+  box-shadow: 0 18px 44px rgba(11, 78, 162, 0.28);
+}
+
+.text {
+  padding-bottom: 44px;
+}
+
+.text h2 {
+  color: #fff;
+  font-size: clamp(26px, 3.4vw, 38px);
+  line-height: 1.2;
+}
+
+.text p {
+  margin-top: 10px;
+  max-width: 46ch;
+  font-size: 17px;
+  line-height: 1.5;
+  color: #e3f1fc;
+}
+
+.benefits {
+  list-style: none;
+  margin: 20px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+}
+
+.benefits li {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.benefits span {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: #0a2747;
+}
+
+.blue {
+  background: #7ed7fa;
+}
+
+.green {
+  background: #7fe0ae;
+}
+
+.orange {
+  background: #ffc46b;
+}
+
+.stores {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 26px;
+}
+
+.store {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  padding: 9px 20px 9px 16px;
+  border-radius: 14px;
+  background: #fff;
+  color: #0e1b26;
+  text-decoration: none;
+  box-shadow: 0 8px 20px rgba(4, 22, 43, 0.28);
+  transition:
+    transform 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+a.store:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 14px 28px rgba(4, 22, 43, 0.36);
+}
+
+a.store:focus-visible {
+  outline: 3px solid #ffc46b;
+  outline-offset: 3px;
+}
+
+.store[aria-disabled='true'] {
+  opacity: 0.8;
+}
+
+.store svg {
+  flex: none;
+  width: 32px;
+  height: 32px;
+}
+
+.store small,
+.store b {
+  display: block;
+  line-height: 1.25;
+}
+
+.store small {
+  font-size: 13px;
+  color: #48606f;
+}
+
+.store b {
+  font-size: 18px;
+}
+
+/* The drawing of the phone */
+.picture {
+  position: relative;
+  align-self: end;
+  display: grid;
+  justify-items: center;
+}
+
+.glow {
+  position: absolute;
+  bottom: -90px;
+  width: 300px;
+  height: 300px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.phone {
+  position: relative;
+  width: 206px;
+  height: 286px;
+  padding: 14px 12px 0;
+  border: 7px solid #071a2e;
+  border-bottom: 0;
+  border-radius: 34px 34px 0 0;
+  background: #f3f8fc;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25);
+}
+
+.phoneTop {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.phoneTop > span {
+  width: 84px;
+  height: 9px;
+  border-radius: 9px;
+  background: #12304a;
+}
+
+.map {
+  position: relative;
+  height: 118px;
+  margin-top: 12px;
+  border-radius: 16px;
+  overflow: hidden;
+  background:
+    linear-gradient(#d3e9f6 1px, transparent 1px) 0 0 / 100% 24px,
+    linear-gradient(90deg, #d3e9f6 1px, transparent 1px) 0 0 / 28px 100%,
+    #e6f4fc;
+}
+
+.map svg {
+  width: 100%;
+  height: 100%;
+}
+
+.map > svg path {
+  fill: none;
+  stroke-width: 6;
+  stroke-linecap: round;
+}
+
+.road {
+  stroke: #a9cde4;
+}
+
+.done {
+  stroke: #1677c8;
+  stroke-dasharray: 230;
+  animation: travel 7s ease-in-out infinite;
+}
+
+.stop {
+  position: absolute;
+  transform: translate(-50%, -50%);
+}
+
+.from {
+  left: 11.25%;
+  top: 84.7%;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 3px solid #1b8a5a;
+  background: #fff;
+}
+
+.to {
+  left: 90%;
+  top: 15%;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #ff7a45;
+  color: #fff;
+}
+
+.to svg {
+  width: 14px;
+  height: 14px;
+}
+
+.bus {
+  position: absolute;
+  left: 57%;
+  top: 56%;
+  width: 34px;
+  height: 34px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #0b4ea2;
+  color: #fff;
+  border: 3px solid #fff;
+  box-shadow: 0 4px 10px rgba(11, 78, 162, 0.4);
+}
+
+.bus svg {
+  width: 17px;
+  height: 17px;
+}
+
+.bus::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 3px solid #36bdf5;
+  animation: ring 2.2s ease-out infinite;
+}
+
+.ticket {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 12px;
+  padding: 10px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 4px 12px rgba(18, 48, 74, 0.12);
+}
+
+.ticketIcon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: #fff0d9;
+  color: #c25e00;
+}
+
+.lines {
+  flex: 1;
+}
+
+.lines i {
+  display: block;
+  height: 7px;
+  border-radius: 7px;
+  background: #c9d8e4;
+}
+
+.lines i:first-child {
+  width: 88%;
+  background: #7c96aa;
+}
+
+.lines i + i {
+  width: 58%;
+  margin-top: 6px;
+}
+
+.tick {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #1b8a5a;
+  color: #fff;
+}
+
+.button {
+  height: 34px;
+  margin-top: 12px;
+  border-radius: 12px;
+  background: linear-gradient(90deg, #0b4ea2, #36bdf5);
+}
+
+@keyframes travel {
+  0% {
+    stroke-dashoffset: 230;
+  }
+  55%,
+  100% {
+    stroke-dashoffset: 105;
+  }
+}
+
+@keyframes ring {
+  from {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+
+@media (max-width: 760px) {
+  .panel {
+    grid-template-columns: 1fr;
+    gap: 28px;
+    padding: 30px 22px 0;
+    border-radius: 24px;
+  }
+
+  .text {
+    padding-bottom: 0;
+  }
+
+  .phone {
+    height: 232px;
+  }
+}
+
+@media (max-width: 420px) {
+  .stores {
+    flex-direction: column;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .done,
+  .bus::after {
+    animation: none;
+  }
+
+  .done {
+    stroke-dashoffset: 105;
+  }
+
+  .store {
+    transition: none;
+  }
+}

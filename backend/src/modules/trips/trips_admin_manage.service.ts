@@ -7,6 +7,8 @@ import { type ClientRequestInfo } from '../../common/http/client-request-info';
 import { escapeRegExp, skipOf } from '../../common/pipes/list-query';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
 import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
+import { type DashboardScope, dashboardTrips } from '../reports/dashboard_scope';
+import { indiaDay } from '../reports/report_ranges';
 import { TRIP_MODEL, type Trip, type TripStatus } from './schemas/trip.schema';
 import { tripCodeOf } from './trip_codes';
 import { SEAT_INVENTORY_MODEL, type SeatInventoryItem } from './schemas/seat-inventory.schema';
@@ -19,6 +21,10 @@ export interface AdminTripKpis {
   seatsSold: number;
   seatsHeld: number;
   lowOccupancyCount: number;
+  onSale: number;
+  drafts: number;
+  running: number;
+  noDriver: number;
 }
 
 export interface AdminTripView {
@@ -29,8 +35,10 @@ export interface AdminTripView {
   operatorName: string;
   routeId: string;
   route: string;
+  routeRemoved: boolean;
   busId: string;
   bus: string;
+  busName?: string;
   busType: string;
   travelDate: string;
   departureAt: string;
@@ -52,10 +60,15 @@ export interface AdminTripView {
   createdAt?: string;
 }
 
-export interface AdminTripQueryInput {
+export interface AdminTripQueryInput extends DashboardScope {
   operatorId?: string;
   status?: string;
   routeId?: string;
+  busId?: string;
+  when?: 'up' | 'today' | 'past' | 'all';
+  travelDate?: string;
+  from?: string;
+  to?: string;
   search?: string;
   occupancy?: 'low' | 'high' | 'all';
   page?: number;
@@ -73,7 +86,11 @@ export class TripsAdminManageService {
     private readonly auditedChanges: AuditedChangeRunner,
   ) {}
 
-  private async toView(t: StoredTripDoc, opNameMap?: Map<string, string>): Promise<AdminTripView> {
+  private async toView(
+    t: StoredTripDoc,
+    opNameMap?: Map<string, string>,
+    routeMap?: Map<string, string>,
+  ): Promise<AdminTripView> {
     let operatorName = opNameMap?.get(t.operatorId.toString());
     if (!operatorName) {
       const op = await this.connection.collection('operators').findOne<{ companyName?: string; displayName?: string }>({
@@ -82,7 +99,22 @@ export class TripsAdminManageService {
       operatorName = op?.displayName ?? op?.companyName ?? 'Operator';
     }
 
+    const routeIdStr = t.routeId.toString();
+    let routeName = (t as unknown as { route?: string }).route ?? '';
+    let routeRemoved = false;
+    if (routeMap) {
+      const liveName = routeMap.get(routeIdStr);
+      if (liveName === undefined) {
+        routeRemoved = true;
+      } else if (!routeName) {
+        routeName = liveName;
+      }
+    } else if (!routeName) {
+      routeName = 'General Route';
+    }
+
     const busReg = t.bus?.registrationNumber ?? 'Bus';
+    const busName = t.bus?.name;
     const busType = t.bus?.busTypeName ?? t.bus?.busTypeKey ?? 'AC Sleeper';
 
     const [hh, mm] = t.departureTimeLocal
@@ -105,10 +137,12 @@ export class TripsAdminManageService {
       code: tripCodeOf(t),
       operatorId: t.operatorId.toString(),
       operatorName,
-      routeId: t.routeId.toString(),
-      route: (t as unknown as { route?: string }).route ?? 'General Route',
+      routeId: routeIdStr,
+      route: routeRemoved ? '' : routeName,
+      routeRemoved,
       busId: t.busId.toString(),
       bus: busReg,
+      busName,
       busType,
       travelDate: t.travelDate,
       departureAt: t.departureAt.toISOString(),
@@ -142,20 +176,77 @@ export class TripsAdminManageService {
     }
 
     if (query.status && query.status !== 'ALL') {
-      filter.status = query.status.toUpperCase();
+      const statuses = query.status
+        .split(',')
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
+      if (statuses.length === 1) {
+        filter.status = statuses[0];
+      } else if (statuses.length > 1) {
+        filter.status = { $in: statuses };
+      }
     }
 
     if (query.routeId && Types.ObjectId.isValid(query.routeId)) {
       filter.routeId = new Types.ObjectId(query.routeId);
     }
 
+    if (query.busId && Types.ObjectId.isValid(query.busId)) {
+      filter.busId = new Types.ObjectId(query.busId);
+    }
+
+    const now = new Date();
+    // travelDate is an India day, so "today" is India's date too
+    const todayStr = indiaDay(now);
+
+    // Opened from a dashboard card: exactly the trips that card counted
+    if (query.dashboardCard) {
+      const { status, ...card } = dashboardTrips(query, undefined, now);
+      filter.$and = [card, ...(filter.status ? [] : [{ status }])];
+    }
+
+    if (query.when === 'up') {
+      filter.departureAt = { $gte: now };
+    } else if (query.when === 'today') {
+      filter.travelDate = todayStr;
+    } else if (query.when === 'past') {
+      filter.departureAt = { $lt: now };
+    }
+
+    if (query.travelDate) {
+      filter.travelDate = query.travelDate;
+    } else if (!query.dashboardCard && (query.from || query.to)) {
+      const range: Record<string, string> = {};
+      if (query.from) range.$gte = query.from;
+      if (query.to) range.$lte = query.to;
+      filter.travelDate = range;
+    }
+
+    if (query.occupancy === 'low') {
+      filter.$expr = {
+        $and: [
+          { $gt: [{ $ifNull: ['$seatCounts.total', 0] }, 0] },
+          { $lt: [{ $divide: [{ $ifNull: ['$seatCounts.booked', 0] }, '$seatCounts.total'] }, 0.25] },
+        ],
+      };
+    } else if (query.occupancy === 'high') {
+      filter.$expr = {
+        $and: [
+          { $gt: [{ $ifNull: ['$seatCounts.total', 0] }, 0] },
+          { $gt: [{ $divide: [{ $ifNull: ['$seatCounts.booked', 0] }, '$seatCounts.total'] }, 0.8] },
+        ],
+      };
+    }
+
     if (query.search && query.search.trim().length > 0) {
       const s = query.search.trim();
+      const rx = escapeRegExp(s);
       filter.$or = [
-        { tripCode: { $regex: escapeRegExp(s), $options: 'i' } },
-        { route: { $regex: s, $options: 'i' } },
-        { 'bus.registrationNumber': { $regex: s, $options: 'i' } },
-        { 'bus.name': { $regex: s, $options: 'i' } },
+        { tripCode: { $regex: rx, $options: 'i' } },
+        { route: { $regex: rx, $options: 'i' } },
+        { 'bus.registrationNumber': { $regex: rx, $options: 'i' } },
+        { 'bus.name': { $regex: rx, $options: 'i' } },
+        { driverName: { $regex: rx, $options: 'i' } },
       ];
     }
 
@@ -163,37 +254,102 @@ export class TripsAdminManageService {
     const pageSize = Math.min(100, Math.max(1, query.pageSize ?? 50));
     const skip = skipOf({ page, pageSize });
 
+    const useExplicitSort = query.sort === 'depart' || query.sort === 'departureAt';
     const sortDir = (query.dir ?? 1) === -1 ? -1 : 1;
 
-    const [total, trips, upcomingTrips] = await Promise.all([
+    const tripsPromise = useExplicitSort
+      ? this.tripModel
+          .find(filter)
+          .sort({ departureAt: sortDir })
+          .skip(skip)
+          .limit(pageSize)
+          .lean<StoredTripDoc[]>()
+          .exec()
+      : this.tripModel
+          .aggregate<StoredTripDoc>([
+            { $match: filter },
+            {
+              $addFields: {
+                _isPast: { $cond: [{ $lt: ['$departureAt', now] }, 1, 0] },
+                _sortKey: {
+                  $cond: [
+                    { $lt: ['$departureAt', now] },
+                    { $multiply: [{ $toLong: '$departureAt' }, -1] },
+                    { $toLong: '$departureAt' },
+                  ],
+                },
+              },
+            },
+            { $sort: { _isPast: 1, _sortKey: 1 } },
+            { $skip: skip },
+            { $limit: pageSize },
+          ])
+          .exec();
+
+    const andFilter = (extra: Record<string, unknown>) =>
+      Object.keys(filter).length === 0 ? extra : { $and: [filter, extra] };
+
+    const [total, trips, upcomingTrips, onSale, drafts, running, noDriver] = await Promise.all([
       this.tripModel.countDocuments(filter).exec(),
+      tripsPromise,
       this.tripModel
-        .find(filter)
-        .sort({ departureAt: sortDir })
-        .skip(skip)
-        .limit(pageSize)
+        .find(
+          andFilter({
+            status: { $in: ['SCHEDULED', 'BOARDING'] },
+            departureAt: { $gte: now },
+          }),
+        )
         .lean<StoredTripDoc[]>()
         .exec(),
       this.tripModel
-        .find({ status: { $in: ['SCHEDULED', 'BOARDING'] } })
-        .lean<StoredTripDoc[]>()
+        .countDocuments(andFilter({ status: 'SCHEDULED', departureAt: { $gte: now } }))
+        .exec(),
+      this.tripModel
+        .countDocuments(andFilter({ status: 'DRAFT', departureAt: { $gte: now } }))
+        .exec(),
+      this.tripModel
+        .countDocuments(
+          andFilter({ status: { $in: ['BOARDING', 'IN_TRANSIT', 'DEPARTED', 'DELAYED'] } }),
+        )
+        .exec(),
+      this.tripModel
+        .countDocuments(
+          andFilter({
+            departureAt: { $gte: now },
+            status: { $ne: 'CANCELLED' },
+            $or: [{ driverName: null }, { driverName: { $exists: false } }, { driverName: '' }],
+          }),
+        )
         .exec(),
     ]);
 
-    // Gather operator names in bulk
+    // Gather operator and route names in bulk
     const opIds = [...new Set(trips.map((t) => t.operatorId))];
-    const ops = await this.connection
-      .collection('operators')
-      .find<{ _id: Types.ObjectId; companyName?: string; displayName?: string }>({
-        _id: { $in: opIds },
-      })
-      .toArray();
+    const routeIds = [...new Set(trips.map((t) => t.routeId))];
+    const [ops, routes] = await Promise.all([
+      opIds.length
+        ? this.connection
+            .collection('operators')
+            .find<{ _id: Types.ObjectId; companyName?: string; displayName?: string }>({
+              _id: { $in: opIds },
+            })
+            .toArray()
+        : Promise.resolve([]),
+      routeIds.length
+        ? this.connection
+            .collection('routes')
+            .find<{ _id: Types.ObjectId; name?: string }>({
+              _id: { $in: routeIds },
+            })
+            .toArray()
+        : Promise.resolve([]),
+    ]);
     const opNameMap = new Map(ops.map((o) => [o._id.toString(), o.displayName ?? o.companyName ?? 'Operator']));
+    const routeMap = new Map(routes.map((r) => [r._id.toString(), r.name ?? 'Route']));
 
-    const items = await Promise.all(trips.map((t) => this.toView(t, opNameMap)));
+    const items = await Promise.all(trips.map((t) => this.toView(t, opNameMap, routeMap)));
 
     // Calculate inventory KPIs
-    const now = new Date();
     const twoDaysMs = 2 * 24 * 60 * 60 * 1000;
     let seatsSold = 0;
     let seatsHeld = 0;
@@ -224,6 +380,10 @@ export class TripsAdminManageService {
         seatsSold,
         seatsHeld,
         lowOccupancyCount,
+        onSale,
+        drafts,
+        running,
+        noDriver,
       },
     };
   }

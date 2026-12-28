@@ -24,6 +24,7 @@ import {
   type ReportType,
   type RuleItem,
 } from './schemas/rule-item.types';
+import { ensureReportTypeInDoc, mergeDefaultReportTypes } from './driver_rules_effective';
 import { csvQuote } from './driver_csv';
 import { newDriverRuleId } from './driver_ids';
 
@@ -75,7 +76,11 @@ export class DriverRulesAdminManageService {
         updated: new Date(),
       });
     }
-    return doc.toObject();
+    const obj = doc.toObject();
+    return {
+      ...obj,
+      reports: mergeDefaultReportTypes(obj.reports, obj.deletedReportIds),
+    };
   }
 
   async pushMinimum(actor: AuthenticatedUserActor): Promise<{ added: number; message: string }> {
@@ -237,7 +242,11 @@ export class DriverRulesAdminManageService {
       `Added ${kind} rule: ${newItem.label}`,
     );
 
-    return doc.toObject();
+    const obj = doc.toObject();
+    return {
+      ...obj,
+      reports: mergeDefaultReportTypes(obj.reports, obj.deletedReportIds),
+    };
   }
 
   async updateItem(
@@ -290,7 +299,11 @@ export class DriverRulesAdminManageService {
       `Updated rule: ${item.label}`,
     );
 
-    return doc.toObject();
+    const obj = doc.toObject();
+    return {
+      ...obj,
+      reports: mergeDefaultReportTypes(obj.reports, obj.deletedReportIds),
+    };
   }
 
   async toggleItemActive(
@@ -325,7 +338,11 @@ export class DriverRulesAdminManageService {
       `Toggled active for rule: ${item.label}`,
     );
 
-    return doc.toObject();
+    const obj = doc.toObject();
+    return {
+      ...obj,
+      reports: mergeDefaultReportTypes(obj.reports, obj.deletedReportIds),
+    };
   }
 
   async reorderItems(kind: 'pre' | 'end', itemIds: string[]): Promise<RuleDefault> {
@@ -351,7 +368,11 @@ export class DriverRulesAdminManageService {
     doc.updated = new Date();
     doc.markModified(kind);
     await doc.save();
-    return doc.toObject();
+    const obj = doc.toObject();
+    return {
+      ...obj,
+      reports: mergeDefaultReportTypes(obj.reports, obj.deletedReportIds),
+    };
   }
 
   async deleteItem(
@@ -390,7 +411,11 @@ export class DriverRulesAdminManageService {
       `Removed rule: ${item.label}`,
     );
 
-    return doc.toObject();
+    const obj = doc.toObject();
+    return {
+      ...obj,
+      reports: mergeDefaultReportTypes(obj.reports, obj.deletedReportIds),
+    };
   }
 
   async addReportType(dto: CreateReportTypeDto, actor: AuthenticatedUserActor): Promise<RuleDefault> {
@@ -449,7 +474,7 @@ export class DriverRulesAdminManageService {
     if (!doc) {
       throw new ApiException('RESOURCE_NOT_FOUND', 'Rule defaults not found.');
     }
-    const rt = doc.reports.find((r) => r.id === id);
+    const rt = ensureReportTypeInDoc(doc, id);
     if (!rt) {
       throw new ApiException('RESOURCE_NOT_FOUND', `Report type "${id}" not found.`);
     }
@@ -482,7 +507,11 @@ export class DriverRulesAdminManageService {
       `Updated report type: ${rt.name}`,
     );
 
-    return doc.toObject();
+    const obj = doc.toObject();
+    return {
+      ...obj,
+      reports: mergeDefaultReportTypes(obj.reports, obj.deletedReportIds),
+    };
   }
 
   async toggleReportTypeActive(id: string, actor: AuthenticatedUserActor): Promise<RuleDefault> {
@@ -490,7 +519,7 @@ export class DriverRulesAdminManageService {
     if (!doc) {
       throw new ApiException('RESOURCE_NOT_FOUND', 'Rule defaults not found.');
     }
-    const rt = doc.reports.find((r) => r.id === id);
+    const rt = ensureReportTypeInDoc(doc, id);
     if (!rt) {
       throw new ApiException('RESOURCE_NOT_FOUND', `Report type "${id}" not found.`);
     }
@@ -510,7 +539,11 @@ export class DriverRulesAdminManageService {
       `Toggled active for report type: ${rt.name}`,
     );
 
-    return doc.toObject();
+    const obj = doc.toObject();
+    return {
+      ...obj,
+      reports: mergeDefaultReportTypes(obj.reports, obj.deletedReportIds),
+    };
   }
 
   async deleteReportType(id: string, actor: AuthenticatedUserActor): Promise<RuleDefault> {
@@ -518,6 +551,7 @@ export class DriverRulesAdminManageService {
     if (!doc) {
       throw new ApiException('RESOURCE_NOT_FOUND', 'Rule defaults not found.');
     }
+    ensureReportTypeInDoc(doc, id);
     const idx = doc.reports.findIndex((r) => r.id === id);
     if (idx === -1) {
       throw new ApiException('RESOURCE_NOT_FOUND', `Report type "${id}" not found.`);
@@ -527,6 +561,12 @@ export class DriverRulesAdminManageService {
       throw new ApiException('RESOURCE_NOT_FOUND', `Report type "${id}" not found.`);
     }
     doc.reports.splice(idx, 1);
+    if (id === 'monthly') {
+      const deleted = new Set(doc.deletedReportIds ?? []);
+      deleted.add(id);
+      doc.deletedReportIds = [...deleted];
+      doc.markModified('deletedReportIds');
+    }
     doc.updated = new Date();
     doc.markModified('reports');
     await doc.save();
@@ -541,7 +581,11 @@ export class DriverRulesAdminManageService {
       `Removed report type: ${rt.name}`,
     );
 
-    return doc.toObject();
+    const obj = doc.toObject();
+    return {
+      ...obj,
+      reports: mergeDefaultReportTypes(obj.reports, obj.deletedReportIds),
+    };
   }
 
   async addQuestion(
@@ -553,7 +597,7 @@ export class DriverRulesAdminManageService {
     if (!doc) {
       throw new ApiException('RESOURCE_NOT_FOUND', 'Rule defaults not found.');
     }
-    const rt = doc.reports.find((r) => r.id === reportTypeId);
+    const rt = ensureReportTypeInDoc(doc, reportTypeId);
     if (!rt) {
       throw new ApiException('RESOURCE_NOT_FOUND', `Report type "${reportTypeId}" not found.`);
     }
@@ -586,7 +630,11 @@ export class DriverRulesAdminManageService {
       `Added question to ${rt.name}: ${q.label}`,
     );
 
-    return doc.toObject();
+    const obj = doc.toObject();
+    return {
+      ...obj,
+      reports: mergeDefaultReportTypes(obj.reports, obj.deletedReportIds),
+    };
   }
 
   async deleteQuestion(
@@ -598,7 +646,7 @@ export class DriverRulesAdminManageService {
     if (!doc) {
       throw new ApiException('RESOURCE_NOT_FOUND', 'Rule defaults not found.');
     }
-    const rt = doc.reports.find((r) => r.id === reportTypeId);
+    const rt = ensureReportTypeInDoc(doc, reportTypeId);
     if (!rt) {
       throw new ApiException('RESOURCE_NOT_FOUND', `Report type "${reportTypeId}" not found.`);
     }
@@ -625,7 +673,11 @@ export class DriverRulesAdminManageService {
       `Removed question from ${rt.name}: ${removed.label}`,
     );
 
-    return doc.toObject();
+    const obj = doc.toObject();
+    return {
+      ...obj,
+      reports: mergeDefaultReportTypes(obj.reports, obj.deletedReportIds),
+    };
   }
 
   async reorderQuestions(reportTypeId: string, questionIds: string[]): Promise<RuleDefault> {
@@ -633,7 +685,7 @@ export class DriverRulesAdminManageService {
     if (!doc) {
       throw new ApiException('RESOURCE_NOT_FOUND', 'Rule defaults not found.');
     }
-    const rt = doc.reports.find((r) => r.id === reportTypeId);
+    const rt = ensureReportTypeInDoc(doc, reportTypeId);
     if (!rt) {
       throw new ApiException('RESOURCE_NOT_FOUND', `Report type "${reportTypeId}" not found.`);
     }
@@ -654,6 +706,10 @@ export class DriverRulesAdminManageService {
     doc.updated = new Date();
     doc.markModified('reports');
     await doc.save();
-    return doc.toObject();
+    const obj = doc.toObject();
+    return {
+      ...obj,
+      reports: mergeDefaultReportTypes(obj.reports, obj.deletedReportIds),
+    };
   }
 }

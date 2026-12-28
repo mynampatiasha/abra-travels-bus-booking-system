@@ -32,6 +32,15 @@ export interface PortalLaunch {
   /** Unique id of this pass; used to make it single-use. */
   tokenId: string;
   expiresInSeconds: number;
+  /** Whether the person is signed in to Abra Travels too; undefined when the pass does not say. */
+  abraAccess?: boolean;
+}
+
+export interface FleetTicket {
+  email: string;
+  /** Unique id of this ticket; used to make it single-use and cancellable. */
+  ticketId: string;
+  expiresInSeconds: number;
 }
 
 type SigningKey = CryptoKey | Uint8Array;
@@ -46,6 +55,8 @@ const ACCESS_TOKEN_TYPE = 'at+jwt';
 const MFA_CHALLENGE_TYPE = 'mfa+jwt';
 const PORTAL_LAUNCH_TYPE = 'portal+jwt';
 const PORTAL_LAUNCH_TTL_SECONDS = 60;
+const PORTAL_TICKET_TYPE = 'portal-ticket+jwt';
+const PORTAL_TICKET_TTL_SECONDS = 900;
 const CLOCK_TOLERANCE_SECONDS = 5;
 
 function unauthenticated(): ApiException {
@@ -160,10 +171,14 @@ export class AccessTokenService implements OnModuleInit {
   async issuePortalLaunch(
     email: string,
     system: string,
+    abraAccess?: boolean,
   ): Promise<{ token: string; expiresInSeconds: number }> {
     const { algorithm, signingKey } = await this.keys();
     const expiresInSeconds = PORTAL_LAUNCH_TTL_SECONDS;
-    const token = await new SignJWT({ sys: system })
+    const token = await new SignJWT({
+      sys: system,
+      ...(abraAccess === undefined ? {} : { abra: abraAccess }),
+    })
       .setProtectedHeader({ alg: algorithm, typ: PORTAL_LAUNCH_TYPE })
       .setSubject(email)
       .setJti(randomUUID())
@@ -186,6 +201,43 @@ export class AccessTokenService implements OnModuleInit {
         email: payload.sub,
         system: payload.sys,
         tokenId: payload.jti,
+        expiresInSeconds: Math.max(1, payload.exp - Math.floor(Date.now() / 1000)),
+        ...(typeof payload.abra === 'boolean' ? { abraAccess: payload.abra } : {}),
+      };
+    } catch {
+      throw unauthenticated();
+    }
+  }
+
+  /** Issues a short-lived, single-use ticket for a Fleet-only admin on the select page. */
+  async issueFleetTicket(
+    email: string,
+  ): Promise<{ token: string; ticketId: string; expiresInSeconds: number }> {
+    const { algorithm, signingKey } = await this.keys();
+    const ticketId = randomUUID();
+    const expiresInSeconds = PORTAL_TICKET_TTL_SECONDS;
+    const token = await new SignJWT({})
+      .setProtectedHeader({ alg: algorithm, typ: PORTAL_TICKET_TYPE })
+      .setSubject(email)
+      .setJti(ticketId)
+      .setIssuer(this.config.get('JWT_ISSUER'))
+      .setAudience(this.portalAudience())
+      .setIssuedAt()
+      .setExpirationTime(`${expiresInSeconds}s`)
+      .sign(signingKey);
+    return { token, ticketId, expiresInSeconds };
+  }
+
+  /** Throws UNAUTHENTICATED for an expired, malformed or foreign ticket. */
+  async verifyFleetTicket(ticket: string): Promise<FleetTicket> {
+    try {
+      const payload = await this.verifyToken(ticket, PORTAL_TICKET_TYPE, this.portalAudience());
+      if (!payload.sub || !payload.jti || !payload.exp) {
+        throw unauthenticated();
+      }
+      return {
+        email: payload.sub,
+        ticketId: payload.jti,
         expiresInSeconds: Math.max(1, payload.exp - Math.floor(Date.now() / 1000)),
       };
     } catch {

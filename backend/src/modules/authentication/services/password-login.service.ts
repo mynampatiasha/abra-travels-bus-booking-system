@@ -8,6 +8,8 @@ import {
 } from '../../../common/validation/contact-identifiers';
 import { UsersService } from '../../users/services/users.service';
 import { PortalSignInService } from '../portal_sign_in';
+import { accountTypesOf, type SignInApp, updateAppToChooseAccount } from '../sign-in-app';
+import { type StoredUser } from '../../users/repositories/user.repository';
 import { AccessTokenService } from './access-token.service';
 import {
   type AuthenticationResult,
@@ -57,7 +59,7 @@ export class PasswordLoginService {
   ) {}
 
   async login(
-    input: { identifier: string; password: string },
+    input: { identifier: string; password: string; app?: SignInApp | undefined },
     device: DeviceInfo,
     client: ClientRequestInfo,
   ): Promise<AuthenticationResult | MfaRequiredResult> {
@@ -65,10 +67,12 @@ export class PasswordLoginService {
     const identifier = canonicalLoginIdentifier(input.identifier);
     await this.throttle.assertNotLocked('password', identifier);
 
-    const user = await this.users.findByLoginIdentifier(input.identifier);
-    const passwordCorrect = user?.passwordHash
-      ? await this.hasher.verify(input.password, user.passwordHash)
-      : await this.hasher.verifyAgainstDummy(input.password);
+    // The app decides the account kind; deleted accounts are never found
+    const candidates = await this.users.findAccountsByLoginIdentifier(
+      input.identifier,
+      accountTypesOf(input.app),
+    );
+    const { user, passwordCorrect } = await this.checkPassword(candidates, input.password);
 
     if (!user || !passwordCorrect) {
       const locked = await this.throttle.recordFailure('password', identifier);
@@ -88,6 +92,31 @@ export class PasswordLoginService {
 
     if (user.mfa.enabled) return this.issuer.mfaChallengeFor(user);
     return this.issuer.issue(user, device, client, { mfaVerified: false });
+  }
+
+  /**
+   * One account: its password decides. Several (only an older app that does not say which app it
+   * is): the account whose password matches; if more than one matches, the app must be updated.
+   */
+  private async checkPassword(
+    candidates: StoredUser[],
+    password: string,
+  ): Promise<{ user: StoredUser | undefined; passwordCorrect: boolean }> {
+    if (candidates.length <= 1) {
+      const user = candidates[0];
+      const passwordCorrect = user?.passwordHash
+        ? await this.hasher.verify(password, user.passwordHash)
+        : await this.hasher.verifyAgainstDummy(password);
+      return { user, passwordCorrect };
+    }
+    const matching: StoredUser[] = [];
+    for (const candidate of candidates) {
+      if (candidate.passwordHash && (await this.hasher.verify(password, candidate.passwordHash))) {
+        matching.push(candidate);
+      }
+    }
+    if (matching.length > 1) throw updateAppToChooseAccount();
+    return { user: matching[0] ?? candidates[0], passwordCorrect: matching.length === 1 };
   }
 
   /** Second step of a sign-in for an account with MFA: challenge token + TOTP or recovery code. */

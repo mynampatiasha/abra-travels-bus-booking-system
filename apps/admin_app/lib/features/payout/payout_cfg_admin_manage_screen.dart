@@ -1215,54 +1215,38 @@ class _PayoutCfgAdminManageScreenState
         children: [
           _h3('Operator payout modes and bank accounts'),
           const SizedBox(height: 12),
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SizedBox(
-                width: 220,
-                child: TextField(
-                  key: const Key('operatorSearch'),
-                  controller: _search,
-                  decoration: const InputDecoration(
-                    labelText: 'Search',
-                    prefixIcon: Icon(Icons.search),
-                    isDense: true,
-                  ),
-                  onChanged: (_) => setState(() => _opPage = 1),
-                ),
+          AbraFilterBar(
+            filters: [
+              AbraFilterSearch(
+                key: const Key('operatorSearch'),
+                controller: _search,
+                hint: 'Search operators…',
+                onChanged: (_) => setState(() => _opPage = 1),
               ),
-              SizedBox(
+              AbraFilterDropdown<String>(
+                key: const Key('modeFilter'),
+                label: 'Mode',
+                value: _modeFilter,
                 width: 190,
-                child: DropdownButtonFormField<String>(
-                  isExpanded: true,
-                  key: const Key('modeFilter'),
-                  value: _modeFilter,
-                  decoration: const InputDecoration(
-                    labelText: 'Mode',
-                    isDense: true,
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'ALL', child: Text('All')),
-                    DropdownMenuItem(
-                      value: 'AUTO_SPLIT',
-                      child: Text('Automatic'),
-                    ),
-                    DropdownMenuItem(value: 'MANUAL', child: Text('Manual')),
-                  ],
-                  onChanged: (v) => setState(() {
-                    _modeFilter = v!;
+                items: const <String?, String>{
+                  'ALL': 'All',
+                  'AUTO_SPLIT': 'Automatic',
+                  'MANUAL': 'Manual',
+                },
+                onChanged: (v) {
+                  if (v == null) return;
+                  setState(() {
+                    _modeFilter = v;
                     _opPage = 1;
-                  }),
-                ),
+                  });
+                },
               ),
-              OutlinedButton.icon(
-                key: const Key('operatorsClear'),
-                onPressed: _clearOperatorFilters,
-                icon: const Icon(Icons.close, size: 18),
-                label: const Text('Clear'),
-              ),
+            ],
+            clearButtonKey: const Key('operatorsClear'),
+            onClear: (_search.text.trim().isNotEmpty || _modeFilter != 'ALL')
+                ? _clearOperatorFilters
+                : null,
+            actions: [
               AbraBarButton.export(
                 key: const Key('exportCsv'),
                 onPressed: _exportCsv,
@@ -1273,6 +1257,17 @@ class _PayoutCfgAdminManageScreenState
                 onChanged: (v) => setState(() => _opView = v),
               ),
             ],
+            chips: AbraFilterChips(
+              chips: [
+                if (_search.text.trim().isNotEmpty)
+                  AbraFilterChipData('Search', _search.text.trim()),
+                if (_modeFilter != 'ALL')
+                  AbraFilterChipData(
+                    'Mode',
+                    _modeFilter == 'AUTO_SPLIT' ? 'Automatic' : 'Manual',
+                  ),
+              ],
+            ),
           ),
           const SizedBox(height: 12),
           if (ops.isEmpty)

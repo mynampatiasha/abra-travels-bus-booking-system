@@ -7,7 +7,7 @@ import { CurrentActor } from '../../common/decorators/current-actor.decorator';
 import { clientRequestInfo } from '../../common/http/client-request-info';
 import { type PaginatedResult } from '../../common/interceptors/response-envelope.interceptor';
 import { ZodApiBody } from '../../common/openapi/zod-api-body';
-import { objectIdString, pagingShape } from '../../common/pipes/list-query';
+import { dateRangeShape, objectIdString, pagingShape } from '../../common/pipes/list-query';
 import { createZodDto } from '../../common/pipes/zod-dto.factory';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
 import { BookingsModule } from '../bookings/bookings.module';
@@ -20,6 +20,7 @@ import { InventoryModule } from '../inventory/inventory.module';
 import { PaymentsModule } from '../payments/payments.module';
 import { RequirePermission } from '../rbac/decorators/require-permission.decorator';
 import { RbacModule } from '../rbac/rbac.module';
+import { dashboardCardShape } from '../reports/dashboard_scope';
 import { TicketsModule } from '../tickets/tickets.module';
 import { MyTripsCustomerController } from './my_trips_customer';
 import { MyTripsCustomerService } from './my_trips_customer.service';
@@ -54,6 +55,10 @@ export class RefundListQueryDto extends createZodDto(
     search: z.string().trim().max(100).optional(),
     status: z.enum(REFUND_STATUSES).optional(),
     bearer: z.enum(REFUND_BEARERS).optional(),
+    /** Read with dashboardCard only: the refunds the dashboard card counted. */
+    operatorId: objectIdString.optional(),
+    ...dashboardCardShape,
+    ...dateRangeShape,
     ...pagingShape,
   }),
 ) {}
@@ -143,8 +148,8 @@ export class RefundsAdminController {
     summary: 'The number cards',
     description: 'Requires refunds.read. Waiting for approval, processing, completed, failed.',
   })
-  summary(): Promise<RefundSummary> {
-    return this.refunds.summary();
+  summary(@Query() query: RefundListQueryDto): Promise<RefundSummary> {
+    return this.refunds.summary(query);
   }
 
   // Requires refunds.manage. Audit refund.approved (each). Event refund.updated per refund.

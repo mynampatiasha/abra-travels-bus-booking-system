@@ -3,6 +3,7 @@ import { ApiException } from '../../../common/errors/api-exception';
 import { type AuthenticatedUserActor } from '../../../common/request-context/request-actor';
 import { SessionsService } from '../../sessions/services/sessions.service';
 import { UsersService } from '../../users/services/users.service';
+import { accountTypesOf, type SignInApp, updateAppToChooseAccount } from '../sign-in-app';
 import { LoginThrottleService } from './login-throttle.service';
 import { OtpService } from './otp.service';
 import { PasswordHasher } from './password-hasher.service';
@@ -61,12 +62,23 @@ export class PasswordManagementService {
   }
 
   /** Forgotten password: a PASSWORD_RESET code proves control of the account's phone. */
-  async resetWithOtp(input: { phone: string; code: string; newPassword: string }): Promise<void> {
+  async resetWithOtp(input: {
+    phone: string;
+    code: string;
+    newPassword: string;
+    app?: SignInApp | undefined;
+  }): Promise<void> {
     await this.otp.verify(input.phone, 'PASSWORD_RESET', input.code);
 
-    // A reset code is only ever sent to an existing active account (OtpLoginService.requestCode)
-    const user = await this.users.findByPhone(input.phone);
-    if (!user || user.status !== 'ACTIVE') {
+    // A reset code is only ever sent to an existing active account (OtpLoginService.requestCode).
+    // Only the account of the app's kind is changed: a driver app reset never touches the
+    // customer account of the same phone.
+    const accounts = (
+      await this.users.findAccountsByPhone(input.phone, accountTypesOf(input.app))
+    ).filter((account) => account.status === 'ACTIVE');
+    if (accounts.length > 1) throw updateAppToChooseAccount();
+    const [user] = accounts;
+    if (!user) {
       throw new ApiException(
         'OTP_INVALID',
         'The verification code is incorrect or has expired. Please request a new code.',

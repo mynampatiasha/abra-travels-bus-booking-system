@@ -25,18 +25,22 @@ void main() {
     );
     expect(find.text('Add'), findsOneWidget);
 
-    // Verify filter bar
-    expect(find.text('Operator'), findsOneWidget);
+    // Verify filter bar & KPI cards
+    expect(find.text('Operator'), findsWidgets);
     expect(find.text('Status'), findsWidgets);
     expect(find.text('Export Excel'), findsOneWidget);
+    expect(find.text('On sale'), findsOneWidget);
+    expect(find.text('Drafts'), findsOneWidget);
+    expect(find.text('Running now'), findsOneWidget);
+    expect(find.text('Without a captain'), findsOneWidget);
 
     // Verify table headers
     expect(find.text('Trip'), findsOneWidget);
     expect(find.text('Route'), findsWidgets);
-    expect(find.text('Bus'), findsOneWidget);
-    expect(find.text('Departs'), findsOneWidget);
-    expect(find.text('Seats'), findsOneWidget);
-    expect(find.text('From'), findsOneWidget);
+    expect(find.text('Bus'), findsWidgets);
+    expect(find.text('Departs'), findsWidgets);
+    expect(find.text('Booked'), findsOneWidget);
+    expect(find.text('Fare'), findsOneWidget);
 
     // Verify seeded trips are visible
     expect(find.text('Draft'), findsWidgets);
@@ -51,6 +55,7 @@ void main() {
     final backend = seeded(Persona.superAdmin);
     final trip = backend.of('trips').first;
     trip['code'] = 'TRP-2001';
+    trip['departureAt'] = DateTime.now().add(const Duration(days: 2)).toIso8601String();
     final app = TestAdmin.signedIn(backend);
     await app.pump(tester);
     await open(tester, AdminRoutes.trips);

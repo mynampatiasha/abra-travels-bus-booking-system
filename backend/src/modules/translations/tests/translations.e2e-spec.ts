@@ -166,8 +166,8 @@ describe('Translations e2e', () => {
         namespace: 'driver',
         language: 'te',
         key: 'driverProfile',
-        english: 'Driver Profile',
-        bundled: 'డ్రైవర్ ప్రొఫైల్',
+        english: 'Captain Profile',
+        bundled: 'కెప్టెన్ ప్రొఫైల్',
         override: 'డ్రైవర్ వివరాలు',
         text: 'డ్రైవర్ వివరాలు',
         missing: false,
@@ -295,7 +295,7 @@ describe('Translations e2e', () => {
       expect(missingKn.every((row) => row.missing && row.text === null && row.bundled === null)).toBe(true);
 
       const search = dataOf<TranslationRow[]>(
-        await send(superAdmin, 'get', '?language=te&namespace=driver&search=driver%20profile').expect(200),
+        await send(superAdmin, 'get', '?language=te&namespace=driver&search=captain%20profile').expect(200),
       );
       expect(search.map((row) => row.key)).toEqual(['driverProfile']);
       expect(search[0]).toMatchObject({ override: 'డ్రైవర్ వివరాలు', updatedByName: expect.any(String) });
@@ -432,7 +432,7 @@ describe('Translations e2e', () => {
       );
       // The Telugu override saved earlier wins over the bundled Telugu
       expect(text).toContain(
-        `"driverProfile","","Driver Profile","${driver('hi').driverProfile}","డ్రైవర్ వివరాలు","${driver('kn').driverProfile}"`,
+        `"driverProfile","","Captain Profile","${driver('hi').driverProfile}","డ్రైవర్ వివరాలు","${driver('kn').driverProfile}"`,
       );
       expect(await auditOf('translation.exported')).toHaveLength(1);
 

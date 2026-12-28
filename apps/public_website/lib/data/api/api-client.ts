@@ -18,6 +18,8 @@ import {
   GuideView,
   RouteFaqView,
   RouteStopView,
+  PublicRatingState,
+  PublicRatingInput,
 } from '../../types';
 import type { AbraPublicApi } from '../../abra-public-api-client';
 
@@ -94,7 +96,8 @@ export class ApiClient implements AbraPublicApi {
   }
 
   async cities(): Promise<CityView[]> {
-    const data = await this.fetchApi<CityView[]>('/cities?limit=50');
+    // Every active city, so a new route can be searched at once. A server without `all` gives the popular ones.
+    const data = (await this.fetchApi<CityView[]>('/cities?all=true&limit=50')) ?? (await this.fetchApi<CityView[]>('/cities?limit=50'));
     return Array.isArray(data) ? data : [];
   }
 
@@ -251,6 +254,57 @@ export class ApiClient implements AbraPublicApi {
 
   async sharedJourney(token: string): Promise<SharedJourneyView | null> {
     return this.fetchApi<SharedJourneyView>(`/public/share/${encodeURIComponent(token)}`, 10);
+  }
+
+  /** Tells the traveller's app that the family opened the link. */
+  async sharedJourneyOpened(token: string): Promise<void> {
+    await this.postApi(`/public/share/${encodeURIComponent(token)}/opened`, {});
+  }
+
+  async publicRating(token: string): Promise<PublicRatingState | null> {
+    return this.fetchApi<PublicRatingState>(`/public/rate/${encodeURIComponent(token)}`, 0);
+  }
+
+  private async sendRating(
+    method: 'POST' | 'PATCH',
+    token: string,
+    body: PublicRatingInput,
+  ): Promise<{ ok: boolean; data: PublicRatingState | null; message: string; networkError?: boolean }> {
+    try {
+      const res = await fetch(this.url(`/public/rate/${encodeURIComponent(token)}`), {
+        method,
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(body),
+        cache: 'no-store',
+      });
+      const json = (await res.json().catch(() => null)) as
+        | { data?: PublicRatingState; error?: { message?: string; details?: { issues?: Array<{ message?: string }> } } }
+        | null;
+      if (!res.ok) {
+        const issue = json?.error?.details?.issues?.[0]?.message;
+        return {
+          ok: false,
+          data: null,
+          message: issue || json?.error?.message || 'Something went wrong. Please try again.',
+        };
+      }
+      return { ok: true, data: (json?.data ?? null) as PublicRatingState | null, message: '' };
+    } catch {
+      return {
+        ok: false,
+        data: null,
+        networkError: true,
+        message: 'We could not reach Abra Travels. Check your connection and try again.',
+      };
+    }
+  }
+
+  async submitPublicRating(token: string, data: PublicRatingInput) {
+    return this.sendRating('POST', token, data);
+  }
+
+  async updatePublicRating(token: string, data: PublicRatingInput) {
+    return this.sendRating('PATCH', token, data);
   }
 
   async guides(): Promise<GuideView[]> {

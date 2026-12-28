@@ -19,6 +19,7 @@ abstract final class AdminRouteGuard {
     String? tab,
     bool welcomeFirst = true,
     bool choosePending = false,
+    bool hasFleetTicket = false,
   }) {
     if (path == AdminRoutes.staffInvitation) return null;
     // The page asked for, with its tab when it is one record's page (the
@@ -26,6 +27,13 @@ abstract final class AdminRouteGuard {
     final here = tab != null && _isRecord(path) ? '$path?tab=$tab' : path;
     switch (access.level) {
       case AccessLevel.signedOut:
+        // A Fleet-only person has no Abra Travels session: they may only
+        // view the entity selector, never any Abra Travels admin page.
+        if (hasFleetTicket) {
+          return path == AdminRoutes.chooseSystem
+              ? null
+              : AdminRoutes.chooseSystem;
+        }
         // The welcome page comes first ([welcomeFirst]: someone who opened
         // the app signed out); its buttons lead to sign-in. Both
         // keep the section the user was heading to.
@@ -42,6 +50,7 @@ abstract final class AdminRouteGuard {
             : _remembering(AdminRoutes.splash, _sectionOf(here) ?? from);
       case AccessLevel.notStaff:
       case AccessLevel.mfaSetupRequired:
+      case AccessLevel.passwordChangeRequired:
       case AccessLevel.failed:
         // One explanatory screen; no management screen is reachable.
         return path == AdminRoutes.home ? null : AdminRoutes.home;
@@ -55,7 +64,8 @@ abstract final class AdminRouteGuard {
                 path == AdminRoutes.signIn ||
                 path == AdminRoutes.welcome ||
                 path == AdminRoutes.home)) {
-          return AdminRoutes.chooseSystem;
+          // The page asked for (a "View Details" link) waits for the choice.
+          return _remembering(AdminRoutes.chooseSystem, from);
         }
         if (path == AdminRoutes.splash ||
             path == AdminRoutes.signIn ||
@@ -76,7 +86,9 @@ abstract final class AdminRouteGuard {
   /// path) is never remembered.
   static String? _sectionOf(String? path) {
     if (path == null) return null;
-    if (AdminRoutes.sections.contains(path)) return path;
+    if (AdminRoutes.sections.contains(path) || AdminRoutes.isCommon(path)) {
+      return path;
+    }
     return _record.hasMatch(path) &&
             AdminRoutes.sections.contains(
               AdminRoutes.sectionOf(path.split('?').first),
@@ -85,8 +97,10 @@ abstract final class AdminRouteGuard {
         : null;
   }
 
+  /// A record is named by its id, or an SOS by its alert number
+  /// (`/sos/<alert number>`, the link in the WhatsApp message).
   static final RegExp _record = RegExp(
-    r'^/[a-z-]+/[a-f0-9]{24}(\?tab=[a-z]+)?$',
+    r'^/([a-z-]+/[a-f0-9]{24}|sos/SOS-[0-9]{4}-[0-9]+)(\?tab=[a-z]+)?$',
   );
 
   static bool _isRecord(String path) => _record.hasMatch(path);
@@ -111,6 +125,10 @@ abstract final class AdminRouteGuard {
 
   /// Whether the user may open [path]. Unknown paths are not allowed.
   static bool canOpen(AccessState access, String path) {
+    // The page itself shows "no access" when Corporate Travels gives none.
+    if (AdminRoutes.isCommon(path)) {
+      return access.user?.userType == UserType.staff;
+    }
     final section = AdminRoutes.sectionOf(path);
     if ((section == AdminRoutes.kycConfiguration ||
             section == AdminRoutes.customers) &&

@@ -142,12 +142,43 @@ export interface ParsedLayout {
   berthCount: number;
 }
 
-export function defaultSeatMap(layoutType: string, seatCapacity = 40): string[] {
-  const isSleeper = /sleeper/i.test(layoutType);
-  const rowPattern = isSleeper ? 'SS_S' : 'SS_SS';
-  const seatsPerRow = isSleeper ? 3 : 4;
-  const rowCount = Math.max(1, Math.ceil(seatCapacity / seatsPerRow));
-  return Array.from({ length: rowCount }, () => rowPattern);
+export interface DefaultSeatMap {
+  decks: number;
+  map: string[];
+  upperDeckMap?: string[];
+}
+
+/**
+ * The seat map a new bus starts with: seats on one deck, or for a sleeper bus berths on a lower and
+ * an upper deck. A sleeper map has exactly `seatCapacity` berths; the last places stay empty.
+ */
+export function defaultSeatMap(layoutType: string, seatCapacity = 40): DefaultSeatMap {
+  if (/seater \+ sleeper/i.test(layoutType)) {
+    // Seats (2+2) below and berths (2+1) above, with exactly the capacity
+    const rows = Math.max(1, Math.ceil(seatCapacity / 7));
+    const upper = Math.min(rows * 3, seatCapacity - 1);
+    const fill = (count: number, row: string): string[] => {
+      let left = count;
+      return Array.from({ length: rows }, () => row.replace(/[SB]/g, (seat) => (left-- > 0 ? seat : '.')));
+    };
+    return upper > 0
+      ? { decks: 2, map: fill(seatCapacity - upper, 'SS_SS'), upperDeckMap: fill(upper, 'BB_B') }
+      : { decks: 1, map: fill(seatCapacity, 'SS_SS') };
+  }
+  if (!/sleeper/i.test(layoutType)) {
+    const rowCount = Math.max(1, Math.ceil(seatCapacity / 4));
+    return { decks: 1, map: Array.from({ length: rowCount }, () => 'SS_SS') };
+  }
+  const deckOf = (berths: number, rows: number): string[] => {
+    let left = berths;
+    return Array.from({ length: rows }, () => 'BB_B'.replace(/B/g, () => (left-- > 0 ? 'B' : '.')));
+  };
+  const rows = Math.max(1, Math.ceil(seatCapacity / 6));
+  const lower = Math.min(seatCapacity, rows * 3);
+  const upper = seatCapacity - lower;
+  return upper > 0
+    ? { decks: 2, map: deckOf(lower, rows), upperDeckMap: deckOf(upper, rows) }
+    : { decks: 1, map: deckOf(lower, rows) };
 }
 
 export function parseSeatMapToSeats(
@@ -325,8 +356,8 @@ export class BusesClientManageService {
             );
 
             // Generate initial default layout
-            const map = defaultSeatMap(seatLayoutType, seatCapacity);
-            const parsed = parseSeatMapToSeats(map);
+            const drawn = defaultSeatMap(seatLayoutType, seatCapacity);
+            const parsed = parseSeatMapToSeats(drawn.map, drawn.upperDeckMap);
             const layoutModel = this.connection.model<SeatLayout>(SEAT_LAYOUT_MODEL);
             const createdLayouts: Array<{ _id: Types.ObjectId }> = await layoutModel.create(
               [
@@ -336,8 +367,7 @@ export class BusesClientManageService {
                   version: 1,
                   name: seatLayoutType,
                   layoutType: seatLayoutType,
-                  decks: 1,
-                  map,
+                  ...drawn,
                   seats: parsed.seats,
                   totalSeats: parsed.totalSeats,
                   ladiesSeatsCount: parsed.ladiesSeatsCount,
@@ -522,15 +552,14 @@ export class BusesClientManageService {
 
     if (!layout) {
       const defaultMap = defaultSeatMap(bus.seatLayoutType ?? '2+2 Seater', bus.seatCapacity ?? 40);
-      const parsed = parseSeatMapToSeats(defaultMap);
+      const parsed = parseSeatMapToSeats(defaultMap.map, defaultMap.upperDeckMap);
       return {
         id: 'preview',
         busId,
         version: 1,
         name: bus.seatLayoutType ?? '2+2 Seater',
         layoutType: bus.seatLayoutType ?? '2+2 Seater',
-        decks: 1,
-        map: defaultMap,
+        ...defaultMap,
         seats: parsed.seats,
         totalSeats: parsed.totalSeats,
         ladiesSeatsCount: parsed.ladiesSeatsCount,

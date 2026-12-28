@@ -110,6 +110,7 @@ class _AddStaffDialogState extends ConsumerState<AddStaffDialog> {
       : (widget.roles.isNotEmpty ? widget.roles.first.key : 'SUPPORT');
   bool _askToChangePassword = true;
   bool _submitting = false;
+  bool _showErrors = false;
   String? _error;
 
   /// Set once the account is made: the dialog then shows the summary.
@@ -159,7 +160,11 @@ class _AddStaffDialogState extends ConsumerState<AddStaffDialog> {
   Future<void> _create() async {
     if (_submitting) return;
     setState(() => _error = null);
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      // From now on each message goes away as soon as its box is right.
+      setState(() => _showErrors = true);
+      return;
+    }
     setState(() => _submitting = true);
     final password = _password.text;
     try {
@@ -207,6 +212,9 @@ class _AddStaffDialogState extends ConsumerState<AddStaffDialog> {
         width: 460,
         child: Form(
           key: _formKey,
+          autovalidateMode: _showErrors
+              ? AutovalidateMode.always
+              : AutovalidateMode.disabled,
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,

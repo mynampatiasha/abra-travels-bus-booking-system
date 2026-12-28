@@ -23,6 +23,7 @@ import {
   refundedByBooking,
   seatSplit,
 } from '../reports/booking_buckets';
+import { dashboardBookings, type DashboardScope } from '../reports/dashboard_scope';
 
 /*
  * The admin Bookings page: every booking with who, where, when and how much, one booking in
@@ -114,7 +115,7 @@ export interface AdminBookingDetail extends AdminBookingRow {
   refunds: Array<{ refundNo: string; seatIds: string[]; amountPaise: number; status: string; rejected: boolean; createdAt: string }>;
 }
 
-export interface BookingListFilters {
+export interface BookingListFilters extends DashboardScope {
   search?: string | undefined;
   status?: string | undefined;
   operatorId?: string | undefined;
@@ -234,9 +235,15 @@ export class BookingsAdminService {
    * Each paid booking is in one group (upcoming, completed, part cancelled, cancelled), so they add
    * up to the total; the money is what customers paid less what went (or is going) back.
    */
-  async summaryForOperator(actor: AuthenticatedUserActor): Promise<OperatorBookingSummary> {
+  async summaryForOperator(
+    actor: AuthenticatedUserActor,
+    scope: DashboardScope = {},
+  ): Promise<OperatorBookingSummary> {
     const operatorId = this.operatorOf(actor);
-    const t = await bucketTotals(this.connection, { operatorId });
+    const t = await bucketTotals(
+      this.connection,
+      scope.dashboardCard ? await dashboardBookings(this.connection, scope, operatorId) : { operatorId },
+    );
     const cancelled = t.counts.CANCELLED + t.counts.REFUND_PENDING + t.counts.REFUNDED;
     return {
       total: t.total,
@@ -264,6 +271,10 @@ export class BookingsAdminService {
   async rows(filters: BookingListFilters, onlyOperator?: Types.ObjectId): Promise<PaginatedResult<AdminBookingRow>> {
     const where: Record<string, unknown> = {};
     if (onlyOperator) where.operatorId = onlyOperator;
+    // Opened from a dashboard card: exactly the bookings that card counted
+    if (filters.dashboardCard) {
+      where.$and = [await dashboardBookings(this.connection, filters, onlyOperator)];
+    }
     if (filters.status) {
       // The filter picks what the list shows (Upcoming, Completed, Part cancelled...), not the stored word
       const overIds =
@@ -285,7 +296,7 @@ export class BookingsAdminService {
       if (!where.$and) where.$and = [];
       (where.$and as unknown[]).push(condition);
     }
-    if (filters.from || filters.to) {
+    if (!filters.dashboardCard && (filters.from || filters.to)) {
       where.createdAt = {
         ...(filters.from ? { $gte: new Date(`${filters.from}T00:00:00.000Z`) } : {}),
         ...(filters.to ? { $lt: new Date(new Date(`${filters.to}T00:00:00.000Z`).getTime() + 86_400_000) } : {}),

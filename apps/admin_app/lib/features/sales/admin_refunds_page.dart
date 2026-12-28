@@ -17,6 +17,7 @@ import '../../app/providers.dart';
 import '../../core/async_value_view.dart';
 import '../../core/browser_files.dart';
 import '../../core/failure_text.dart';
+import '../dashboard/dashboard_scope.dart';
 import 'sales_api.dart';
 import 'sales_widgets.dart';
 
@@ -119,6 +120,13 @@ class RefundRow {
 
   /// The word on the status chip: a rejected refund says so.
   String get statusWord => rejected ? 'REJECTED' : status;
+
+  /// Why the refund is not sent yet or failed; null when nothing is wrong.
+  String? get stuckReason {
+    final reason = lastError?.trim() ?? '';
+    if (rejected || reason.isEmpty) return null;
+    return status == 'PROCESSING' || status == 'FAILED' ? reason : null;
+  }
 }
 
 @immutable
@@ -141,18 +149,22 @@ class RefundSummary {
 /// The filters of the list and the page.
 @immutable
 class RefundQuery {
-  const RefundQuery({this.search = '', this.status = '', this.bearer = '', this.page = 1});
+  const RefundQuery({this.search = '', this.status = '', this.bearer = '', this.scope, this.page = 1});
 
   static const pageSize = 20;
   final String search;
   final String status;
   final String bearer;
+
+  /// The dashboard's filters, when "Refunds pending" opened the page.
+  final DashboardScope? scope;
   final int page;
 
   RefundQuery copyWith({String? search, String? status, String? bearer, int? page}) => RefundQuery(
     search: search ?? this.search,
     status: status ?? this.status,
     bearer: bearer ?? this.bearer,
+    scope: scope,
     page: page ?? this.page,
   );
 
@@ -160,14 +172,15 @@ class RefundQuery {
     if (search.trim().isNotEmpty) 'search': search.trim(),
     if (status.isNotEmpty) 'status': status,
     if (bearer.isNotEmpty) 'bearer': bearer,
+    ...?scope?.listFilters,
   };
 
   @override
   bool operator ==(Object other) =>
-      other is RefundQuery && other.search == search && other.status == status && other.bearer == bearer && other.page == page;
+      other is RefundQuery && other.search == search && other.status == status && other.bearer == bearer && other.scope == scope && other.page == page;
 
   @override
-  int get hashCode => Object.hash(search, status, bearer, page);
+  int get hashCode => Object.hash(search, status, bearer, scope, page);
 }
 
 // ===== 2. API =====
@@ -187,7 +200,10 @@ class RefundsApi {
     return SalesPage<RefundRow>(items: response.decodeList(RefundRow.fromJson), page: info.page, pageSize: info.pageSize, total: info.total);
   }
 
-  Future<RefundSummary> summary() async => (await _client.get('admin/refunds/summary')).decodeObject(RefundSummary.fromJson);
+  Future<RefundSummary> summary([DashboardScope? scope]) async => (await _client.get(
+    'admin/refunds/summary',
+    query: scope?.listFilters ?? const <String, String>{},
+  )).decodeObject(RefundSummary.fromJson);
 
   Future<JsonMap> detail(String id) async => (await _client.get('admin/refunds/${Uri.encodeComponent(id)}')).decodeObject((json) => json);
 
@@ -223,7 +239,9 @@ final adminRefundsProvider = FutureProvider.autoDispose.family<SalesPage<RefundR
   (ref, query) => ref.watch(refundsApiProvider).list(query),
 );
 
-final adminRefundSummaryProvider = FutureProvider.autoDispose<RefundSummary>((ref) => ref.watch(refundsApiProvider).summary());
+final adminRefundSummaryProvider = FutureProvider.autoDispose.family<RefundSummary, DashboardScope?>(
+  (ref, scope) => ref.watch(refundsApiProvider).summary(scope),
+);
 
 /// Picks a proof file (name and bytes). Tests replace it.
 Future<(String, Uint8List)?> Function() pickRefundProof = () async {
@@ -242,10 +260,14 @@ Future<(String, Uint8List)?> Function() pickRefundProof = () async {
 class AdminRefundsPage extends ConsumerStatefulWidget {
   const AdminRefundsPage({
     this.initialOpenId,
+    this.scope,
     super.key,
   });
 
   final String? initialOpenId;
+
+  /// The dashboard's filters, when "Refunds pending" opened the page.
+  final DashboardScope? scope;
 
   @override
   ConsumerState<AdminRefundsPage> createState() => _AdminRefundsPageState();
@@ -253,7 +275,7 @@ class AdminRefundsPage extends ConsumerStatefulWidget {
 
 class _AdminRefundsPageState extends ConsumerState<AdminRefundsPage> {
   final _search = TextEditingController();
-  RefundQuery _query = const RefundQuery();
+  late RefundQuery _query = RefundQuery(scope: widget.scope);
   final Set<String> _selected = <String>{};
   // The viewer's Table/List choice; null until they pick one (then the width decides)
   AbraView? _shown;
@@ -364,7 +386,7 @@ class _AdminRefundsPageState extends ConsumerState<AdminRefundsPage> {
     final canManage = access.can(PermissionKeys.refundsManage);
     final canExport = access.can(PermissionKeys.refundsExport);
     final page = ref.watch(adminRefundsProvider(_query));
-    final summary = ref.watch(adminRefundSummaryProvider).value;
+    final summary = ref.watch(adminRefundSummaryProvider(_query.scope)).value;
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: SingleChildScrollView(
@@ -419,6 +441,7 @@ class _AdminRefundsPageState extends ConsumerState<AdminRefundsPage> {
               ],
               chips: AbraFilterChips(
                 chips: <AbraFilterChipData>[
+                  ...?_query.scope?.chips(),
                   if (_query.search.trim().isNotEmpty)
                     AbraFilterChipData('Search', _query.search.trim()),
                   if (_query.status.isNotEmpty)
@@ -546,7 +569,7 @@ class _AdminRefundsPageState extends ConsumerState<AdminRefundsPage> {
                                             : null,
                                       )),
                                     DataCell(_TwoLines(row.refundNo, row.pnr, bold: true)),
-                                    DataCell(StatusWord(row.statusWord)),
+                                    DataCell(_StatusCell(row)),
                                     DataCell(Row(mainAxisSize: MainAxisSize.min, children: _actions(row, canManage))),
                                     DataCell(_TwoLines(row.customerName, row.customerPhone)),
                                     DataCell(_TwoLines(money(row.amountPaise), '${row.refundPercent}%')),
@@ -581,7 +604,7 @@ class _AdminRefundsPageState extends ConsumerState<AdminRefundsPage> {
     TextButton(onPressed: () => _view(row), child: const Text('View')),
     if (canManage && row.status == 'INITIATED') ...<Widget>[
       TextButton.icon(
-        onPressed: _busy ? null : () => _run(() => ref.read(refundsApiProvider).approve(row.id), 'Refund sent to the gateway'),
+        onPressed: _busy ? null : () => _run(() => ref.read(refundsApiProvider).approve(row.id), 'Refund approved. It will be sent to the bank shortly.'),
         icon: const Icon(Icons.check, size: 16, color: AbraColors.teal),
         label: const Text('Approve'),
       ),
@@ -605,6 +628,39 @@ class _AdminRefundsPageState extends ConsumerState<AdminRefundsPage> {
 }
 
 // ===== 4. WIDGETS =====
+
+/// The status, and under it why a refund is stuck (the full text on hover).
+class _StatusCell extends StatelessWidget {
+  const _StatusCell(this.row);
+
+  final RefundRow row;
+
+  @override
+  Widget build(BuildContext context) {
+    final reason = row.stuckReason;
+    if (reason == null) return StatusWord(row.statusWord);
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        StatusWord(row.statusWord),
+        Tooltip(
+          message: reason,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 200),
+            child: Text(
+              'Not sent: $reason',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: AbraColors.orangeDark),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
 
 class _TwoLines extends StatelessWidget {
   const _TwoLines(this.top, this.bottom, {this.bold = false});
@@ -640,7 +696,7 @@ class _RefundCard extends StatelessWidget {
           Row(
             children: <Widget>[
               Expanded(child: Text('${row.refundNo} · ${row.pnr}', style: const TextStyle(fontWeight: FontWeight.w700))),
-              StatusWord(row.statusWord),
+              _StatusCell(row),
             ],
           ),
           const SizedBox(height: 4),

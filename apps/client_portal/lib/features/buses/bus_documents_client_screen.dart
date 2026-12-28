@@ -10,6 +10,7 @@ import 'package:shared_network/shared_network.dart';
 import 'package:shared_theme/shared_theme.dart';
 import 'package:shared_ui/shared_ui.dart';
 import '../../app/providers.dart';
+import '../../shell/portal_sidebar_badges.dart' show portalSidebarBadgesProvider;
 import '../../core/async_value_view.dart';
 import '../../core/browser_files.dart';
 
@@ -243,7 +244,10 @@ class _BusDocumentsDialogState extends ConsumerState<BusDocumentsDialog> {
 
   String get _base => 'client/buses/${widget.busId}/documents';
 
-  void _reload() => ref.invalidate(busDocumentsProvider(widget.busId));
+  void _reload() {
+    ref.invalidate(busDocumentsProvider(widget.busId));
+    ref.invalidate(portalSidebarBadgesProvider);
+  }
 
   void _toast(String text, {required AbraToastKind kind}) {
     if (mounted) AbraToast.show(context, kind, text);

@@ -80,6 +80,18 @@ export class BusesAdminManageService {
       filter.insuranceExpiryDate = { $lt: new Date() };
     }
 
+    if (query.papersExpiring) {
+      // The dashboard's "Bus documents expiring in 14 days"
+      const now = new Date();
+      filter._id = {
+        $in: await this.connection.collection('bus_documents').distinct('busId', {
+          validTill: { $gte: now, $lt: new Date(now.getTime() + 14 * 86_400_000) },
+          isDeleted: { $ne: true },
+          ...(query.operatorId ? { operatorId: new Types.ObjectId(query.operatorId) } : {}),
+        }),
+      };
+    }
+
     const [items, total] = await Promise.all([
       this.buses.findMany(filter, {
         sort: { createdAt: -1, _id: -1 },
@@ -143,8 +155,8 @@ export class BusesAdminManageService {
             );
 
             // Generate layout version 1 automatically
-            const map = defaultSeatMap(seatLayoutType, seatCapacity);
-            const parsed = parseSeatMapToSeats(map);
+            const drawn = defaultSeatMap(seatLayoutType, seatCapacity);
+            const parsed = parseSeatMapToSeats(drawn.map, drawn.upperDeckMap);
             const layoutModel = this.connection.model<SeatLayout>(SEAT_LAYOUT_MODEL);
             const createdLayouts: Array<{ _id: Types.ObjectId }> = await layoutModel.create(
               [
@@ -154,8 +166,7 @@ export class BusesAdminManageService {
                   version: 1,
                   name: seatLayoutType,
                   layoutType: seatLayoutType,
-                  decks: 1,
-                  map,
+                  ...drawn,
                   seats: parsed.seats,
                   totalSeats: parsed.totalSeats,
                   ladiesSeatsCount: parsed.ladiesSeatsCount,

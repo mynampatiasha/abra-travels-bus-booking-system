@@ -52,7 +52,7 @@ abstract final class BookingValidation {
         age: !isValidAge(entry.age),
         gender: gender == null,
         ladiesOnlyViolation:
-            seat.status == SeatStatus.ladiesOnly &&
+            seat.isForWomenOnly &&
             gender != null &&
             gender != Gender.female,
       );

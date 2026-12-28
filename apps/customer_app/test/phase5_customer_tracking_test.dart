@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:customer_app/features/tracking/controllers/safety_controllers.dart';
 import 'package:customer_app/features/tracking/controllers/tracking_controller.dart';
 import 'package:customer_app/features/tracking/widgets/tracking_map.dart';
 import 'package:customer_app/routing/customer_router.dart';
@@ -129,6 +130,42 @@ void main() {
     expect(find.text('Trip sharing'), findsWidgets);
     expect(find.text('Stop sharing'), findsOneWidget);
     expect(find.textContaining('abratravels.com/share/SHARE-ABC-123'), findsWidgets);
+  });
+
+  testWidgets('TripSharingScreen shows by itself that family opened the link', (WidgetTester tester) async {
+    String? openedAt;
+    final app = TestApp(handler: (req) async {
+      final path = req.path.replaceFirst(RegExp(r'^/'), '');
+      if (path == 'customer/trip-shares') {
+        return FakeResponse.ok(<Object?>[
+          <String, Object?>{
+            'bookingId': '6b18dc108dc9732c71226fd3',
+            'token': 'SHARE-ABC-123',
+            'shareUrl': 'abratravels.com/share/SHARE-ABC-123',
+            'sharedWithName': 'Meera Rao',
+            'isRevoked': false,
+            'expiresAt': '2026-11-06T12:00:00.000Z',
+            'openedAt': ?openedAt,
+          },
+        ]);
+      }
+      if (path == 'customer/emergency-contacts') return FakeResponse.ok(<Object?>[]);
+      return currentUserResponse;
+    });
+    await app.pump(tester, size: const Size(400, 2000));
+    await app.signIn(tester);
+    ProviderScope.containerOf(tester.element(find.byType(MaterialApp)))
+        .read(customerRouterProvider)
+        .go('/my-trips/6b18dc108dc9732c71226fd3/share');
+    await tester.pumpAndSettle();
+    expect(find.text('Not opened yet'), findsOneWidget);
+
+    // Ahead of the app's clock: never a negative number of minutes
+    openedAt = '2099-01-01T00:00:00.000Z';
+    await tester.pump(sharePollEvery);
+    await tester.pumpAndSettle();
+    expect(find.text('Not opened yet'), findsNothing);
+    expect(find.text('Viewed 0 min ago'), findsOneWidget);
   });
 
   testWidgets('TripSharingScreen opens by PNR too (the PNR is looked up, the share matched by booking id)', (WidgetTester tester) async {

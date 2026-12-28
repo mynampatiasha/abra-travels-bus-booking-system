@@ -7,6 +7,7 @@ import 'package:shared_network/shared_network.dart';
 
 import '../../app/providers.dart';
 import '../../core/async_value_view.dart';
+import 'dashboard_scope.dart';
 
 /// Dashboard, reports and popular routes (master plan D.1, D.32, D.28): models and calls.
 /// Every number comes from the backend; nothing is computed or invented on the device.
@@ -136,6 +137,40 @@ class DayPoint {
   final int netPaise;
 }
 
+class DashboardFilterOptions {
+  const DashboardFilterOptions({
+    this.operators = const <({String id, String name})>[],
+    this.routes = const <({String id, String name})>[],
+    this.busTypes = const <({String key, String name})>[],
+  });
+
+  factory DashboardFilterOptions.fromJson(JsonMap json) {
+    List<JsonMap> list(String key) => <JsonMap>[
+      for (final item
+          in json[key] is List ? json[key]! as List : const <Object?>[])
+        if (item is Map) asJsonMap(item),
+    ];
+    return DashboardFilterOptions(
+      operators: list('operators')
+          .map((o) => (id: _str(o['id']), name: _str(o['name'])))
+          .where((o) => o.id.isNotEmpty && o.name.isNotEmpty)
+          .toList(),
+      routes: list('routes')
+          .map((r) => (id: _str(r['id']), name: _str(r['name'])))
+          .where((r) => r.id.isNotEmpty && r.name.isNotEmpty)
+          .toList(),
+      busTypes: list('busTypes')
+          .map((b) => (key: _str(b['key']), name: _str(b['name'])))
+          .where((b) => b.key.isNotEmpty && b.name.isNotEmpty)
+          .toList(),
+    );
+  }
+
+  final List<({String id, String name})> operators;
+  final List<({String id, String name})> routes;
+  final List<({String key, String name})> busTypes;
+}
+
 class DashboardData {
   const DashboardData({
     required this.cards,
@@ -145,6 +180,11 @@ class DashboardData {
     required this.topRoutes,
     required this.topOperators,
     required this.activity,
+    this.fromDay = '',
+    this.toDay = '',
+    this.dayCount = 0,
+    this.granularity = 'day',
+    this.filterOptions = const DashboardFilterOptions(),
   });
 
   factory DashboardData.fromJson(JsonMap json) {
@@ -153,14 +193,24 @@ class DashboardData {
           in json[key] is List ? json[key]! as List : const <Object?>[])
         if (item is Map) asJsonMap(item),
     ];
+    final byDay = list('bookingsByDay').map(DayPoint.fromJson).toList();
     return DashboardData(
       cards: list('cards').map(NumberCard.fromJson).toList(),
       attention: list('attention').map(AttentionItem.fromJson).toList(),
-      byDay: list('bookingsByDay').map(DayPoint.fromJson).toList(),
+      byDay: byDay,
       status: list('bookingStatus'),
       topRoutes: list('topRoutes'),
       topOperators: list('topOperators'),
       activity: list('latestActivity'),
+      fromDay: _str(json['fromDay']),
+      toDay: _str(json['toDay']),
+      dayCount: _int(json['dayCount']) == 0 ? byDay.length : _int(json['dayCount']),
+      granularity: _str(json['granularity']) == 'month' ? 'month' : 'day',
+      filterOptions: json['filterOptions'] is Map
+          ? DashboardFilterOptions.fromJson(
+              asJsonMap(json['filterOptions']! as Map),
+            )
+          : const DashboardFilterOptions(),
     );
   }
 
@@ -171,6 +221,11 @@ class DashboardData {
   final List<JsonMap> topRoutes;
   final List<JsonMap> topOperators;
   final List<JsonMap> activity;
+  final String fromDay;
+  final String toDay;
+  final int dayCount;
+  final String granularity;
+  final DashboardFilterOptions filterOptions;
 }
 
 class ReportData {
@@ -179,6 +234,9 @@ class ReportData {
     required this.rows,
     required this.byDay,
     required this.totals,
+    this.fromDay = '',
+    this.toDay = '',
+    this.totalRows = 0,
   });
 
   factory ReportData.fromJson(JsonMap json) => ReportData(
@@ -196,12 +254,22 @@ class ReportData {
     totals: json['totals'] is Map
         ? asJsonMap(json['totals']! as Map)
         : const <String, Object?>{},
+    fromDay: _str(json['fromDay']),
+    toDay: _str(json['toDay']),
+    totalRows: _int(json['totalRows']),
   );
 
   final String type;
   final List<JsonMap> rows;
   final List<DayPoint> byDay;
   final JsonMap totals;
+
+  /// The India days the report covers.
+  final String fromDay;
+  final String toDay;
+
+  /// Every row the totals and the file hold; [rows] shows the first of them.
+  final int totalRows;
 }
 
 class PopularRouteItem {
@@ -246,22 +314,83 @@ class InsightsApi {
 
   final ApiClient _client;
 
-  Future<DashboardData> dashboard(String range) async {
+  Map<String, String> _dashboardQuery({
+    String? range,
+    String? from,
+    String? to,
+    String? operatorId,
+    String? routeId,
+    String? busType,
+  }) => <String, String>{
+    if (from != null && from.isNotEmpty && to != null && to.isNotEmpty) ...<String, String>{
+      'from': from,
+      'to': to,
+    } else if (range != null && range.isNotEmpty)
+      'range': range,
+    if (operatorId != null && operatorId.isNotEmpty) 'operatorId': operatorId,
+    if (routeId != null && routeId.isNotEmpty) 'routeId': routeId,
+    if (busType != null && busType.isNotEmpty) 'busType': busType,
+  };
+
+  Future<DashboardData> dashboard({
+    String? range,
+    String? from,
+    String? to,
+    String? operatorId,
+    String? routeId,
+    String? busType,
+  }) async {
     final res = await _client.get(
       'admin/dashboard',
-      query: <String, Object?>{'range': range},
+      query: _dashboardQuery(
+        range: range,
+        from: from,
+        to: to,
+        operatorId: operatorId,
+        routeId: routeId,
+        busType: busType,
+      ),
     );
     return res.decodeObject(DashboardData.fromJson);
   }
 
-  Future<Uint8List> dashboardCsv(String range) =>
-      _client.getBytes('admin/dashboard/export?range=$range');
+  Future<Uint8List> dashboardCsv({
+    String? range,
+    String? from,
+    String? to,
+    String? operatorId,
+    String? routeId,
+    String? busType,
+  }) {
+    final query = _dashboardQuery(
+      range: range,
+      from: from,
+      to: to,
+      operatorId: operatorId,
+      routeId: routeId,
+      busType: busType,
+    );
+    return _client.getBytes(
+      'admin/dashboard/export?${Uri(queryParameters: query).query}',
+    );
+  }
 
-  Future<ReportData> report(String type, String range, String search) async {
+  /// What every report call sends: the dashboard's days when [scope] has them, else [range].
+  Map<String, String> _reportQuery(String range, DashboardScope? scope) => <String, String>{
+    if (scope == null || scope.from.isEmpty) 'range': range,
+    ...?scope?.reportFilters,
+  };
+
+  Future<ReportData> report(
+    String type,
+    String range,
+    String search, {
+    DashboardScope? scope,
+  }) async {
     final res = await _client.get(
       'admin/reports/$type',
       query: <String, Object?>{
-        'range': range,
+        ..._reportQuery(range, scope),
         if (search.trim().isNotEmpty) 'search': search.trim(),
       },
     );
@@ -271,11 +400,12 @@ class InsightsApi {
   Future<List<JsonMap>> reportRows(
     String type,
     String range,
-    String key,
-  ) async {
+    String key, {
+    DashboardScope? scope,
+  }) async {
     final res = await _client.get(
       'admin/reports/$type/rows',
-      query: <String, Object?>{'range': range, 'key': key},
+      query: <String, Object?>{..._reportQuery(range, scope), 'key': key},
     );
     return res.decodeList((json) => json);
   }
@@ -285,16 +415,18 @@ class InsightsApi {
     String range,
     String search, {
     String format = 'csv',
+    DashboardScope? scope,
   }) => _client.getBytes(
-    'admin/reports/export?${Uri(queryParameters: <String, String>{'type': type, 'range': range, 'format': format, if (search.trim().isNotEmpty) 'search': search.trim()}).query}',
+    'admin/reports/export?${Uri(queryParameters: <String, String>{'type': type, ..._reportQuery(range, scope), 'format': format, if (search.trim().isNotEmpty) 'search': search.trim()}).query}',
   );
 
   Future<Uint8List> reportRowsCsv(
     String type,
     String range,
-    String key,
-  ) => _client.getBytes(
-    'admin/reports/$type/export?${Uri(queryParameters: <String, String>{'range': range, 'key': key}).query}',
+    String key, {
+    DashboardScope? scope,
+  }) => _client.getBytes(
+    'admin/reports/$type/export?${Uri(queryParameters: <String, String>{..._reportQuery(range, scope), 'key': key}).query}',
   );
 
   Future<List<PopularRouteItem>> popularRoutes() async => (await _client.get(

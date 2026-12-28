@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_permissions/shared_permissions.dart';
 
 import '../app/providers.dart';
 import '../routing/portal_routes.dart';
@@ -41,15 +41,15 @@ const Map<String, ({String attention, SidebarBadgeSeverity severity})>
 _sources = <String, ({String attention, SidebarBadgeSeverity severity})>{
   // Trips in the next 48 hours without a driver
   'trips': (attention: 'noDriver', severity: SidebarBadgeSeverity.red),
-  // Bus documents expiring in 14 days
+  // Bus documents expiring in 14 days (or expired)
   'buses': (attention: 'papers', severity: SidebarBadgeSeverity.orange),
   // Driver reports waiting for review
   'driverReports': (
     attention: 'reports',
     severity: SidebarBadgeSeverity.orange,
   ),
-  // Refunds not paid yet
-  'bookings': (attention: 'refunds', severity: SidebarBadgeSeverity.orange),
+  // 1-3 star ratings needing follow-up
+  'ratings': (attention: 'lowRatings', severity: SidebarBadgeSeverity.orange),
 };
 
 /// The page of each badge key, to know which number a visit has seen.
@@ -82,61 +82,71 @@ class PortalSeenBadgeCounts extends Notifier<Map<String, int>> {
 }
 
 /// The numbers on the side menu, keyed by badge key. Read again when a
-/// notification arrives (the shell invalidates it) and after a page is opened.
+/// notification arrives (the shell invalidates it) and after an action is
+/// completed. Counts stay visible until the underlying work is actually done.
 /// A dashboard that cannot be read (no permission, before KYC approval,
 /// offline) shows no numbers.
 final portalSidebarBadgesProvider =
     FutureProvider.autoDispose<Map<String, SidebarCountBadge>>((ref) async {
-      final seen = ref.watch(portalSeenBadgeCountsProvider);
       final seenNotifier = ref.read(portalSeenBadgeCountsProvider.notifier);
+      final access = ref.watch(accessProvider);
       final client = ref.watch(appDependenciesProvider).apiClient;
 
-      final counts = <String, int>{};
+      final attentionCounts = <String, int>{};
       try {
         final data = (await client.get('client/dashboard')).data;
         final attention = data is Map ? data['attention'] : null;
         if (attention is List) {
-          for (final entry in _sources.entries) {
-            final item = attention.whereType<Map<Object?, Object?>>().where(
-              (a) => a['key'] == entry.value.attention,
-            );
-            final count = item.isEmpty ? null : item.first['count'];
-            if (count is num) counts[entry.key] = count.toInt();
+          for (final item in attention.whereType<Map<Object?, Object?>>()) {
+            final key = item['key'];
+            final count = item['count'];
+            if (key is String && count is num) {
+              attentionCounts[key] = count.toInt();
+            }
           }
         }
       } on Object {
         // No number rather than a wrong one.
         return const <String, SidebarCountBadge>{};
       }
-      seenNotifier.latest = counts;
 
-      return <String, SidebarCountBadge>{
-        for (final entry in counts.entries)
-          if (entry.value > 0 && entry.value > (seen[entry.key] ?? 0))
-            entry.key: SidebarCountBadge(
-              count: entry.value,
-              severity: _sources[entry.key]!.severity,
-            ),
-      };
+      final counts = <String, int>{};
+      final result = <String, SidebarCountBadge>{};
+      for (final entry in _sources.entries) {
+        if (entry.key == 'buses') {
+          final expired = attentionCounts['expiredPapers'] ?? 0;
+          final expiring = attentionCounts['papers'] ?? 0;
+          final total = expired + expiring;
+          counts[entry.key] = total;
+          if (total > 0) {
+            result[entry.key] = SidebarCountBadge(
+              count: total,
+              severity: expired > 0
+                  ? SidebarBadgeSeverity.red
+                  : SidebarBadgeSeverity.orange,
+            );
+          }
+          continue;
+        }
+        if (entry.key == 'ratings' && !access.can(PermissionKeys.ratingsRead)) {
+          continue;
+        }
+        final count = attentionCounts[entry.value.attention] ?? 0;
+        counts[entry.key] = count;
+        if (count > 0) {
+          result[entry.key] = SidebarCountBadge(
+            count: count,
+            severity: entry.value.severity,
+          );
+        }
+      }
+      seenNotifier.latest = counts;
+      return result;
     });
 
-/// Records that the page at [path] was opened, so its number is hidden until
-/// the server counts more. Safe to call while widgets are being built: the
-/// change is made after the current frame.
-void markClientSectionSeen(WidgetRef ref, String path) {
-  final key = _routeOfKey.entries
-      .where((e) => path == e.value || path.startsWith('${e.value}/'))
-      .map((e) => e.key)
-      .firstOrNull;
-  if (key == null) return;
-  SchedulerBinding.instance.addPostFrameCallback((_) {
-    try {
-      ref.read(portalSeenBadgeCountsProvider.notifier).markSeen(key);
-    } on Object {
-      // The shell is gone; nothing to record.
-    }
-  });
-}
+/// Kept for compatibility; menu numbers now stay visible until the underlying
+/// work is actually completed rather than hiding when a page is opened.
+void markClientSectionSeen(WidgetRef ref, String path) {}
 
 /// The pill with the number, in the colour of its urgency.
 class SidebarBadgeWidget extends StatelessWidget {

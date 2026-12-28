@@ -17,6 +17,7 @@ import { type OtpRequestResult, OtpService } from './otp.service';
 import { PasswordHasher } from './password-hasher.service';
 import { assertPasswordAcceptable } from './password-policy';
 import { type OtpPurpose } from '../schemas/otp-challenge.schema';
+import { accountTypesOf, type SignInApp, updateAppToChooseAccount } from '../sign-in-app';
 
 export interface RegistrationInput {
   phone: string;
@@ -29,7 +30,7 @@ export interface RegistrationInput {
 }
 
 /** User types that may sign in with a phone OTP alone (authentication.md §1). */
-const OTP_SIGN_IN_USER_TYPES: ReadonlySet<StoredUser['userType']> = new Set(['CUSTOMER', 'DRIVER']);
+const OTP_SIGN_IN_USER_TYPES: readonly StoredUser['userType'][] = ['CUSTOMER', 'DRIVER'];
 
 /**
  * Phone OTP sign-in and customer registration. Possession of the phone is proven by the code
@@ -59,32 +60,57 @@ export class OtpLoginService {
     phone: string,
     purpose: OtpPurpose,
     client: ClientRequestInfo,
+    app?: SignInApp,
   ): Promise<OtpRequestResult> {
-    if (purpose === 'SIGN_IN') return this.otp.request(phone, purpose, client);
-    const user = await this.users.findByPhone(phone);
-    return this.otp.request(phone, purpose, client, { deliver: user?.status === 'ACTIVE' });
+    // The app's account kind: the email backup and password reset only look at that account
+    const userTypes = accountTypesOf(app);
+    if (purpose === 'SIGN_IN') {
+      return this.otp.request(phone, purpose, client, { deliver: true, userTypes });
+    }
+    const accounts = await this.users.findAccountsByPhone(phone, userTypes);
+    return this.otp.request(phone, purpose, client, {
+      deliver: accounts.some((account) => account.status === 'ACTIVE'),
+      userTypes,
+    });
   }
 
-  /** Signs in the owner of the phone, creating the customer account on first use. */
+  /**
+   * Signs in the owner of the phone to the account of the app's kind: the customer app signs in
+   * to the customer account (created on first use) even when the phone also has a driver or
+   * operator account, and the driver app only to the driver account.
+   */
   async signIn(
-    input: { phone: string; code: string },
+    input: { phone: string; code: string; app?: SignInApp | undefined },
     device: DeviceInfo,
     client: ClientRequestInfo,
   ): Promise<AuthenticationResult | MfaRequiredResult> {
     await this.otp.verify(input.phone, 'SIGN_IN', input.code);
 
-    const existing = await this.users.findByPhone(input.phone);
-    if (!existing) {
-      const created = await this.createCustomer({ phone: input.phone, marketingConsent: false });
-      return this.issuer.issue(created, device, client, { mfaVerified: false });
-    }
-
-    if (!OTP_SIGN_IN_USER_TYPES.has(existing.userType)) {
+    const appTypes = accountTypesOf(input.app);
+    const otpTypes = appTypes
+      ? appTypes.filter((type) => OTP_SIGN_IN_USER_TYPES.includes(type))
+      : OTP_SIGN_IN_USER_TYPES;
+    if (otpTypes.length === 0) {
       throw new ApiException(
         'PERMISSION_DENIED',
         'This account signs in with its password, not with a verification code.',
       );
     }
+    const accounts = await this.users.findAccountsByPhone(input.phone, otpTypes);
+    // Only an older app that does not say which app it is can find two
+    if (accounts.length > 1) throw updateAppToChooseAccount();
+    const existing = accounts[0];
+    if (!existing) {
+      if (input.app === 'driver') {
+        throw new ApiException(
+          'PERMISSION_DENIED',
+          'There is no driver account for this phone number. Ask your bus operator to create your login.',
+        );
+      }
+      const created = await this.createCustomer({ phone: input.phone, marketingConsent: false });
+      return this.issuer.issue(created, device, client, { mfaVerified: false });
+    }
+
     this.issuer.assertCanSignIn(existing);
     if (existing.mfa.enabled) return this.issuer.mfaChallengeFor(existing);
     return this.issuer.issue(existing, device, client, { mfaVerified: false });

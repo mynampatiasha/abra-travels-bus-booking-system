@@ -104,11 +104,24 @@ export function renderManifestPdf(view: TripManifestView, now = new Date()): Pro
   let boardedCount = 0;
   let noShowCount = 0;
 
-  for (let idx = 0; idx < view.passengers.length; idx++) {
-    const p = view.passengers[idx];
-    if (!p) continue;
-    if (p.checkIn === 'CHECKED_IN') boardedCount++;
-    if (p.checkIn === 'NO_SHOW') noShowCount++;
+  // One row per seat, in seat order: booked seats carry their passengers, the rest say "Vacant"
+  type Passenger = TripManifestView['passengers'][number];
+  const bySeat = new Map<string, Passenger[]>();
+  for (const p of view.passengers) bySeat.set(p.seat, [...(bySeat.get(p.seat) ?? []), p]);
+  const seatOrder = [...new Set([...(view.seats ?? []), ...bySeat.keys()])].sort((a, b) =>
+    a.localeCompare(b, undefined, { numeric: true }),
+  );
+  const rows: Array<{ seat: string; passenger: Passenger | null }> = [];
+  for (const seat of seatOrder) {
+    const onSeat = bySeat.get(seat) ?? [];
+    if (onSeat.length === 0) rows.push({ seat, passenger: null });
+    for (const passenger of onSeat) rows.push({ seat, passenger });
+  }
+
+  for (let idx = 0; idx < rows.length; idx++) {
+    const row = rows[idx];
+    if (!row) continue;
+    const p = row.passenger;
 
     // Page break check
     if (curY + rowH > house.bottom) {
@@ -116,6 +129,25 @@ export function renderManifestPdf(view: TripManifestView, now = new Date()): Pro
       house.newPage();
       curY = drawTableHeader(house.y);
     }
+
+    if (!p) {
+      // Vacant seat: the number, "Vacant", blank columns and the sign box for the conductor
+      if (idx % 2 === 1) {
+        doc.save().rect(left, curY, inner, rowH).fill(SOFT).restore();
+      }
+      doc.save().lineWidth(0.5).strokeColor(LINE).moveTo(left, curY + rowH).lineTo(right, curY + rowH).stroke().restore();
+      let vx = left;
+      doc.font(fonts.bold).fontSize(9).fillColor(INK).text(row.seat, vx + 4, curY + 5, { width: cols[0]!.width - 8, align: 'center', lineBreak: false });
+      vx += cols[0]!.width;
+      doc.font(fonts.regular).fontSize(9).fillColor(MUTED).text('Vacant', vx + 4, curY + 5, { width: cols[1]!.width - 8, lineBreak: false });
+      for (let c = 1; c < 7; c++) vx += cols[c]!.width;
+      doc.save().roundedRect(vx + 6, curY + 2, cols[7]!.width - 12, rowH - 4, 3).lineWidth(0.5).strokeColor(LINE).stroke().restore();
+      curY += rowH;
+      continue;
+    }
+
+    if (p.checkIn === 'CHECKED_IN') boardedCount++;
+    if (p.checkIn === 'NO_SHOW') noShowCount++;
 
     // Alternating background
     if (idx % 2 === 1) {
@@ -162,7 +194,7 @@ export function renderManifestPdf(view: TripManifestView, now = new Date()): Pro
     curY += rowH;
   }
 
-  if (view.passengers.length === 0) {
+  if (rows.length === 0) {
     doc.save().rect(left, curY, inner, 36).fill(SOFT).restore();
     doc.font(fonts.regular).fontSize(10).fillColor(MUTED).text('No bookings recorded for this trip yet.', left, curY + 12, { width: inner, align: 'center' });
     curY += 36;

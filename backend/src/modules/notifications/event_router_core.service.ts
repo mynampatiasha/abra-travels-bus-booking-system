@@ -15,7 +15,9 @@ import {
   type CustomerTemplateKey,
   type FilledCustomerMessage,
   fillCustomerMessage,
+  isRateLinkEnabled,
 } from '../notification-templates/customer_message_templates';
+import { RatingsService } from '../ratings/ratings.service';
 import {
   isOn,
   topicOfEvent,
@@ -59,7 +61,12 @@ export type EventText = string | ((payload: Record<string, unknown>) => string);
 /** Who is told. Ids and names come from the event payload (ids as text). */
 export type AudienceSpec =
   /** Platform staff whose role holds the permission (or everything). */
-  | { kind: 'staff'; permission: string }
+  | {
+      kind: 'staff';
+      permission: string;
+      /** Leaves out staff limited to selected operators when `payload.operatorId` is not one of them. */
+      withinScope?: boolean;
+    }
   /** The owners (administrators) of `payload.operatorId`. */
   | { kind: 'operator-owners' }
   /** Staff of `payload.operatorId` whose role holds the permission. */
@@ -205,6 +212,7 @@ export class EventRouter implements DomainEventHandler, OnModuleInit {
     /** What each customer wants to be told; without it everybody is told everything. */
     @Optional() private readonly preferences?: CustomerPreferenceService,
     @Optional() private readonly approvalButtons?: WhatsAppApprovalSender,
+    @Optional() private readonly ratings?: RatingsService,
   ) {}
 
   /** The events that have a rule; read when an event arrives, so late registrations count. */
@@ -284,7 +292,7 @@ export class EventRouter implements DomainEventHandler, OnModuleInit {
     const wishes = topic && this.preferences
       ? await this.preferences.forUsers([...told.values()].map((item) => item.recipient.userId))
       : undefined;
-    for (const { recipient, notice } of told.values()) {
+    const tell = async ({ recipient, notice }: { recipient: Recipient; notice: NoticeRule }): Promise<boolean> => {
       const goTo = renderText(notice.goTo, payload);
       const settings = wishes?.get(recipient.userId.toHexString());
       const covered = new Set<DeliveryChannel>(coveredBy.get(recipient.userId.toHexString()));
@@ -303,7 +311,7 @@ export class EventRouter implements DomainEventHandler, OnModuleInit {
       if (notice.approval === 'SOS' && (await this.sendSosButtons(event, recipient))) {
         covered.add('WHATSAPP');
       }
-      const ok = await this.dispatcher.deliver(
+      return this.dispatcher.deliver(
         recipient,
         {
           eventId: event.eventId,
@@ -314,19 +322,50 @@ export class EventRouter implements DomainEventHandler, OnModuleInit {
         },
         { off, covered },
       );
-      if (!ok) failures += 1;
+    };
+    const people = [...told.values()];
+    // An SOS reaches everyone at once: one person's slow email must not hold up the next person's
+    // WhatsApp. Everything is waited for, so a retry never overlaps a send still running.
+    const urgent = event.type.startsWith('sos.');
+    if (urgent) {
+      const [notices, messages] = await Promise.all([
+        Promise.allSettled(people.map(tell)),
+        this.sendAllMessages(rule, event).then(
+          (count) => count,
+          (error: unknown) => {
+            this.logger.warn({ eventId: event.eventId, type: event.type }, `SOS message failed: ${String(error)}`);
+            return 1;
+          },
+        ),
+      ]);
+      for (const result of notices) {
+        if (result.status === 'rejected') {
+          this.logger.warn({ eventId: event.eventId, type: event.type }, `SOS notice failed: ${String(result.reason)}`);
+        }
+        if (result.status === 'rejected' || !result.value) failures += 1;
+      }
+      failures += messages;
+    } else {
+      for (const person of people) if (!(await tell(person))) failures += 1;
     }
     if (told.size === 0 && (rule.notices?.length ?? 0) > 0) {
       this.logger.warn({ eventId: event.eventId, type: event.type }, 'Nobody to notify');
     }
 
-    for (const message of rule.messages ?? []) {
-      if (message.when && !message.when(payload)) continue;
-      failures += await this.sendMessages(message, event);
-    }
+    if (!urgent) failures += await this.sendAllMessages(rule, event);
 
     // Failed channels are retried with backoff; what already worked is not repeated
     if (failures > 0) throw new Error(`${failures} delivery(ies) failed for ${event.type}; will retry`);
+  }
+
+  /** Sends the event's own messages, one after another; returns how many sends failed. */
+  private async sendAllMessages(rule: EventRule, event: DomainEventMessage): Promise<number> {
+    let failures = 0;
+    for (const message of rule.messages ?? []) {
+      if (message.when && !message.when(event.payload)) continue;
+      failures += await this.sendMessages(message, event);
+    }
+    return failures;
   }
 
   private async sendSosButtons(event: DomainEventMessage, recipient: Recipient): Promise<boolean> {
@@ -457,13 +496,37 @@ export class EventRouter implements DomainEventHandler, OnModuleInit {
       }
     }
     name = name || (contact.userField === 'operatorId' ? 'there' : 'Customer');
+    let rateToken = '';
+    let rateUrl = '';
+    if (
+      'template' in rule &&
+      rule.template === 'trip_completed_feedback' &&
+      isRateLinkEnabled() &&
+      bookingId &&
+      this.ratings
+    ) {
+      const issued = await this.ratings.issuePublicLink(bookingId);
+      if (issued) {
+        rateToken = issued;
+        const base = (process.env.PUBLIC_WEBSITE_URL || 'https://booking.abra-travels.com').replace(
+          /\/+$/,
+          '',
+        );
+        rateUrl = `${base}/rate/${issued}`;
+      }
+    }
     // The greeting uses the contact's name even when the payload has none
-    const filled = wordsOf(rule, { ...payload, contactName: name });
+    const filled = wordsOf(rule, {
+      ...payload,
+      contactName: name,
+      ...(rateToken ? { rateToken, rateUrl } : {}),
+    });
 
     const variables: Record<string, string> = {};
     for (const [key, value] of Object.entries(payload)) {
       if (typeof value === 'string' || typeof value === 'number') variables[key] = String(value);
     }
+    if (rateUrl) variables.rateUrl = rateUrl;
     let attachment: { filename: string; content: Buffer; contentType: string } | undefined;
     if (rule.attachTicketPdf && bookingId) {
       try {
@@ -496,7 +559,7 @@ export class EventRouter implements DomainEventHandler, OnModuleInit {
         recipientName: name,
         address,
         subject: filled.subject,
-        body: channel === 'SMS' ? filled.sms : filled.text,
+        body: channel === 'SMS' ? filled.sms : channel === 'EMAIL' ? (filled.emailText ?? filled.text) : filled.text,
         ...(filled.key
           ? {
               template: {
@@ -565,7 +628,15 @@ export class EventRouter implements DomainEventHandler, OnModuleInit {
         case 'staff': {
           const roleIds = await this.roleIdsHolding(audience.permission);
           const users = await this.users.findActiveByRoleIds(roleIds);
-          add(users.filter((user) => user.userType === 'STAFF'));
+          add(
+            users.filter(
+              (user) =>
+                user.userType === 'STAFF' &&
+                (!audience.withinScope ||
+                  user.dataScope.type === 'ALL' ||
+                  user.dataScope.operatorIds.some((id) => id.toHexString() === operatorId)),
+            ),
+          );
           break;
         }
         case 'operator-owners': {

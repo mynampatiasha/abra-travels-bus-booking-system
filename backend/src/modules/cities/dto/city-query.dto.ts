@@ -5,6 +5,8 @@ export class CityQueryDto extends createZodDto(
   z.object({
     /** Start of a city name. Without it the popular cities are returned. */
     query: z.string().trim().min(1).max(40).optional(),
+    /** `all=true` without `query`: every active city, popular ones first (the website's lists). */
+    all: z.enum(['true', 'false']).optional(),
     limit: z.coerce.number().int().min(1).max(50).default(20),
   }),
 ) {}

@@ -27,6 +27,8 @@
 }
 
 :root[data-theme="dark"] {
+  /* Text and icons on the dark blue areas */
+  --db: #8FD0FF;
   --bg: #0B1620;
   --card: #13222F;
   --ln: #2A3E50;
@@ -206,6 +208,11 @@ nav.mn a:hover, nav.mn a.on {
   margin-top: -70px;
   position: relative;
   z-index: 2;
+}
+
+/* The search page has no banner for the box to overlap: it would slide under the header */
+.search-page .sbox {
+  margin-top: 0;
 }
 
 .sbox .fd {
@@ -770,6 +777,11 @@ footer .foot-card { display: flex; align-items: center; gap: 12px; padding: 14px
 footer a.foot-card:hover { background: rgba(54,189,245,0.16); transform: translateY(-2px); }
 .foot-card small { display: block; color: #8fb3d1; font-size: 12px; }
 .foot-icon { flex: 0 0 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: linear-gradient(135deg, #0B4EA2, #36BDF5); color: #fff; }
+.foot-icon.ic-phone { background: linear-gradient(135deg, #12663F, #2BB673); }
+.foot-icon.ic-whatsapp { background: linear-gradient(135deg, #0F7A3D, #25D366); }
+.foot-icon.ic-email { background: linear-gradient(135deg, #C24A00, #FF9A3D); }
+.foot-icon.ic-web { background: linear-gradient(135deg, #5B3FC4, #9B7BFF); }
+.foot-icon.ic-pin { background: linear-gradient(135deg, #B3263E, #FF6B7A); }
 .foot-cols { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 24px; }
 .foot-social { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 footer .foot-social a { width: 40px; height: 40px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,0.1); color: #fff; transition: background 0.2s, transform 0.2s; }
@@ -777,3 +789,7 @@ footer .foot-social a:hover { background: #1677C8; transform: translateY(-2px); 
 .foot-end { margin-top: 28px; border-top: 1px solid rgba(255,255,255,0.15); padding-top: 14px; text-align: center; }
 @media (max-width: 900px) { .foot-contacts, .foot-cols { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 560px) { .foot-contacts { grid-template-columns: 1fr; } }
+
+/* Header: the app button stays on one line, and is only its icon on phones */
+.getapp { gap: 7px; white-space: nowrap; flex: none; }
+@media (max-width: 640px) { .getapp { width: 38px; height: 38px; padding: 0; } .getapp span { display: none; } }

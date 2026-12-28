@@ -205,6 +205,21 @@ class PaymentController extends Notifier<PaymentState> {
       return null;
     }
     state = state.copyWith(phase: PaymentPhase.processing);
+    // The payment page can go away while the customer pays (the hold ran out). The answer must
+    // still arrive, so this stays until then.
+    final keep = ref.keepAlive();
+    try {
+      return await _take(request, amountPaise, instrument);
+    } finally {
+      keep.close();
+    }
+  }
+
+  Future<PaymentResult> _take(
+    BookingRequest request,
+    int amountPaise,
+    PaymentInstrument instrument,
+  ) async {
     PaymentResult result;
     try {
       var bookingId = state.bookingId;

@@ -1,7 +1,14 @@
 import { Types } from 'mongoose';
 import { currentAuthenticatedActor } from '../../../common/decorators/current-actor.decorator';
 import { PlatformStaffGuard } from '../platform_staff.guard';
-import { computeDriverSnapshot, parsePeriodDates } from '../driver_reports_snapshot';
+import {
+  computeDriverSnapshot,
+  computeReportDueAt,
+  istDateString,
+  istWeekMonday,
+  parsePeriodDates,
+} from '../driver_reports_snapshot';
+import { mergeDefaultReportTypes } from '../driver_rules_effective';
 
 const chain = (rows: unknown[]) => ({
   sort: () => ({ lean: () => ({ exec: () => Promise.resolve(rows) }) }),
@@ -66,11 +73,86 @@ describe('computeDriverSnapshot', () => {
     expect((await run(build({ odometer: true }))).totals.km).toBe(400);
   });
 
-  it('works out the day or week of a period in UTC', () => {
+  it('works out the day, week, and month periods in India time (IST)', () => {
     const day = parsePeriodDates('2026-11-09', false);
     expect(day.end.getTime() - day.start.getTime()).toBe(86_400_000);
+    expect(day.start.toISOString()).toBe('2026-11-08T18:30:00.000Z');
     const week = parsePeriodDates('2026-11-09', true);
     expect(week.end.getTime() - week.start.getTime()).toBe(7 * 86_400_000);
+    const feb28 = parsePeriodDates('2026-02-01', 'MONTHLY');
+    expect(Math.round((feb28.end.getTime() - feb28.start.getTime()) / 86_400_000)).toBe(28);
+    const nov30 = parsePeriodDates('2026-11-01', 'MONTHLY');
+    expect(Math.round((nov30.end.getTime() - nov30.start.getTime()) / 86_400_000)).toBe(30);
+    const dec31 = parsePeriodDates('2026-12-01', 'MONTHLY');
+    expect(Math.round((dec31.end.getTime() - dec31.start.getTime()) / 86_400_000)).toBe(31);
+  });
+
+  it('counts a trip at 1:00 am IST on the correct India day in monthly and weekly snapshots', async () => {
+    // 2026-12-10 01:00:00 IST = 2026-12-09T19:30:00.000Z
+    const trip1amIst = {
+      _id: tripA,
+      status: 'ARRIVED',
+      departureAt: new Date('2026-12-09T19:30:00.000Z'),
+      durationMinutes: 120,
+      delayMinutes: 0,
+      route: 'X to Y',
+    };
+    const tripsModel: any = {
+      find: jest.fn().mockReturnValue(chain([trip1amIst])),
+      db: {
+        collection: jest.fn().mockImplementation((name: string) =>
+          name === 'check_in_records'
+            ? { aggregate: jest.fn().mockReturnValue({ toArray: () => Promise.resolve([]) }) }
+            : { countDocuments: jest.fn().mockResolvedValue(0) },
+        ),
+      },
+    };
+    const bookingsModel: any = { find: jest.fn().mockReturnValue(chain([])) };
+    const tripChecksModel: any = { find: jest.fn().mockReturnValue(chain([])) };
+
+    const snap = await computeDriverSnapshot({
+      operatorId,
+      driverId,
+      driverName: 'Ravi',
+      freq: 'MONTHLY',
+      period: '2026-12-01',
+      tripsModel,
+      bookingsModel,
+      tripChecksModel,
+    });
+    expect(snap.kind as string).toBe('MONTHLY');
+    expect(snap.days).toHaveLength(31);
+    const dec10 = snap.days!.find((d) => d.date === '2026-12-10');
+    const dec09 = snap.days!.find((d) => d.date === '2026-12-09');
+    expect(dec10?.trips).toBe(1);
+    expect(dec09?.trips).toBe(0);
+    expect(istDateString(new Date('2026-12-09T19:30:00.000Z'))).toBe('2026-12-10');
+    expect(istWeekMonday('2026-12-23')).toBe('2026-12-21');
+  });
+
+  it('computes due times in IST and merges monthly defaults safely', () => {
+    const dailyDue = computeReportDueAt('2026-12-26', { freq: 'DAILY', dueTime: '22:00' });
+    expect(dailyDue.toISOString()).toBe('2026-12-26T16:30:00.000Z');
+    const beforeDue = new Date('2026-12-26T16:29:00.000Z'); // 21:59 IST
+    const afterDue = new Date('2026-12-26T16:31:00.000Z'); // 22:01 IST
+    expect(beforeDue.getTime() > dailyDue.getTime()).toBe(false);
+    expect(afterDue.getTime() > dailyDue.getTime()).toBe(true);
+
+    const monthlyDueFeb = computeReportDueAt('2026-02-01', { freq: 'MONTHLY', dueTime: '22:00' });
+    expect(monthlyDueFeb.toISOString()).toBe('2026-02-28T16:30:00.000Z');
+
+    // Merge does not duplicate existing monthly or bring back deleted monthly
+    const merged = mergeDefaultReportTypes([{ id: 'daily', name: 'Daily', freq: 'DAILY', active: true, fields: [] }]);
+    expect(merged.some((r) => r.id === 'monthly')).toBe(true);
+    const deleted = mergeDefaultReportTypes(
+      [{ id: 'daily', name: 'Daily', freq: 'DAILY', active: true, fields: [] }],
+      ['monthly'],
+    );
+    expect(deleted.some((r) => r.id === 'monthly')).toBe(false);
+    const customMonthly = mergeDefaultReportTypes([
+      { id: 'custom-m', name: 'My Month', freq: 'MONTHLY', active: true, fields: [] },
+    ]);
+    expect(customMonthly.filter((r) => r.freq === 'MONTHLY')).toHaveLength(1);
   });
 });
 

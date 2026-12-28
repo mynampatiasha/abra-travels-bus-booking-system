@@ -11,18 +11,30 @@ export const APPROVAL_KINDS = ['KYC', 'BANK', 'SOS'] as const;
 export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
 
 /**
- * The names of the three templates to create in WhatsApp Manager. An administrator ticks each
+ * The names of the staff templates to create in WhatsApp Manager. An administrator ticks each
  * one as approved (with its language) in Settings; until then the general notification is sent.
  */
 export const APPROVAL_TEMPLATE_KEYS = [
   'abra_kyc_approval',
   'abra_bank_approval',
   'abra_sos_alert',
+  'abra_kyc_review',
+  'abra_bank_review',
+  'abra_sos_review',
 ] as const;
 export const APPROVAL_TEMPLATE_OF: Readonly<Record<ApprovalKind, string>> = {
   KYC: APPROVAL_TEMPLATE_KEYS[0],
   BANK: APPROVAL_TEMPLATE_KEYS[1],
   SOS: APPROVAL_TEMPLATE_KEYS[2],
+};
+/**
+ * The same messages with only the "View Details" button: the person approves, rejects or
+ * acknowledges in the admin app. Once one is ticked as approved it replaces the template above.
+ */
+export const VIEW_TEMPLATE_OF: Readonly<Record<ApprovalKind, string>> = {
+  KYC: APPROVAL_TEMPLATE_KEYS[3],
+  BANK: APPROVAL_TEMPLATE_KEYS[4],
+  SOS: APPROVAL_TEMPLATE_KEYS[5],
 };
 
 export const KEEP_APPROVALS_DAYS = 30;

@@ -1,6 +1,11 @@
 import { Types } from 'mongoose';
 import request from 'supertest';
-import { bearer, dataOf, uniqueEmail } from '../../authentication/tests/auth-e2e.harness';
+import {
+  bearer,
+  dataOf,
+  seedPasswordUser,
+  uniqueEmail,
+} from '../../authentication/tests/auth-e2e.harness';
 import { type InvitationView } from '../services/invitations.service';
 import { API, createOnboardingWorld, type OnboardingWorld } from './onboarding-e2e.support';
 
@@ -103,7 +108,10 @@ describe('Onboarding e2e: invitations page (open, edit, expired, delete)', () =>
     const first = await invite(uniqueEmail(), 'First Lines');
     const second = await invite(uniqueEmail(), 'Second Lines');
     await patch(second.id, { email: first.email }).expect(409);
-    await patch(second.id, { email: support.email }).expect(409);
+    // An email with an operator account is refused; a staff member's email is not (one account per kind)
+    const operator = await seedPasswordUser(context, { userType: 'OPERATOR_STAFF' });
+    await patch(second.id, { email: operator.email }).expect(409);
+    await patch(second.id, { email: support.email }).expect(200);
 
     const tooFar = new Date(Date.now() + 40 * 24 * 3600 * 1000).toISOString();
     await patch(second.id, { expiresAt: tooFar }).expect(400);

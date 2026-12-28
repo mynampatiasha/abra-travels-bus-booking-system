@@ -12,6 +12,7 @@ describe('RatingsService', () => {
     departureAt?: Date;
     tripStatus?: string;
     existingRatings?: any[];
+    outboxError?: Error;
   } = {}) {
     const storedRatings: any[] = [...(options.existingRatings ?? [])];
     const execOf = (v: unknown) => ({ lean: () => ({ exec: () => Promise.resolve(v) }) });
@@ -95,6 +96,12 @@ describe('RatingsService', () => {
     const changes = {
       run: jest.fn(async (opts: { apply: (s: unknown) => Promise<unknown> }) => opts.apply({})),
     };
+    const outbox = {
+      record: jest.fn((_event: unknown, _session: unknown) =>
+        options.outboxError ? Promise.reject(options.outboxError) : Promise.resolve('evt'),
+      ),
+    };
+    const transactions = { run: jest.fn((work: (s: unknown) => Promise<unknown>) => work({})) };
     return {
       service: new RatingsService(
         connection as never,
@@ -102,7 +109,12 @@ describe('RatingsService', () => {
         bookingsModel as never,
         tripsModel as never,
         changes as never,
+        undefined,
+        undefined,
+        transactions as never,
+        outbox as never,
       ),
+      outbox,
       storedRatings,
       ratingsModel,
     };
@@ -169,6 +181,50 @@ describe('RatingsService', () => {
         new Date('2026-11-28T00:00:00Z'),
       ),
     ).rejects.toMatchObject({ code: 'INVALID_STATE_TRANSITION' });
+  });
+
+  it('announces new feedback once, and not again when the customer edits it', async () => {
+    const { service, outbox, storedRatings } = buildService();
+    await service.submit(customerActor as never, bookingId.toHexString(), { stars: 4, tags: [], comment: 'Private words' });
+    expect(outbox.record).toHaveBeenCalledTimes(1);
+    const event = outbox.record.mock.calls[0]![0] as { type: string; payload: Record<string, unknown> };
+    expect(event).toMatchObject({
+      type: 'rating.submitted',
+      payload: {
+        ratingId: storedRatings[0]._id.toHexString(),
+        operatorId: operatorId.toHexString(),
+        operatorName: 'Abra Travels',
+        pnr: 'ABR123456',
+        route: 'Bengaluru to Mysuru',
+        stars: 4,
+      },
+    });
+    // The customer's words, name and number stay out of the notice
+    expect(JSON.stringify(event)).not.toMatch(/Private words|Asha|9876543210/);
+
+    await service.update(customerActor as never, bookingId.toHexString(), { stars: 1, tags: [] });
+    await expect(
+      service.submit(customerActor as never, bookingId.toHexString(), { stars: 1, tags: [] }),
+    ).rejects.toMatchObject({ code: 'ALREADY_REGISTERED' });
+    expect(outbox.record).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the feedback when the notification cannot be recorded', async () => {
+    const { service, storedRatings } = buildService({ outboxError: new Error('outbox down') });
+    const saved = await service.submit(customerActor as never, bookingId.toHexString(), { stars: 2, tags: [] });
+    expect(saved.stars).toBe(2);
+    expect(storedRatings).toHaveLength(1);
+  });
+
+  it('opens one rating by its PNR, only inside the own operator', async () => {
+    const { service, ratingsModel } = buildService();
+    await service.submit(customerActor as never, bookingId.toHexString(), { stars: 3, tags: [] });
+    const shown = await service.getOne(opActor as never, 'ABR123456', 'operator');
+    expect(shown.stars).toBe(3);
+    expect(ratingsModel.findOne).toHaveBeenLastCalledWith({ pnr: 'ABR123456', operatorId });
+    await expect(
+      service.getOne({ ...opActor, operatorId: new Types.ObjectId().toHexString() } as never, 'ABR123456', 'operator'),
+    ).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
   });
 
   it('computes averages, enforces tenant isolation, and marks follow-up complete', async () => {

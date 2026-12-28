@@ -221,6 +221,90 @@ describe('DriverReports Driver & Client Services', () => {
         ).rejects.toThrow(/already sent|cannot be changed/);
       }
     });
+
+    it('normalizes mid-week dates to Monday, accepts old daily dates within 3 months, refuses >3 months and future dates, and sets late mark in IST', async () => {
+      const weekly = { id: 'weekly', name: 'Weekly', freq: 'WEEKLY', dueTime: '20:00', dueDay: 'Sun', active: true, fields: [] };
+      const monthly = { id: 'monthly', name: 'Monthly', freq: 'MONTHLY', dueTime: '22:00', active: true, fields: [] };
+      rulesWith([daily, weekly, monthly]);
+
+      jest.useFakeTimers();
+      try {
+        // 2026-12-26 21:59:00 IST = 2026-12-26T16:29:00.000Z (1 min before 22:00 IST due)
+        jest.setSystemTime(new Date('2026-12-26T16:29:00.000Z'));
+        mockDriverReportsModel.findOneAndUpdate.mockImplementation((_filter: any, update: any) => ({
+          exec: jest.fn().mockResolvedValue({ ...update, _id: new Types.ObjectId(), toObject() { return this; } }),
+        }));
+
+        // Just before due time -> not late
+        const onTimeRes = await driverService.createOrUpdateReport(driverId.toHexString(), actor, {
+          typeId: 'daily',
+          period: '2026-12-26',
+          submit: true,
+          answers: { incident: 'No' },
+          files: {},
+        });
+        expect(onTimeRes.late).toBe(false);
+
+        // Just after due time (22:01 IST = 16:31 UTC) -> late
+        jest.setSystemTime(new Date('2026-12-26T16:31:00.000Z'));
+        const lateRes = await driverService.createOrUpdateReport(driverId.toHexString(), actor, {
+          typeId: 'daily',
+          period: '2026-12-26',
+          submit: true,
+          answers: { incident: 'No' },
+          files: {},
+        });
+        expect(lateRes.late).toBe(true);
+
+        // Old daily date within 3 months (2026-10-05) -> accepted
+        const oldDaily = await driverService.createOrUpdateReport(driverId.toHexString(), actor, {
+          typeId: 'daily',
+          period: '2026-10-05',
+          submit: false,
+          answers: {},
+          files: {},
+        });
+        expect(oldDaily.period).toBe('2026-10-05');
+
+        // Weekly mid-week date (Wed 2026-12-23) -> saved under Monday 2026-12-21
+        const midWeek = await driverService.createOrUpdateReport(driverId.toHexString(), actor, {
+          typeId: 'weekly',
+          period: '2026-12-23',
+          submit: true,
+          answers: {},
+          files: {},
+        });
+        expect(midWeek.period).toBe('2026-12-21');
+
+        // Monthly report -> saved under YYYY-MM-01
+        const monthRes = await driverService.createOrUpdateReport(driverId.toHexString(), actor, {
+          typeId: 'monthly',
+          period: '2026-12-01',
+          submit: true,
+          answers: {},
+          files: {},
+        });
+        expect(monthRes.period).toBe('2026-12-01');
+
+        // Older than 3 months refused (daily, weekly, monthly)
+        await expect(
+          driverService.createOrUpdateReport(driverId.toHexString(), actor, { typeId: 'daily', period: '2026-09-25', submit: false, answers: {}, files: {} }),
+        ).rejects.toThrow('3 months back');
+        await expect(
+          driverService.createOrUpdateReport(driverId.toHexString(), actor, { typeId: 'monthly', period: '2026-08-01', submit: false, answers: {}, files: {} }),
+        ).rejects.toThrow('3 months back');
+
+        // Future week & future month refused
+        await expect(
+          driverService.createOrUpdateReport(driverId.toHexString(), actor, { typeId: 'weekly', period: '2026-12-28', submit: false, answers: {}, files: {} }),
+        ).rejects.toThrow('has not come yet');
+        await expect(
+          driverService.createOrUpdateReport(driverId.toHexString(), actor, { typeId: 'monthly', period: '2027-01-01', submit: false, answers: {}, files: {} }),
+        ).rejects.toThrow('has not come yet');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 
   describe('DriverReportsClientManageService', () => {

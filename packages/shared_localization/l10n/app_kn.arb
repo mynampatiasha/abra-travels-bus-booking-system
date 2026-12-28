@@ -119,7 +119,6 @@
   "assistantWhatsappProposal": "ನಾನು ಇದನ್ನು ಮಾಡಬಹುದು: {proposal}. ನೀವು ದೃಢೀಕರಿಸುವವರೆಗೆ ಏನೂ ಬದಲಾಗುವುದಿಲ್ಲ.",
   "assistantWhatsappTextOnly": "ನಾನು ಪಠ್ಯ ಸಂದೇಶಗಳನ್ನು ಮಾತ್ರ ಓದಬಲ್ಲೆ. ದಯವಿಟ್ಟು ನಿಮ್ಮ ಪ್ರಶ್ನೆಯನ್ನು ಟೈಪ್ ಮಾಡಿ.",
   "assistantWhatsappVoiceNotSupported": "ಧ್ವನಿ ಟಿಪ್ಪಣಿಗಳನ್ನು ಇನ್ನೂ ಬೆಂಬಲಿಸುವುದಿಲ್ಲ. ದಯವಿಟ್ಟು ನಿಮ್ಮ ಪ್ರಶ್ನೆಯನ್ನು ಟೈಪ್ ಮಾಡಿ.",
-
   "commonViewTable": "ಟೇಬಲ್",
   "commonViewList": "ಪಟ್ಟಿ",
   "commonViewSwitchLabel": "ಈ ರೀತಿ ತೋರಿಸಿ",
@@ -128,5 +127,10 @@
   "commonSwitchToDarkMode": "ಡಾರ್ಕ್ ಮೋಡ್‌ಗೆ ಬದಲಿಸಿ",
   "commonAccount": "ಖಾತೆ",
   "commonNotifications": "ಅಧಿಸೂಚನೆಗಳು",
-  "commonUnreadNotifications": "{count} ಓದದ ಅಧಿಸೂಚನೆಗಳು"
+  "commonUnreadNotifications": "{count} ಓದದ ಅಧಿಸೂಚನೆಗಳು",
+  "commonOpen": "ತೆರೆಯಿರಿ",
+  "pushNoticeJustNow": "ಈಗಲೇ",
+  "pushNoticeMarkRead": "ಓದಿದಂತೆ ಗುರುತಿಸಿ",
+  "pushNoticeMore": "ಅಧಿಸೂಚನೆಗಳಲ್ಲಿ +{count} ಹೆಚ್ಚು",
+  "pushNoticeFallbackTitle": "ಅಧಿಸೂಚನೆ"
 }

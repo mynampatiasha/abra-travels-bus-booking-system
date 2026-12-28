@@ -6,6 +6,7 @@ import 'package:shared_ui/shared_ui.dart';
 
 import '../../core/async_value_view.dart';
 import '../../l10n/customer_strings.dart';
+import '../../shell/app_shell.dart';
 import 'profile_repository.dart';
 
 /// For each kind of message, which of WhatsApp, email and push the customer wants. A change is
@@ -17,15 +18,16 @@ class NotificationSettingsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AbraLocalizations.of(context);
     return Scaffold(
-      appBar: AbraTopBar(
+      // The app's own bar shows the title: a second bar would repeat it.
+      body: ShellPageTitle(
         title: l10n.text(CustomerStrings.routeNotificationSettingsTitle),
-      ),
-      body: AbraPageContainer(
-        maxWidth: AbraSizes.maxFormWidth * 1.3,
-        child: AsyncValueView<NotificationSettings>(
-          value: ref.watch(notificationSettingsProvider),
-          onRetry: () => ref.invalidate(notificationSettingsProvider),
-          data: (context, settings) => _SettingsList(initial: settings),
+        child: AbraPageContainer(
+          maxWidth: AbraSizes.maxFormWidth * 1.3,
+          child: AsyncValueView<NotificationSettings>(
+            value: ref.watch(notificationSettingsProvider),
+            onRetry: () => ref.invalidate(notificationSettingsProvider),
+            data: (context, settings) => _SettingsList(initial: settings),
+          ),
         ),
       ),
     );
@@ -37,14 +39,8 @@ const _topicTitles = <String, (String, String)>{
     'Bookings and refunds',
     'Tickets, payments, cancellations and refunds',
   ),
-  'trips': (
-    'Trip updates',
-    'Delays and boarding reminders',
-  ),
-  'offers': (
-    'Offers and promotions',
-    'Discounts, coupon codes and new routes',
-  ),
+  'trips': ('Trip updates', 'Delays and boarding reminders'),
+  'offers': ('Offers and promotions', 'Discounts, coupon codes and new routes'),
 };
 
 class _SettingsList extends ConsumerStatefulWidget {
@@ -68,7 +64,9 @@ class _SettingsListState extends ConsumerState<_SettingsList> {
       _saving = true;
     });
     try {
-      final saved = await ref.read(profileRepositoryProvider).saveNotificationSettings(next);
+      final saved = await ref
+          .read(profileRepositoryProvider)
+          .saveNotificationSettings(next);
       if (mounted) setState(() => _settings = saved);
     } on ProfileProblem catch (problem) {
       if (!mounted) return;
@@ -81,13 +79,14 @@ class _SettingsListState extends ConsumerState<_SettingsList> {
     }
   }
 
-  Widget _switch(String label, bool value, ValueChanged<bool> onChanged) => SwitchListTile(
-    activeThumbColor: AbraColors.teal,
-    dense: true,
-    title: Text(label),
-    value: value,
-    onChanged: _saving ? null : onChanged,
-  );
+  Widget _switch(String label, bool value, ValueChanged<bool> onChanged) =>
+      SwitchListTile(
+        activeThumbColor: AbraColors.teal,
+        dense: true,
+        title: Text(label),
+        value: value,
+        onChanged: _saving ? null : onChanged,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -131,7 +130,8 @@ class _SettingsListState extends ConsumerState<_SettingsList> {
                   _switch(
                     'WhatsApp',
                     choices.whatsapp,
-                    (value) => _change(topic, choices.copyWith(whatsapp: value)),
+                    (value) =>
+                        _change(topic, choices.copyWith(whatsapp: value)),
                   ),
                   _switch(
                     'Email',

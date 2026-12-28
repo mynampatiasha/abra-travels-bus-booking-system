@@ -107,25 +107,71 @@ export const userSchema = new Schema<User>(
   { collection: 'users', timestamps: true, versionKey: false },
 );
 
-// Unique only where the field is set: many customers have no email, many staff have no phone
-userSchema.index(
-  { email: 1 },
-  { unique: true, partialFilterExpression: { email: { $type: 'string' } } },
-);
-userSchema.index(
-  { phone: 1 },
-  { unique: true, partialFilterExpression: { phone: { $type: 'string' } } },
-);
-userSchema.index({ operatorId: 1, status: 1 });
+/**
+ * Statuses that keep the email, phone and social sign-in of an account reserved. A deleted
+ * account (DEACTIVATED) keeps them stored, so Restore can bring it back, but no longer blocks
+ * them: a new account of the same kind may use them.
+ */
+export const IDENTITY_HOLDING_STATUSES = [
+  'ACTIVE',
+  'INVITED',
+  'SUSPENDED',
+] as const satisfies readonly UserStatus[];
 
-userSchema.index(
-  { firebaseUid: 1 },
-  { unique: true, partialFilterExpression: { firebaseUid: { $type: 'string' } } },
-);
-
-for (const field of ['googleFirebaseUid', 'appleFirebaseUid'] as const) {
-  userSchema.index(
-    { [field]: 1 },
-    { unique: true, partialFilterExpression: { [field]: { $type: 'string' } } },
-  );
+/** Query filter for "accounts that hold their identity" (not deleted). */
+export function identityHoldingStatusFilter(): { status: { $in: UserStatus[] } } {
+  return { status: { $in: [...IDENTITY_HOLDING_STATUSES] } };
 }
+
+export const USER_IDENTITY_FIELDS = [
+  'email',
+  'phone',
+  'firebaseUid',
+  'googleFirebaseUid',
+  'appleFirebaseUid',
+] as const;
+export type UserIdentityField = (typeof USER_IDENTITY_FIELDS)[number];
+
+export interface UserIdentityIndex {
+  field: UserIdentityField;
+  name: string;
+  key: Record<string, 1>;
+  partialFilterExpression: Record<string, unknown>;
+}
+
+/**
+ * One person may have one account per kind (customer, driver, operator staff, admin staff,
+ * partner) with the same email, phone or Google/Apple sign-in; the app they sign in to decides
+ * which account is used. So every identity is unique per userType, only where it is set (many
+ * customers have no email, many staff have no phone), and only among accounts that are not
+ * deleted. `$in` in a partial index needs MongoDB 6.0 or newer.
+ *
+ * Existing databases get these from the migration (src/migrate-user-identity-indexes.ts), which
+ * also removes the old single-field indexes below. Start-up leaves them alone while the old ones
+ * are still there (IndexBootstrapService).
+ */
+export const USER_IDENTITY_INDEXES: readonly UserIdentityIndex[] = USER_IDENTITY_FIELDS.map(
+  (field) => ({
+    field,
+    name: `${field}_1_userType_1`,
+    key: { [field]: 1, userType: 1 },
+    partialFilterExpression: {
+      [field]: { $type: 'string' },
+      status: { $in: [...IDENTITY_HOLDING_STATUSES] },
+    },
+  }),
+);
+
+/** The indexes before one identity per account kind: unique across every kind and status. */
+export const LEGACY_USER_IDENTITY_INDEX_NAMES: readonly string[] = USER_IDENTITY_FIELDS.map(
+  (field) => `${field}_1`,
+);
+
+for (const index of USER_IDENTITY_INDEXES) {
+  userSchema.index(index.key, {
+    name: index.name,
+    unique: true,
+    partialFilterExpression: index.partialFilterExpression,
+  });
+}
+userSchema.index({ operatorId: 1, status: 1 });

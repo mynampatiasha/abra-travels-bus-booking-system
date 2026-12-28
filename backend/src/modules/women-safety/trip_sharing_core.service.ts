@@ -232,16 +232,7 @@ export class TripSharingCoreService {
     routePolyline?: string;
     message?: string;
   }> {
-    if (clientIp && this.rateLimiter) {
-      const decision = await this.rateLimiter.hit(
-        this.rateLimiter.key('shares', 'public', 'ip', clientIp),
-        60,
-        60,
-      );
-      if (!decision.allowed) {
-        throw new ApiException('RATE_LIMITED', 'Too many requests. Please wait a moment.');
-      }
-    }
+    await this.limitPublicUse(clientIp);
 
     const share = await this.shares.findOne({ token }).lean<TripShare>().exec();
     if (!share || share.isRevoked || new Date() > new Date(share.expiresAt)) {
@@ -295,6 +286,32 @@ export class TripSharingCoreService {
       stops: progress.stops,
       ...(routePolyline ? { routePolyline } : {}),
     };
+  }
+
+  /**
+   * The family page tells us it was opened in a browser. Reading the share does not count: the
+   * website's own server and the link previews of chat apps read it too, without a person.
+   */
+  async recordOpened(token: string, clientIp?: string): Promise<{ success: boolean }> {
+    await this.limitPublicUse(clientIp);
+    const now = new Date();
+    await this.shares
+      .updateOne({ token, isRevoked: false, expiresAt: { $gt: now } }, { $set: { openedAt: now } })
+      .exec();
+    // The same answer for an unknown link, so tokens cannot be guessed from it
+    return { success: true };
+  }
+
+  private async limitPublicUse(clientIp?: string): Promise<void> {
+    if (!clientIp || !this.rateLimiter) return;
+    const decision = await this.rateLimiter.hit(
+      this.rateLimiter.key('shares', 'public', 'ip', clientIp),
+      60,
+      60,
+    );
+    if (!decision.allowed) {
+      throw new ApiException('RATE_LIMITED', 'Too many requests. Please wait a moment.');
+    }
   }
 
   private async operatorName(operatorId?: Types.ObjectId): Promise<string | undefined> {

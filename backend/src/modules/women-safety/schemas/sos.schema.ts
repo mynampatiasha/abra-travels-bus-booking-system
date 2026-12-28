@@ -45,6 +45,10 @@ export interface SosAlert {
   resolutionReason?: string;
   proofFileIds?: string[];
   notes?: SosNote[];
+  /** The operator's staff member who said "I am handling this". Does not change the status. */
+  operatorHandling?: { byId: Types.ObjectId; byName: string; at: Date };
+  /** Short updates the operator wrote for the safety team. */
+  operatorUpdates?: SosNote[];
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -92,6 +96,32 @@ export const sosAlertSchema = new Schema<SosAlert>(
         createdAt: { type: Date, default: Date.now },
       },
     ],
+    // No defaults: alerts the operator never answered stay as they were
+    operatorHandling: {
+      type: new Schema(
+        {
+          byId: { type: Schema.Types.ObjectId },
+          byName: { type: String },
+          at: { type: Date },
+        },
+        { _id: false },
+      ),
+      default: undefined,
+    },
+    operatorUpdates: {
+      type: [
+        new Schema(
+          {
+            authorId: { type: Schema.Types.ObjectId },
+            authorName: { type: String },
+            note: { type: String },
+            createdAt: { type: Date },
+          },
+          { _id: false },
+        ),
+      ],
+      default: undefined,
+    },
   },
   { collection: 'sos_alerts', timestamps: true, versionKey: false },
 );

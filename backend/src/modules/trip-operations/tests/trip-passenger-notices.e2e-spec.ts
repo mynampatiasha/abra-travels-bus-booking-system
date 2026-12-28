@@ -244,8 +244,12 @@ describe('Trip delay and cancellation notices to passengers e2e (abra_trip_passe
 
     // The message log: one WhatsApp and one e-mail per booking contact, never twice
     const messages = await db('messages').find({ kind: 'TRIP_DELAYED' }).toArray();
+    // The bus owner gets one WhatsApp and one e-mail of their own, which belong to no booking
+    const toOwner = messages.filter((row) => !row.bookingId);
+    expect(toOwner.map((row) => row.channel).sort()).toEqual(['EMAIL', 'WHATSAPP']);
+    expect(toOwner.every((row) => String(row.userId) === operatorId.toHexString())).toBe(true);
     const byBooking = new Map<string, any[]>();
-    for (const row of messages) {
+    for (const row of messages.filter((message) => message.bookingId)) {
       const key = String(row.bookingId);
       byBooking.set(key, [...(byBooking.get(key) ?? []), row]);
     }
@@ -342,11 +346,16 @@ describe('Trip delay and cancellation notices to passengers e2e (abra_trip_passe
     expect(await notices(owner, 'booking.cancelled')).toHaveLength(0);
     // Anna's booking contact gets the trip_cancelled message; the partner's traveller does not
     const sent = await db('messages').find({ kind: 'TRIP_CANCELLED' }).toArray();
-    expect(sent.map((row) => String(row.bookingId))).toEqual([
+    const toTravellers = sent.filter((row) => row.bookingId);
+    expect(toTravellers.map((row) => String(row.bookingId))).toEqual([
       ids.annaOnCancelled.toHexString(),
       ids.annaOnCancelled.toHexString(),
     ]);
-    expect(sent.map((row) => row.channel).sort()).toEqual(['EMAIL', 'WHATSAPP']);
+    expect(toTravellers.map((row) => row.channel).sort()).toEqual(['EMAIL', 'WHATSAPP']);
+    // The same for the bus owner: one of each
+    const toOwner = sent.filter((row) => !row.bookingId);
+    expect(toOwner.map((row) => row.channel).sort()).toEqual(['EMAIL', 'WHATSAPP']);
+    expect(toOwner.every((row) => String(row.userId) === operatorId.toHexString())).toBe(true);
   });
 
   it('a customer who cancelled seats herself still gets her own notice (only TRIP_CANCELLED is folded into the trip notice)', async () => {

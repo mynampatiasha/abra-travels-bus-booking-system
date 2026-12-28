@@ -8,12 +8,17 @@ import 'package:shared_ui/shared_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/providers.dart';
+import '../dashboard/dashboard_scope.dart';
 import 'live_buses_map.dart';
 
 /// Every running trip. A failed request is an error, not an empty list.
-final adminTrackingTripsProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
+final adminTrackingTripsProvider = FutureProvider.autoDispose
+    .family<List<Map<String, dynamic>>, DashboardScope?>((ref, scope) async {
   final client = ref.watch(appDependenciesProvider).apiClient;
-  final res = await client.get('admin/tracking/trips');
+  final res = await client.get(
+    'admin/tracking/trips',
+    query: scope?.reportFilters ?? const <String, String>{},
+  );
   final data = res.data;
   final list = data is List ? data : (data is Map ? data['trips'] as List? : null) ?? const [];
   return list.map((e) {
@@ -22,6 +27,10 @@ final adminTrackingTripsProvider = FutureProvider.autoDispose<List<Map<String, d
     return trip;
   }).toList();
 });
+
+/// A position came lately (the dashboard's "Buses live now").
+bool _hasSignal(Map<String, dynamic> trip) =>
+    trip['hasPosition'] != false && trip['state'] != 'OFFLINE' && trip['status'] != 'SIGNAL_LOST';
 
 const _statusLabels = <String, String>{
   'LIVE': 'Live',
@@ -48,14 +57,18 @@ String _lastSignal(Map<String, dynamic> trip) {
 
 /// Live Bus Tracking.
 class AdminTrackingPage extends ConsumerStatefulWidget {
-  const AdminTrackingPage({super.key});
+  const AdminTrackingPage({this.scope, super.key});
+
+  /// The dashboard's filters, when "Buses live now" opened the page.
+  final DashboardScope? scope;
 
   @override
   ConsumerState<AdminTrackingPage> createState() => _AdminTrackingPageState();
 }
 
 class _AdminTrackingPageState extends ConsumerState<AdminTrackingPage> {
-  String _status = 'ALL';
+  late DashboardScope? _scope = widget.scope;
+  late String _status = widget.scope == null ? 'ALL' : 'SIGNAL';
   String? _selected;
   String _search = '';
   DateTime? _updatedAt;
@@ -73,12 +86,12 @@ class _AdminTrackingPageState extends ConsumerState<AdminTrackingPage> {
         // Many buses send often: reload at most once every 5 seconds
         _soon ??= Timer(const Duration(seconds: 5), () {
           _soon = null;
-          ref.invalidate(adminTrackingTripsProvider);
+          ref.invalidate(adminTrackingTripsProvider(_scope));
         });
       }
     });
     _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      ref.invalidate(adminTrackingTripsProvider);
+      ref.invalidate(adminTrackingTripsProvider(_scope));
     });
   }
 
@@ -92,16 +105,20 @@ class _AdminTrackingPageState extends ConsumerState<AdminTrackingPage> {
 
   @override
   Widget build(BuildContext context) {
-    final trips = ref.watch(adminTrackingTripsProvider);
+    final trips = ref.watch(adminTrackingTripsProvider(_scope));
     final all = trips.value ?? const <Map<String, dynamic>>[];
-    ref.listen(adminTrackingTripsProvider, (_, next) {
+    ref.listen(adminTrackingTripsProvider(_scope), (_, next) {
       if (next.hasValue && !next.isLoading && !next.hasError) {
         setState(() => _updatedAt = DateTime.now());
       }
     });
     final query = _search.trim().toLowerCase();
     final shown = all.where((t) {
-      if (_status != 'ALL' && t['status'] != _status) return false;
+      if (_status == 'SIGNAL') {
+        if (!_hasSignal(t)) return false;
+      } else if (_status != 'ALL' && t['status'] != _status) {
+        return false;
+      }
       if (query.isEmpty) return true;
       return ['${t['busRegistration']}', _route(t), '${t['driverName']}', '${t['operatorName']}']
           .any((v) => v.toLowerCase().contains(query));
@@ -123,6 +140,7 @@ class _AdminTrackingPageState extends ConsumerState<AdminTrackingPage> {
                 value: _status,
                 items: [
                   const DropdownMenuItem(value: 'ALL', child: Text('All statuses')),
+                  const DropdownMenuItem(value: 'SIGNAL', child: Text('Live now')),
                   for (final entry in _statusLabels.entries)
                     DropdownMenuItem(value: entry.key, child: Text(entry.value)),
                 ],
@@ -131,7 +149,7 @@ class _AdminTrackingPageState extends ConsumerState<AdminTrackingPage> {
               IconButton(
                 tooltip: 'Refresh',
                 icon: const Icon(Icons.refresh),
-                onPressed: () => ref.invalidate(adminTrackingTripsProvider),
+                onPressed: () => ref.invalidate(adminTrackingTripsProvider(_scope)),
               ),
             ],
           ),
@@ -162,6 +180,27 @@ class _AdminTrackingPageState extends ConsumerState<AdminTrackingPage> {
                 ),
             ],
           ),
+          if (_scope case final scope?)
+            Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                AbraFilterChips(chips: scope.chips()),
+                if (trips.hasValue)
+                  Text(
+                    '${shown.map((t) => '${t['busRegistration']}').toSet().length} shown',
+                    key: const Key('tracking-shown'),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                TextButton(
+                  onPressed: () => setState(() {
+                    _scope = null;
+                    _status = 'ALL';
+                  }),
+                  child: const Text('Show all'),
+                ),
+              ],
+            ),
           const SizedBox(height: 12),
           if (trips.hasError)
             Card(

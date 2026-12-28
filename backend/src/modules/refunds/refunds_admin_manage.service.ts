@@ -13,6 +13,12 @@ import { RefundGatewayUnavailable } from '../payments/payment_gateway';
 import { PaymentsCustomerService } from '../payments/payments_customer.service';
 import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
 import {
+  type DashboardScope,
+  indiaDayRange,
+  PENDING_REFUND_STATUSES,
+  refundScope,
+} from '../reports/dashboard_scope';
+import {
   type CancelResultView,
   MAX_REFUND_ATTEMPTS,
   REFUND_MODEL,
@@ -37,7 +43,7 @@ import { operatorName } from '../operators/operator-name';
 /** How long a refund whose gateway is not available here waits before it is checked again. */
 const GATEWAY_UNAVAILABLE_WAIT_MS = 60 * 60_000;
 
-export interface RefundListQuery {
+export interface RefundListQuery extends DashboardScope {
   search?: string | undefined;
   status?: RefundStatus | undefined;
   bearer?: RefundBearer | undefined;
@@ -92,8 +98,31 @@ export class RefundsAdminService {
     return where;
   }
 
-  async summary(): Promise<RefundSummary> {
+  /** The refunds of the dashboard filters (any status), or no condition when not opened from it. */
+  private async dashboardWhere(scope: DashboardScope): Promise<Record<string, unknown>> {
+    if (!scope.dashboardCard) return {};
+    return {
+      createdAt: indiaDayRange(scope),
+      ...(await refundScope(this.connection, scope)),
+    };
+  }
+
+  /** The list's condition; from the dashboard card, waiting and processing until a status is picked. */
+  private async listWhere(
+    query: Omit<RefundListQuery, 'page' | 'pageSize'>,
+  ): Promise<Record<string, unknown>> {
+    return {
+      ...(query.dashboardCard && !query.status
+        ? { status: { $in: [...PENDING_REFUND_STATUSES] } }
+        : {}),
+      ...(await this.dashboardWhere(query)),
+      ...this.where(query),
+    };
+  }
+
+  async summary(scope: DashboardScope = {}): Promise<RefundSummary> {
     const groups = await this.refunds.aggregate<{ _id: RefundStatus; count: number }>([
+      { $match: await this.dashboardWhere(scope) },
       { $group: { _id: '$status', count: { $sum: 1 } } },
     ]);
     const count = (status: RefundStatus) => groups.find((g) => g._id === status)?.count ?? 0;
@@ -106,7 +135,7 @@ export class RefundsAdminService {
   }
 
   async list(query: RefundListQuery): Promise<PaginatedResult<AdminRefundRow>> {
-    const where = this.where(query);
+    const where = await this.listWhere(query);
     const [total, rows] = await Promise.all([
       this.refunds.countDocuments(where),
       this.refunds
@@ -125,7 +154,7 @@ export class RefundsAdminService {
     query: Omit<RefundListQuery, 'page' | 'pageSize'>,
   ): Promise<PaginatedResult<AdminRefundRow>> {
     const rows = await this.refunds
-      .find(this.where(query))
+      .find(await this.listWhere(query))
       .sort({ createdAt: -1, _id: -1 })
       .limit(20_000)
       .lean<RefundDoc[]>()

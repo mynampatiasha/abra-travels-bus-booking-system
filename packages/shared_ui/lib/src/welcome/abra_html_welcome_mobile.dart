@@ -5,11 +5,15 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
+import 'abra_html_welcome_controller.dart';
+
 class AbraHtmlWelcome extends StatefulWidget {
   const AbraHtmlWelcome({
     required this.asset,
     required this.onSignIn,
     this.onSkip,
+    this.controller,
+    this.onMessage,
     super.key,
   });
 
@@ -19,6 +23,8 @@ class AbraHtmlWelcome extends StatefulWidget {
 
   /// Signs in when not given.
   final VoidCallback? onSkip;
+  final AbraHtmlWelcomeController? controller;
+  final ValueChanged<Map<String, dynamic>>? onMessage;
 
   @override
   State<AbraHtmlWelcome> createState() => _AbraHtmlWelcomeState();
@@ -44,6 +50,18 @@ class _AbraHtmlWelcomeState extends State<AbraHtmlWelcome> {
         }
       }
     } catch (_) {}
+    widget.controller?.attach(_sendToWebView);
+  }
+
+  void _sendToWebView(Map<String, Object?> message) {
+    final ctrl = _controller;
+    if (ctrl == null) return;
+    final payload = jsonEncode(message);
+    unawaited(
+      ctrl.runJavaScript(
+        'window.__abraReceive && window.__abraReceive($payload);',
+      ),
+    );
   }
 
   void _onMessage(JavaScriptMessage message) {
@@ -52,7 +70,23 @@ class _AbraHtmlWelcomeState extends State<AbraHtmlWelcome> {
       if (data['type'] != 'abra_welcome') return;
       if (data['action'] == 'signin') widget.onSignIn();
       if (data['action'] == 'skip') (widget.onSkip ?? widget.onSignIn)();
+      widget.onMessage?.call(data);
     } catch (_) {}
+  }
+
+  @override
+  void didUpdateWidget(covariant AbraHtmlWelcome oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller?.detach();
+      widget.controller?.attach(_sendToWebView);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller?.detach();
+    super.dispose();
   }
 
   @override

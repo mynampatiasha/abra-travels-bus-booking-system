@@ -35,6 +35,8 @@ FakeBackend withPlaces(Persona persona) => FakeBackend(persona)
     'address': 'Hosur Main Road',
     'status': 'PENDING',
     'reason': null,
+    'latitude': 12.7409,
+    'longitude': 77.8253,
     'requestedAt': DateTime.now()
         .subtract(const Duration(hours: 3))
         .toIso8601String(),

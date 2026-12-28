@@ -106,6 +106,27 @@ export class RoutesClientManageService {
         throw new ApiException('VALIDATION_FAILED', `Stop ${i + 1} is earlier than the stop before it`);
       }
     }
+    this.validateStopPlaces(from, to, stops);
+  }
+
+  /** No stop twice, a place to get on in the From city and a place to get off in the To city. */
+  private validateStopPlaces(from: string, to: string, stops: ClientRouteStopView[]): void {
+    const seen = new Set<string>();
+    for (const stop of stops) {
+      const key = stop.placeId || `${stop.name}|${stop.city}`.toLowerCase();
+      if (seen.has(key)) {
+        throw new ApiException('VALIDATION_FAILED', `${stop.name} is in the list twice. Remove one of them.`);
+      }
+      seen.add(key);
+    }
+    const inCity = (stop: ClientRouteStopView, city: string) =>
+      (stop.city ?? '').trim().toLowerCase() === city.trim().toLowerCase();
+    if (!stops.some((s) => s.type !== 'DROPPING' && inCity(s, from))) {
+      throw new ApiException('VALIDATION_FAILED', `Add a boarding stop in ${from.trim()}.`);
+    }
+    if (!stops.some((s) => s.type !== 'BOARDING' && inCity(s, to))) {
+      throw new ApiException('VALIDATION_FAILED', `Add a dropping stop in ${to.trim()}.`);
+    }
   }
 
   private toView(route: StoredRouteDoc, tripsCount = 0, faresCount = 0, schedulesCount = 0): ClientRouteView {

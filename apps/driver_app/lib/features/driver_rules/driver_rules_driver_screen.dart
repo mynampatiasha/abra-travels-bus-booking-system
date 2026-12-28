@@ -21,6 +21,10 @@ class ChecklistData {
     required this.route,
     required this.bus,
     required this.items,
+    this.startOdometer,
+    this.plannedArrivalText,
+    this.awayKm,
+    this.lastStop,
   });
 
   factory ChecklistData.fromJson(Map<String, dynamic> json) => ChecklistData(
@@ -31,12 +35,26 @@ class ChecklistData {
             .whereType<Map>()
             .map((m) => ChecklistItem.fromJson(m.cast<String, dynamic>()))
             .toList(),
+        startOdometer: json['startOdometer'] is num ? json['startOdometer'] as num : null,
+        plannedArrivalText: _warning(json)['plannedArrivalText'] as String?,
+        awayKm: _warning(json)['awayKm'] as num?,
+        lastStop: _warning(json)['lastStop'] as String?,
       );
+
+  static Map<Object?, Object?> _warning(Map<String, dynamic> json) =>
+      json['endWarning'] is Map ? json['endWarning'] as Map : const <Object?, Object?>{};
 
   final String tripCode;
   final String route;
   final String bus;
   final List<ChecklistItem> items;
+
+  /// "End of trip" only: the reading given before the start, and what looks
+  /// unusual about ending now (well before the planned arrival, far from the last stop).
+  final num? startOdometer;
+  final String? plannedArrivalText;
+  final num? awayKm;
+  final String? lastStop;
 }
 
 class ChecklistItem {
@@ -189,8 +207,10 @@ mixin _ChecklistAnswers<T extends ConsumerStatefulWidget> on ConsumerState<T> {
 
   Widget itemInput(ChecklistItem item) {
     if (item.type == 'number') {
-      return TextField(
+      // Starts from the kept answer: the list rebuilds this box after scrolling
+      return TextFormField(
         key: Key('answer-${item.id}'),
+        initialValue: answers[item.id],
         keyboardType: TextInputType.number,
         decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
         onChanged: (v) => setState(() {
@@ -487,16 +507,72 @@ class _EndTripState extends ConsumerState<DriverEndTripChecklistScreen> with _Ch
     super.dispose();
   }
 
+  Future<bool> _ask({required Key key, required String title, required String body, required String yes}) async {
+    final l10n = AbraLocalizations.of(context);
+    final answer = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        key: key,
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+            key: const Key('ask-go-back'),
+            onPressed: () => Navigator.pop(dialog, false),
+            child: Text(l10n.text(DriverStrings.endNowGoBack)),
+          ),
+          FilledButton(
+            key: const Key('ask-yes'),
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFEF4444)),
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(yes),
+          ),
+        ],
+      ),
+    );
+    return answer ?? false;
+  }
+
   Future<void> _end(ChecklistData data) async {
     final l10n = AbraLocalizations.of(context);
+    final reading = odometerReading(data.items);
+    final start = data.startOdometer;
+    final kmLow = reading != null && start != null && reading < start;
+    if (kmLow &&
+        !await _ask(
+          key: const Key('ask-km'),
+          title: l10n.text(DriverStrings.kmLowTitle),
+          body: l10n.text(DriverStrings.kmLowBody, <String, Object?>{'end': '$reading', 'start': '$start'}),
+          yes: l10n.text(DriverStrings.kmStartWrong),
+        )) {
+      return;
+    }
+    if (!mounted) return;
+    final planned = data.plannedArrivalText;
+    final away = data.awayKm;
+    if ((planned != null || away != null) &&
+        !await _ask(
+          key: const Key('ask-end-now'),
+          title: l10n.text(DriverStrings.endNowTitle),
+          body: <String>[
+            if (planned != null) l10n.text(DriverStrings.endNowEarly, <String, Object?>{'time': planned}),
+            if (away != null)
+              l10n.text(DriverStrings.endNowFar, <String, Object?>{'km': '$away', 'stop': data.lastStop ?? ''}),
+            l10n.text(DriverStrings.endNowNote),
+          ].join('\n\n'),
+          yes: l10n.text(DriverStrings.endTripButton),
+        )) {
+      return;
+    }
+    if (!mounted) return;
     setState(() {
       busy = true;
       error = null;
     });
     try {
-      final reading = odometerReading(data.items);
       await ref.read(driverApiClientProvider).post('/driver/trips/${widget.tripId}/end-checklist', body: <String, Object?>{
         'odometer': ?reading,
+        if (kmLow) 'odometerConfirmed': true,
         'items': answerBody(data.items),
       });
       ref.invalidate(driverTripsProvider);

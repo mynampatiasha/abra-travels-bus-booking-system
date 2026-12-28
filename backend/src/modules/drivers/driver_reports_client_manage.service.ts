@@ -12,6 +12,9 @@ import { type RemindDriverReportDto } from './dto/driver_rules.dto';
 import { DRIVER_REPORT_MODEL, type DriverReport } from './schemas/driver-report.schema';
 import { TRIP_CHECK_MODEL, type TripCheck } from './schemas/trip-check.schema';
 import { csvQuote } from './driver_csv';
+import { computeReportDueAt, istDateString } from './driver_reports_snapshot';
+import { mergeDefaultReportTypes } from './driver_rules_effective';
+import { type DriverRule } from './schemas/driver-rule.schema';
 
 export interface ClientDriverReportQuery {
   q?: string;
@@ -113,14 +116,29 @@ export class DriverReportsClientManageService {
     }> = [];
 
     const now = new Date();
-    const today = now.toISOString().slice(0, 10);
+    const today = istDateString(now);
+    const opRule = (await this.driverReports.db
+      ?.collection('driverRules')
+      ?.findOne({ operatorId: opOid })) as DriverRule | null | undefined;
+    const reportTypes = mergeDefaultReportTypes(opRule?.reports, opRule?.deletedReportIds);
+    const dailyRt = reportTypes.find((r) => r.id === 'daily' || r.freq === 'DAILY') ?? {
+      id: 'daily',
+      name: 'Daily report',
+      freq: 'DAILY' as const,
+      dueTime: '22:00',
+      active: true,
+      fields: [],
+    };
+    if (!dailyRt.active) return missingList;
+    const dueAt = computeReportDueAt(today, dailyRt);
+    const dueTimeStr = dailyRt.dueTime || '22:00';
 
     for (const d of drivers) {
       const existing = await this.driverReports
         .findOne({
           operatorId: opOid,
           driverId: d._id,
-          typeId: 'daily',
+          typeId: dailyRt.id,
           period: today,
           status: { $in: ['SUBMITTED', 'APPROVED'] },
         })
@@ -131,11 +149,11 @@ export class DriverReportsClientManageService {
         missingList.push({
           driverId: d._id.toHexString(),
           driver: d.name || d.email || 'Captain',
-          reportType: 'Daily report',
-          typeId: 'daily',
+          reportType: dailyRt.name,
+          typeId: dailyRt.id,
           period: today,
-          due: `${today} 22:00`,
-          state: now.getUTCHours() >= 22 ? 'OVERDUE' : 'DUE',
+          due: `${today} ${dueTimeStr}`,
+          state: now.getTime() > dueAt.getTime() ? 'OVERDUE' : 'DUE',
         });
       }
     }
@@ -187,6 +205,18 @@ export class DriverReportsClientManageService {
     return { sent: true, message: `Captain reminded about ${dto.reportType}.` };
   }
 
+  private async reviewerNameOf(actor: AuthenticatedUserActor): Promise<string> {
+    if (Types.ObjectId.isValid(actor.userId)) {
+      const user = await this.users
+        .findById(actor.userId, { name: 1 })
+        .lean<{ name?: string }>()
+        .exec();
+      const name = user?.name?.trim();
+      if (name) return name;
+    }
+    return 'Operator';
+  }
+
   async approveReport(
     operatorId: string,
     reportId: string,
@@ -205,7 +235,7 @@ export class DriverReportsClientManageService {
     }
 
     const previousStatus = report.status;
-    const reviewerName = (actor as any).name || 'Operator';
+    const reviewerName = await this.reviewerNameOf(actor);
     const roleKeys = (await this.permissions.forActor(actor)).roleKeys;
 
     // Status change, event and audit row are one transaction: all three happen or none
@@ -264,6 +294,9 @@ export class DriverReportsClientManageService {
     comment: string,
     actor: AuthenticatedUserActor,
   ) {
+    if (!comment || !comment.trim()) {
+      throw new ApiException('VALIDATION_FAILED', 'A reason is required to send a report back.');
+    }
     if (!Types.ObjectId.isValid(reportId)) {
       throw new ApiException('RESOURCE_NOT_FOUND', 'Report not found.');
     }
@@ -277,7 +310,7 @@ export class DriverReportsClientManageService {
     }
 
     const previousStatus = report.status;
-    const reviewerName = (actor as any).name || 'Operator';
+    const reviewerName = await this.reviewerNameOf(actor);
     const roleKeys = (await this.permissions.forActor(actor)).roleKeys;
 
     // Status change, event and audit row are one transaction: all three happen or none

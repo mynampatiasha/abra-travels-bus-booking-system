@@ -36,6 +36,16 @@ export class CityRepository {
       .exec();
   }
 
+  /** Every active city, the popular ones first. */
+  active(limit: number): Promise<StoredCity[]> {
+    return this.model
+      .find({ isActive: true })
+      .sort({ isPopular: -1, sortOrder: 1, name: 1 })
+      .limit(limit)
+      .lean<StoredCity[]>()
+      .exec();
+  }
+
   findActiveByIds(ids: readonly Types.ObjectId[]): Promise<StoredCity[]> {
     return this.model
       .find({ _id: { $in: ids }, isActive: true })
@@ -79,6 +89,19 @@ export class CityRepository {
       this.model.countDocuments(match).exec(),
     ]);
     return { items, total };
+  }
+
+  /** How many places (not deleted) each of these cities has, by city id. */
+  async placeCounts(cityIds: readonly Types.ObjectId[]): Promise<Map<string, number>> {
+    if (cityIds.length === 0) return new Map();
+    const rows = await this.model.db
+      .collection('locations')
+      .aggregate<{ _id: Types.ObjectId; count: number }>([
+        { $match: { cityId: { $in: [...cityIds] }, deletedAt: null } },
+        { $group: { _id: '$cityId', count: { $sum: 1 } } },
+      ])
+      .toArray();
+    return new Map(rows.map((row) => [row._id.toHexString(), row.count]));
   }
 
   async insert(city: City, session: ClientSession): Promise<StoredCity> {

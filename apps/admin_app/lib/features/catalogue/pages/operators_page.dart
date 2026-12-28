@@ -12,6 +12,7 @@ import '../../../l10n/admin_strings.dart';
 import '../../../routing/admin_routes.dart';
 import '../../invitations/invitations_page.dart';
 import '../../reviews/reviews_page.dart';
+import '../../dashboard/dashboard_scope.dart';
 import '../catalogue_repository.dart';
 import '../widgets/catalogue_common.dart';
 import '../widgets/record_actions.dart';
@@ -21,9 +22,12 @@ import '../widgets/resource_page.dart';
 /// Operators. Platform staff see all and decide their status; operator
 /// staff see their own operator and may edit its profile.
 class OperatorsPage extends ConsumerWidget {
-  const OperatorsPage({this.initialSearch, super.key});
+  const OperatorsPage({this.initialSearch, this.scope, super.key});
 
   final String? initialSearch;
+
+  /// The dashboard's filters, when "Active operators" opened the page.
+  final DashboardScope? scope;
 
   static const _fields = <FieldSpec>[
     TextSpec('companyName', AdminStrings.fieldCompanyName, isRequired: true),
@@ -43,6 +47,8 @@ class OperatorsPage extends ConsumerWidget {
       scrollWholePage: true,
       path: 'admin/operators',
       initialSearch: initialSearch,
+      initialFilters: scope?.listFilters ?? const <String, String>{},
+      initialFilterChips: scope?.chips() ?? const <AbraFilterChipData>[],
       createLabelKey: AdminStrings.opInvite,
       exportPath: access.can(PermissionKeys.operatorsExport)
           ? 'admin/operators'
@@ -75,7 +81,17 @@ class OperatorsPage extends ConsumerWidget {
             var ownerName = '';
             if (ownerRaw is Map) {
               final n = ownerRaw['name']?.toString().trim();
-              if (n != null && n.isNotEmpty && n != 'null') ownerName = n;
+              if (n != null && n.isNotEmpty && n != 'null') {
+                ownerName = n;
+              } else {
+                // The owner has a login but gave no name yet.
+                for (final key in const <String>['phone', 'email']) {
+                  final value = ownerRaw[key]?.toString().trim() ?? '';
+                  if (value.isEmpty || value == 'null') continue;
+                  ownerName = '$value (name not added)';
+                  break;
+                }
+              }
             } else if (ownerRaw != null) {
               final s = ownerRaw.toString().trim();
               if (s.isNotEmpty && s != 'null' && !s.startsWith('{')) ownerName = s;

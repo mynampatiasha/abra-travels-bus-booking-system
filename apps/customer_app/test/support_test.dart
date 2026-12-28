@@ -191,6 +191,36 @@ void main() {
     });
   });
 
+  testWidgets('the ticket page has no star button over Send; the list is new after coming back', (tester) async {
+    var status = 'OPEN';
+    await openSupport(tester, (request) async => backend(
+      tickets: [ticket(status: status)],
+      detail: ticket(status: status),
+    )(request));
+    expect(find.text('OPEN'), findsOneWidget);
+    await tester.tap(find.text('Payment failed'));
+    await settle(tester);
+    expect(find.byType(FloatingActionButton).hitTestable(), findsNothing);
+    final send = tester.getRect(find.byIcon(Icons.send));
+    expect(send.right, greaterThan(300));
+
+    status = 'RESOLVED';
+    Navigator.of(tester.element(find.byIcon(Icons.send))).pop();
+    await settle(tester);
+    expect(find.text('RESOLVED'), findsOneWidget);
+    expect(find.text('OPEN'), findsNothing);
+
+    // The app goes to another page (a notification was tapped): the ticket closes
+    await tester.tap(find.text('Payment failed'));
+    await settle(tester);
+    expect(find.byIcon(Icons.send), findsOneWidget);
+    ProviderScope.containerOf(
+      tester.element(find.byType(MaterialApp)),
+    ).read(customerRouterProvider).go('/profile');
+    await settle(tester);
+    expect(find.byIcon(Icons.send), findsNothing);
+  });
+
   group('Raising a ticket', () {
     Future<void> fillAndOpen(WidgetTester tester) async {
       await tester.tap(find.text('Create a ticket'));

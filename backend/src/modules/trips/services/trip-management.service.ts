@@ -26,6 +26,8 @@ import { type Trip, type TripPoint, type TripStatus } from '../schemas/trip.sche
 import { planOf, tripFieldsOf, type TripPlan, type TripPlanContext } from './trip-plan';
 import { addDays, isCalendarDate, localDateOf } from './travel-date';
 import { assertBusDocumentsValid } from '../bus_document_check';
+import { allocateTripCodes } from '../trip_codes';
+import { allSeatsFree, insertTripSeats, layoutSeatsOf } from '../trip_seat_inventory';
 
 /** How far ahead a trip can be planned. */
 export const TRIP_PLANNING_HORIZON_DAYS = 180;
@@ -62,6 +64,8 @@ export interface ManagedTripView {
   startingFarePaise: number;
   currency: string;
   bus: Trip['bus'];
+  /** Who drives; null while nobody is chosen. */
+  driverName: string | null;
   boardingPoints: ManagedTripPointView[];
   droppingPoints: ManagedTripPointView[];
   seatCounts: Trip['seatCounts'];
@@ -94,6 +98,7 @@ export function managedTripViewOf(trip: StoredTrip): ManagedTripView {
     startingFarePaise: trip.startingFarePaise,
     currency: trip.currency,
     bus: { ...trip.bus, amenities: [...trip.bus.amenities] },
+    driverName: trip.driverName || null,
     boardingPoints: points(trip.boardingPoints),
     droppingPoints: points(trip.droppingPoints),
     seatCounts: { ...trip.seatCounts },
@@ -200,14 +205,19 @@ export class TripManagementService {
     input: CreateTripDto,
     client: ClientRequestInfo,
   ): Promise<ManagedTripView> {
-    const { fields } = await this.build(input, undefined);
+    const { fields, context } = await this.build(input, undefined);
+    // The number and route name people read, as on a trip the bus owner makes
+    const [tripCode] = await allocateTripCodes(this.connection, 1);
     const created = await this.changes.run({
       actor,
       client,
       action: 'catalogue.created',
       entityType: 'trip',
       before: {},
-      apply: (session) => this.trips.insertOne({ ...fields, status: 'DRAFT' }, { session }),
+      apply: (session) => this.trips.insertOne(
+          { ...fields, tripCode, route: context.route.name, status: 'DRAFT' },
+          { session },
+        ),
       describe: auditStateOf,
       operatorIdOf: (record) => record.operatorId,
     });
@@ -234,10 +244,10 @@ export class TripManagementService {
 
   /**
    * Puts a draft on sale. Refused unless, right now: the operator is ACTIVE, the bus is ACTIVE
-   * with a seat capacity and an active bus type, the route is ACTIVE with active origin and
+   * with a seat capacity, a seat layout and an active bus type, the route is ACTIVE with active origin and
    * destination cities, every boarding and dropping location is active, the departure is in the
    * future, and the bus is not committed to another trip at the same time. The trip takes fresh
-   * copies of bus and locations at this moment.
+   * copies of bus and locations at this moment, and its seats are made from the bus's layout.
    */
   async publish(
     actor: AuthenticatedUserActor,
@@ -252,8 +262,14 @@ export class TripManagementService {
     if (operator.status !== 'ACTIVE') throw invalid('The operator is not active.');
     if (context.bus.status !== 'ACTIVE') throw invalid('The bus is not active.');
     if (!context.busType.isActive) throw invalid('The bus type is not active.');
-    const capacity = context.bus.seatCapacity;
-    if (!capacity) throw invalid('The bus has no seat capacity.');
+    if (!context.bus.seatCapacity) throw invalid('The bus has no seat capacity.');
+    const layoutVersionId = context.bus.activeSeatLayoutVersionId;
+    const seats = await layoutSeatsOf(this.connection, layoutVersionId);
+    if (!layoutVersionId || seats.length === 0) {
+      throw invalid(
+        'The bus has no seat layout. Add its seats in Seat layouts, then publish the trip.',
+      );
+    }
     if (context.route.status !== 'ACTIVE') throw invalid('The route is not active.');
     const endCities = [context.route.originCityId, context.route.destinationCityId];
     if ((await this.cities.findActiveByIds(endCities)).length !== endCities.length) {
@@ -287,14 +303,15 @@ export class TripManagementService {
             ...withoutOwner(fields),
             status: 'SCHEDULED',
             publishedAt: new Date(),
-            // Until seat inventory exists every seat of the bus is available
-            seatCounts: { total: capacity, available: capacity, locked: 0, booked: 0, blocked: 0 },
+            seatLayoutVersionId: layoutVersionId,
+            seatCounts: allSeatsFree(seats.length),
           },
         },
         undefined,
         // Guards against two publish requests at once
         { status: 'DRAFT' },
         async (saved, session) => {
+          await insertTripSeats(this.connection, saved, seats, saved.startingFarePaise, session);
           if (!this.outbox) return;
           await recordTripPeopleEvent(this.outbox, this.connection, 'trip.published', saved._id, session);
         },

@@ -166,6 +166,29 @@ void main() {
       expect(find.byKey(const Key('odometer')), findsNothing);
     });
 
+    testWidgets('the typed reading is still in the box after scrolling away and back', (tester) async {
+      tester.view.physicalSize = const Size(400, 500);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(_app((path, req) async => FakeResponse.ok(<String, Object?>{
+        'route': 'A to B',
+        'items': <Object?>[
+          item('odo_end', 'End odometer reading (km)', 'number'),
+          for (var i = 0; i < 25; i++) item('q$i', 'Question $i', 'yesno'),
+        ],
+      }), const DriverEndTripChecklistScreen(tripId: 't1')));
+      await _settle(tester);
+      await tester.enterText(find.byKey(const Key('answer-odo_end')), '1560');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await tester.drag(find.byType(ListView), const Offset(0, -2500));
+      await _settle(tester);
+      expect(find.byKey(const Key('answer-odo_end')), findsNothing);
+      await tester.drag(find.byType(ListView), const Offset(0, 4000));
+      await _settle(tester);
+      expect(find.text('1560'), findsOneWidget);
+    });
+
     testWidgets('without such a question the separate box stays', (tester) async {
       final sent = await endTrip(tester, <Object?>[], const Key('odometer'));
       expect((sent.single! as Map)['odometer'], 1560);

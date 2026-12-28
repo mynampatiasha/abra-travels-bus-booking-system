@@ -440,6 +440,9 @@ class FakeBackend {
     if (path.startsWith('catalogue/')) return _catalogue(request);
     if (path.startsWith('admin/feature-flags')) return _featureFlags(request);
     if (path.startsWith('admin/maintenance')) return _maintenance(request);
+    if (path == 'admin/trips' && request.method == 'GET') {
+      return _adminTrips(request);
+    }
     // The admin lists (`admin/banners`) behave like the catalogue ones.
     if (path.startsWith('admin/')) return _catalogue(request);
     if (path == 'settings/integrations' ||
@@ -452,6 +455,118 @@ class FakeBackend {
     if (path.startsWith('notifications')) return _notifications(request);
     if (path.startsWith('onboarding/')) return _onboarding(request);
     return FakeResponse.error(404, 'RESOURCE_NOT_FOUND');
+  }
+
+  FakeResponse _adminTrips(RecordedRequest request) {
+    final now = DateTime.now();
+    final q = request.options.queryParameters;
+    final rawTrips = of('trips').where((t) {
+      if (persona.operatorId == null) return true;
+      return '${t['operatorId']}' == persona.operatorId;
+    });
+    final routes = of('routes');
+    final ops = of('operators');
+
+    final mapped = <JsonMap>[];
+    for (final t in rawTrips) {
+      final busMap = t['bus'] is Map ? t['bus'] as Map : null;
+      final seatCounts = t['seatCounts'] is Map ? t['seatCounts'] as Map : null;
+      final totalSeats = (t['totalSeats'] as num?)?.toInt() ??
+          (seatCounts?['total'] as num?)?.toInt() ??
+          40;
+      final avail = (seatCounts?['available'] as num?)?.toInt() ?? totalSeats;
+      final booked = (t['bookedSeats'] as num?)?.toInt() ??
+          (seatCounts?['booked'] as num?)?.toInt() ??
+          (totalSeats - avail);
+      final routeId = t['routeId']?.toString() ?? '';
+      final routeDoc = routes.where((r) => '${r['id']}' == routeId).firstOrNull;
+      final routeName = (t['route'] as String?) ?? (routeDoc?['name'] as String?) ?? '';
+      final opId = t['operatorId']?.toString() ?? '';
+      final opDoc = ops.where((o) => '${o['id']}' == opId).firstOrNull;
+      final opName = (t['operatorName'] as String?) ??
+          (opDoc?['displayName'] as String?) ??
+          (opDoc?['companyName'] as String?) ??
+          'Operator';
+
+      mapped.add(<String, Object?>{
+        ...t,
+        'code': t['code'] ?? 'TRP-1001',
+        'operatorName': opName,
+        'route': routeName,
+        'routeRemoved': routeName.isEmpty && routeDoc == null,
+        'bus': busMap != null
+            ? (busMap['registrationNumber'] ?? busMap['name'] ?? 'Bus')
+            : (t['bus'] ?? 'Bus'),
+        'busName': busMap?['name'],
+        'busType': busMap?['busTypeName'] ?? t['busType'] ?? 'AC Sleeper',
+        'totalSeats': totalSeats,
+        'bookedSeats': booked,
+        'heldSeats': (t['heldSeats'] as num?)?.toInt() ?? 0,
+        'blockedSeats': (t['blockedSeats'] as num?)?.toInt() ?? 0,
+      });
+    }
+
+    final statusFilter = q['status']?.toString();
+    final opFilter = q['operatorId']?.toString();
+    final routeFilter = q['routeId']?.toString();
+    final busFilter = q['busId']?.toString();
+    final whenFilter = q['when']?.toString();
+    final travelDateFilter = q['travelDate']?.toString();
+    final search = q['search']?.toString().trim().toLowerCase() ?? '';
+
+    final filtered = mapped.where((t) {
+      if (statusFilter != null && statusFilter.isNotEmpty && t['status'] != statusFilter) {
+        return false;
+      }
+      if (opFilter != null && opFilter.isNotEmpty && '${t['operatorId']}' != opFilter) {
+        return false;
+      }
+      if (routeFilter != null && routeFilter.isNotEmpty && '${t['routeId']}' != routeFilter) {
+        return false;
+      }
+      if (busFilter != null && busFilter.isNotEmpty && '${t['busId']}' != busFilter) {
+        return false;
+      }
+      if (travelDateFilter != null &&
+          travelDateFilter.isNotEmpty &&
+          '${t['travelDate']}' != travelDateFilter) {
+        return false;
+      }
+      if (whenFilter == 'up') {
+        final dep = DateTime.tryParse('${t['departureAt'] ?? ''}');
+        if (dep != null && !dep.isAfter(now)) return false;
+      } else if (whenFilter == 'past') {
+        final dep = DateTime.tryParse('${t['departureAt'] ?? ''}');
+        if (dep != null && !dep.isBefore(now)) return false;
+      }
+      if (search.isNotEmpty) {
+        final hay = '${t['code']} ${t['route']} ${t['bus']} ${t['busName']}'.toLowerCase();
+        if (!hay.contains(search)) return false;
+      }
+      return true;
+    }).toList();
+
+    final onSale = filtered.where((t) => t['status'] == 'SCHEDULED').length;
+    final drafts = filtered.where((t) => t['status'] == 'DRAFT').length;
+    final running = filtered
+        .where((t) => const {'BOARDING', 'IN_TRANSIT', 'DEPARTED', 'DELAYED'}.contains(t['status']))
+        .length;
+    final noDriver = filtered
+        .where((t) => t['status'] != 'CANCELLED' && '${t['driver'] ?? ''}'.isEmpty)
+        .length;
+
+    return FakeResponse.ok(<String, Object?>{
+      'items': filtered,
+      'page': 1,
+      'pageSize': 20,
+      'total': filtered.length,
+      'kpis': <String, Object?>{
+        'onSale': onSale,
+        'drafts': drafts,
+        'running': running,
+        'noDriver': noDriver,
+      },
+    });
   }
 
   /// The audit log: entries are records with the words the page shows

@@ -2,7 +2,11 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { TicketsCustomerService } from '../tickets/tickets_customer.service';
 import { ABRA_LOGO_PNG_BASE64 } from '../tickets/ticket_logo';
-import { CUSTOMER_MESSAGE_TEMPLATES } from '../notification-templates/customer_message_templates';
+import {
+  CUSTOMER_MESSAGE_TEMPLATES,
+  fillCustomerMessage,
+  type CustomerTemplateKey,
+} from '../notification-templates/customer_message_templates';
 import { EMAIL_LOGO_CID, renderEmail } from './message_templates';
 import { InjectModel } from '@nestjs/mongoose';
 import { type QueryFilter, isValidObjectId, type Model, Schema, Types } from 'mongoose';
@@ -258,6 +262,14 @@ const needsTicketPdf = (templateKey: string | undefined): boolean =>
     (template) => template.key === templateKey && 'document' in template && template.document,
   );
 
+/** The approved template to send on WhatsApp while Meta has not approved `templateKey` yet. */
+const untilApproved = (templateKey: string): CustomerTemplateKey | undefined => {
+  const found = CUSTOMER_MESSAGE_TEMPLATES.find((template) => template.key === templateKey);
+  return found && 'whatsAppUntilApproved' in found
+    ? (found.whatsAppUntilApproved as CustomerTemplateKey)
+    : undefined;
+};
+
 /** WhatsApp template parameters cannot hold line breaks, tabs or long runs of spaces. */
 const forTemplate = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 900);
 
@@ -332,6 +344,7 @@ export class MessageSenderService {
       return toMessageView(doc.toObject() as StoredMessage);
     }
 
+    if (!existing) input = await this.withApprovedWhatsApp(input);
     const record =
       existing ??
       ((
@@ -364,6 +377,26 @@ export class MessageSenderService {
       attachment: input.attachment,
       privateBody: input.privateBody,
     });
+  }
+
+  /**
+   * A new WhatsApp template Meta has not approved yet goes out as the approved one it replaces, and
+   * the log keeps the words really sent.
+   */
+  private async withApprovedWhatsApp(input: SendMessageInput): Promise<SendMessageInput> {
+    if (input.channel !== 'WHATSAPP' || !input.template || !input.variables) return input;
+    const older = untilApproved(input.template.key);
+    if (!older) return input;
+    const { approvedTemplateKeys } = await this.whatsAppSettings.effective();
+    if (approvedTemplateKeys.includes(input.template.key) || !approvedTemplateKeys.includes(older))
+      return input;
+    const filled = fillCustomerMessage(older, input.variables);
+    return {
+      ...input,
+      subject: filled.subject,
+      body: filled.text,
+      template: { key: filled.key, parameters: filled.whatsAppParameters },
+    };
   }
 
   /**

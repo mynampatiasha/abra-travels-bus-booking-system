@@ -85,7 +85,8 @@
     "demo:remove": "nest start --entryFile remove-demo-data --",
     "seed:operator-owner": "nest start --entryFile seed-operator-owner",
     "seed:content": "nest start --entryFile seed-content-pages --",
-    "bootstrap:super-admin:prod": "node dist/bootstrap-super-admin"
+    "bootstrap:super-admin:prod": "node dist/bootstrap-super-admin",
+    "migrate:user-identity-indexes": "node dist/migrate-user-identity-indexes"
   },
   "allowScripts": {
     "@parcel/watcher": false,

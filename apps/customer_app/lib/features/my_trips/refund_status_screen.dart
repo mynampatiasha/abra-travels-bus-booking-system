@@ -20,7 +20,7 @@ import 'models/trip_models.dart';
 import 'widgets/trip_timeline.dart';
 
 /// Where the refund of cancelled seats is: requested, processing, refunded,
-/// and the bank's UTR once it is paid. Refreshes itself every minute while
+/// and its reference number once it is sent. Refreshes itself every minute while
 /// the refund is on its way.
 class RefundStatusScreen extends ConsumerWidget {
   const RefundStatusScreen({required this.bookingId, super.key});
@@ -70,6 +70,9 @@ class _Refund extends ConsumerWidget {
     final textTheme = Theme.of(context).textTheme;
     final ticket = booking.ticket;
     final done = refund.stage == RefundStage.refunded;
+    // Sent through the gateway; a refund paid by hand has its own words
+    final sent = done && !refund.paidManually;
+    final rejected = refund.rejectReason != null;
 
     String dateOf(DateTime instant) => formatShortDate(
       l10n,
@@ -90,34 +93,44 @@ class _Refund extends ConsumerWidget {
       ),
       TimelineStep(
         title: l10n.text(CustomerStrings.refundProcessing),
-        subtitle: done
-            // Recorded by hand: no bank confirmation came through the gateway
-            ? refund.paidManually
-                  ? l10n.text(CustomerStrings.refundRefundedLine, <String, Object?>{
-                      'date': dateOf(refund.refundedAt ?? refund.requestedAt),
-                      'time': timeOf(refund.refundedAt ?? refund.requestedAt),
-                    })
-                  : l10n.text(CustomerStrings.refundProcessingDone, <String, Object?>{
-                      'date': dateOf(refund.processingAt ?? refund.requestedAt),
-                    })
-            : l10n.text(CustomerStrings.refundProcessingLine, <String, Object?>{
-                'date': dateOf(refund.processingExpectedBy),
-              }),
-        state: done ? TimelineState.done : TimelineState.current,
-      ),
-      TimelineStep(
-        title: l10n.text(CustomerStrings.refundRefunded),
-        subtitle: done
+        subtitle: done && refund.paidManually
+            // Recorded by hand: nothing went through the gateway
             ? l10n.text(CustomerStrings.refundRefundedLine, <String, Object?>{
                 'date': dateOf(refund.refundedAt ?? refund.requestedAt),
                 'time': timeOf(refund.refundedAt ?? refund.requestedAt),
               })
-            : l10n.text(
-                CustomerStrings.refundRefundedExpected,
-                <String, Object?>{'date': dateOf(refund.refundExpectedBy)},
-              ),
-        state: done ? TimelineState.done : TimelineState.upcoming,
+            : rejected
+            ? l10n.text(CustomerStrings.refundNotApproved)
+            : refund.processingAt == null && !done
+            ? l10n.text(CustomerStrings.refundWaitingApproval)
+            // The moment Abra approved it, not a word from the bank
+            : l10n.text(CustomerStrings.refundApprovedOn, <String, Object?>{
+                'date': dateOf(refund.processingAt ?? refund.requestedAt),
+              }),
+        state: done ? TimelineState.done : TimelineState.current,
       ),
+      if (!rejected)
+        TimelineStep(
+          title: l10n.text(
+            sent ? CustomerStrings.refundSentTitle : CustomerStrings.refundRefunded,
+          ),
+          subtitle: done
+              // Sent by the gateway: the bank still needs days to credit it
+              ? l10n.text(
+                  sent
+                      ? CustomerStrings.refundSentLine
+                      : CustomerStrings.refundRefundedLine,
+                  <String, Object?>{
+                    'date': dateOf(refund.refundedAt ?? refund.requestedAt),
+                    'time': timeOf(refund.refundedAt ?? refund.requestedAt),
+                  },
+                )
+              : l10n.text(
+                  CustomerStrings.refundRefundedExpected,
+                  <String, Object?>{'date': dateOf(refund.refundExpectedBy)},
+                ),
+          state: done ? TimelineState.done : TimelineState.upcoming,
+        ),
     ];
 
     return AbraPullToRefresh(
@@ -145,7 +158,9 @@ class _Refund extends ConsumerWidget {
                       children: <Widget>[
                         Text(
                           l10n.text(
-                            done
+                            sent
+                                ? CustomerStrings.refundSentTitle
+                                : done
                                 ? CustomerStrings.refundDoneLabel
                                 : CustomerStrings.refundAmountLabel,
                           ),
@@ -213,7 +228,11 @@ class _Refund extends ConsumerWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           Text(
-                            l10n.text(CustomerStrings.refundUtr),
+                            l10n.text(
+                              refund.paidManually
+                                  ? CustomerStrings.refundUtr
+                                  : CustomerStrings.refundGatewayRef,
+                            ),
                             style: textTheme.bodySmall,
                           ),
                           Text(
@@ -227,7 +246,11 @@ class _Refund extends ConsumerWidget {
                     ),
                     if (done && refund.utr != null)
                       IconButton.filled(
-                        tooltip: l10n.text(CustomerStrings.refundUtrCopy),
+                        tooltip: l10n.text(
+                          sent
+                              ? CustomerStrings.refundGatewayRefCopy
+                              : CustomerStrings.refundUtrCopy,
+                        ),
                         style: IconButton.styleFrom(
                           backgroundColor: AbraColors.lightBlue,
                           foregroundColor: AbraColors.blue,
@@ -244,7 +267,11 @@ class _Refund extends ConsumerWidget {
                               SnackBar(
                                 duration: const Duration(seconds: 2),
                                 content: Text(
-                                  l10n.text(CustomerStrings.refundUtrCopied),
+                                  l10n.text(
+                                    sent
+                                        ? CustomerStrings.refundGatewayRefCopied
+                                        : CustomerStrings.refundUtrCopied,
+                                  ),
                                 ),
                               ),
                             );
@@ -257,7 +284,9 @@ class _Refund extends ConsumerWidget {
                         keyPrefix: 'refund-utr',
                         compact: true,
                         message: l10n.text(
-                          CustomerStrings.refundShareMessage,
+                          sent
+                              ? CustomerStrings.refundShareGatewayMessage
+                              : CustomerStrings.refundShareMessage,
                           <String, Object?>{
                             'pnr': ticket.pnr,
                             'amount': formatRupees(
@@ -265,7 +294,7 @@ class _Refund extends ConsumerWidget {
                               refund.amountPaise,
                               currencyCode: ticket.currency,
                             ),
-                            'utr': refund.utr,
+                            sent ? 'number' : 'utr': refund.utr,
                           },
                         ),
                         emailSubject: l10n.text(

@@ -439,6 +439,7 @@ class _RequestPlaceDialogState extends ConsumerState<RequestPlaceDialog> {
   final _name = TextEditingController();
   final _address = TextEditingController();
   final _landmark = TextEditingController();
+  final _position = TextEditingController();
   String? _cityId;
   bool _busy = false;
   String? _error;
@@ -448,11 +449,35 @@ class _RequestPlaceDialogState extends ConsumerState<RequestPlaceDialog> {
     _name.dispose();
     _address.dispose();
     _landmark.dispose();
+    _position.dispose();
     super.dispose();
+  }
+
+  /// "13.0674, 80.1956" as Google Maps copies it; null when it is not that.
+  static (double, double)? _positionOf(String text) {
+    final parts = text.split(',').map((p) => double.tryParse(p.trim())).toList();
+    if (parts.length != 2) return null;
+    final latitude = parts[0];
+    final longitude = parts[1];
+    if (latitude == null || longitude == null) return null;
+    if (latitude.abs() > 90 || longitude.abs() > 180) return null;
+    return (latitude, longitude);
   }
 
   Future<void> _send() async {
     if (!(_form.currentState?.validate() ?? false)) return;
+    final position = _positionOf(_position.text);
+    if (position == null) {
+      final confirmed = await showAbraConfirmDialog(
+        context,
+        title: 'Send without the map position?',
+        message:
+            'Without it the live map cannot show this stop to the captain '
+            'and the passengers.',
+        confirmLabel: 'Send without it',
+      );
+      if (!confirmed || !mounted) return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -469,6 +494,10 @@ class _RequestPlaceDialogState extends ConsumerState<RequestPlaceDialog> {
               'address': _address.text.trim(),
               if (_landmark.text.trim().isNotEmpty)
                 'landmark': _landmark.text.trim(),
+              if (position != null) ...<String, Object?>{
+                'latitude': position.$1,
+                'longitude': position.$2,
+              },
             },
           );
       if (mounted) Navigator.of(context).pop(true);
@@ -547,6 +576,22 @@ class _RequestPlaceDialogState extends ConsumerState<RequestPlaceDialog> {
                 TextFormField(
                   controller: _landmark,
                   decoration: const InputDecoration(labelText: 'Landmark'),
+                ),
+                const SizedBox(height: AbraSpacing.md),
+                TextFormField(
+                  key: const Key('place-request-position'),
+                  controller: _position,
+                  decoration: const InputDecoration(
+                    labelText: 'Map position',
+                    hintText: '13.067439, 80.195641',
+                    helperText:
+                        'In Google Maps, press and hold the exact spot, then copy the two numbers here.',
+                    helperMaxLines: 2,
+                  ),
+                  validator: (value) =>
+                      (value ?? '').trim().isEmpty || _positionOf(value!) != null
+                      ? null
+                      : 'Enter two numbers with a comma, for example 13.067439, 80.195641',
                 ),
                 const SizedBox(height: AbraSpacing.md),
                 Container(

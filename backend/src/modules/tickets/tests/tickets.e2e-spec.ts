@@ -157,7 +157,7 @@ describe('Tickets e2e (abra_supply_test)', () => {
   it('carries a signed QR that proves the booking and the PNR, and refuses a made-up one', async () => {
     const booking = await bookAndPay(anna, ['3'], true);
     const t = dataOf<TicketView>(await ticket(anna, booking.bookingId).expect(200));
-    expect(t.qrPayload).toMatch(/^ABR1\.[0-9a-f]{24}\.ABR[A-Z2-9]{7}\.[0-9a-f]{24}$/);
+    expect(t.qrPayload).toMatch(/^ABR1\.ABR[A-Z2-9]{7}\.[0-9a-f]{24}$/);
     // The code from the API reads back with the platform secret
     const real = context.app.get(AppConfigService).get('OTP_HASH_SECRET');
     expect(readQr(real, t.qrPayload)).toEqual({ pnr: booking.pnr });

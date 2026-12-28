@@ -52,6 +52,16 @@ class OnboardingPage extends ConsumerWidget {
   );
 }
 
+/// Nothing is missing, but a document Abra rejected must be replaced.
+bool _rejectedOnly(JsonMap view) {
+  final documents = _list(view['documents']);
+  bool has(Object? typeId) => documents.any((d) => d['documentTypeId'] == typeId);
+  return documents.any((d) => d['status'] == 'REJECTED') &&
+      _list(view['checklist']).every(
+        (item) => item['isRequired'] != true || has(item['documentTypeId'] ?? item['id']),
+      );
+}
+
 class _FileBody extends ConsumerStatefulWidget {
   const _FileBody({
     required this.id,
@@ -300,6 +310,8 @@ class _FileBodyState extends ConsumerState<_FileBody> {
                   child: Text(
                     ready
                         ? 'Everything required is uploaded.'
+                        : _rejectedOnly(view)
+                        ? 'Replace the rejected document to continue.'
                         : 'Upload all required documents to continue.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: AbraColors.textSecondary,
@@ -409,6 +421,9 @@ class _DocumentCard extends ConsumerStatefulWidget {
 
 class _DocumentCardState extends ConsumerState<_DocumentCard> {
   final _picked = <PlatformFile>[];
+
+  /// Saved files the owner took off; they go with the next save.
+  final _removed = <String>{};
   DateTime? _expiry;
   var _busy = false;
   String? _error;
@@ -429,6 +444,14 @@ class _DocumentCardState extends ConsumerState<_DocumentCard> {
         in (widget.item['allowedMimeTypes'] as List<Object?>? ??
             const <Object?>[]))
       ...?_extensions['$mime'],
+  ];
+
+  /// The saved files that stay. A rejected document starts again, and one file
+  /// means the new one takes the place of the old one.
+  List<JsonMap> get _kept => <JsonMap>[
+    if (!(_picked.isNotEmpty && (_state == 'REJECTED' || _maxFiles == 1)))
+      for (final file in _list(widget.document?['files']))
+        if (!_removed.contains('${file['id']}')) file,
   ];
 
   String _day(DateTime date) => date.toIso8601String().substring(0, 10);
@@ -452,17 +475,25 @@ class _DocumentCardState extends ConsumerState<_DocumentCard> {
           'name': tooBig.name,
           'size': _maxMb,
         });
-      } else if (files.length > _maxFiles) {
+      } else if (files.length > _maxFiles || _roomNeeded(files) > _maxFiles) {
         _error = _l10n.text(PortalStrings.obTooManyFiles, <String, Object?>{
           'count': _maxFiles,
         });
       } else {
-        _picked
-          ..clear()
-          ..addAll(files);
+        // The front, then the back: a second choice is added to the first
+        // while there is room, and each one can be removed.
+        if (_maxFiles == 1) _picked.clear();
+        _picked.addAll(files);
       }
     });
   }
+
+  /// How many files the document would have with [files] added.
+  int _roomNeeded(List<PlatformFile> files) => _maxFiles == 1
+      ? files.length
+      : files.length +
+            _picked.length +
+            (_state == 'REJECTED' ? 0 : _kept.length);
 
   Future<void> _pickExpiry() async {
     final now = DateTime.now();
@@ -493,22 +524,15 @@ class _DocumentCardState extends ConsumerState<_DocumentCard> {
       _error = null;
     });
     try {
-      final fileIds = <String>[];
-      if (_picked.isEmpty) {
-        // only the date changed: keep the files that are already there
-        fileIds.addAll(
-          _list(widget.document?['files']).map((file) => '${file['id']}'),
+      final fileIds = <String>[for (final file in _kept) '${file['id']}'];
+      for (final file in _picked) {
+        fileIds.add(
+          await repository.upload(
+            documentTypeId: _typeId,
+            bytes: file.bytes!,
+            filename: file.name,
+          ),
         );
-      } else {
-        for (final file in _picked) {
-          fileIds.add(
-            await repository.upload(
-              documentTypeId: _typeId,
-              bytes: file.bytes!,
-              filename: file.name,
-            ),
-          );
-        }
       }
       await repository.setDocument(
         widget.fileId,
@@ -519,6 +543,7 @@ class _DocumentCardState extends ConsumerState<_DocumentCard> {
       if (!mounted) return;
       setState(() {
         _picked.clear();
+        _removed.clear();
         _expiry = null;
       });
       widget.onChanged();
@@ -547,6 +572,7 @@ class _DocumentCardState extends ConsumerState<_DocumentCard> {
     final item = widget.item;
     final document = widget.document;
     final files = _list(document?['files']);
+    final kept = _kept;
     final stateLabel = switch (_state) {
       'APPROVED' => PortalStrings.obStateApproved,
       'REJECTED' => PortalStrings.obStateRejected,
@@ -566,7 +592,8 @@ class _DocumentCardState extends ConsumerState<_DocumentCard> {
         : null;
     final canSave =
         _canChange &&
-        (_picked.isNotEmpty || (_expiry != null && files.isNotEmpty));
+        (_picked.isNotEmpty ||
+            ((_expiry != null || _removed.isNotEmpty) && kept.isNotEmpty));
     final types = <String>[
       for (final mime
           in (item['allowedMimeTypes'] as List<Object?>? ?? const <Object?>[]))
@@ -684,7 +711,7 @@ class _DocumentCardState extends ConsumerState<_DocumentCard> {
                   ),
                 ),
               const SizedBox(height: AbraSpacing.sm),
-              for (final file in files)
+              for (final file in kept)
                 Row(
                   children: <Widget>[
                     const Icon(Icons.description_outlined, size: 20),
@@ -699,6 +726,16 @@ class _DocumentCardState extends ConsumerState<_DocumentCard> {
                       onPressed: () => _view(file),
                       child: Text(_l10n.text(PortalStrings.obView)),
                     ),
+                    if (_canChange && _maxFiles > 1 && _state != 'REJECTED')
+                      IconButton(
+                        tooltip: _l10n.text(PortalStrings.obRemove),
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: _busy
+                            ? null
+                            : () => setState(
+                                () => _removed.add('${file['id']}'),
+                              ),
+                      ),
                   ],
                 ),
               if (_needsExpiry && expiryText != null)
@@ -746,7 +783,9 @@ class _DocumentCardState extends ConsumerState<_DocumentCard> {
                   children: <Widget>[
                     AbraButton(
                       label: _l10n.text(
-                        files.isEmpty
+                        files.isEmpty ||
+                                (_state != 'REJECTED' &&
+                                    kept.length + _picked.length < _maxFiles)
                             ? PortalStrings.obAdd
                             : PortalStrings.obReplace,
                       ),

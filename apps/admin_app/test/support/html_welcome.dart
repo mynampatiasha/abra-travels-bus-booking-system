@@ -23,3 +23,31 @@ Future<void> welcomeSkip(WidgetTester tester) async {
   (page.onSkip ?? page.onSignIn)();
   await tester.pumpAndSettle();
 }
+
+/// What the app tells the HTML page to show now: which view (`signin`, `mfa`,
+/// `pick`, `welcome`) and the `error` or `notice` text on it.
+Future<Map<String, Object?>> htmlPageState(WidgetTester tester) async {
+  final page = tester.widget<AbraHtmlWelcome>(htmlWelcome);
+  var state = <String, Object?>{};
+  page.controller!.attach((message) => state = message);
+  page.onMessage?.call(<String, dynamic>{'type': 'abra_welcome', 'action': 'ready'});
+  await tester.pump();
+  page.controller!.detach();
+  return state;
+}
+
+/// Sends a message from the HTML page into Flutter's [AbraHtmlWelcome.onMessage].
+Future<void> htmlSend(
+  WidgetTester tester,
+  Map<String, dynamic> message, {
+  bool settle = true,
+}) async {
+  tester.widget<AbraHtmlWelcome>(htmlWelcome).onMessage?.call(message);
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+  }
+}

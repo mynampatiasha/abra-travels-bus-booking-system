@@ -18,6 +18,7 @@ import '../features/discovery/screens/search_form.dart';
 import '../features/my_trips/my_trips_screen.dart';
 import '../features/notifications/customer_notification_opener.dart';
 import '../features/profile/profile_screen.dart';
+import '../features/support/controllers/support_controller.dart';
 import '../features/support/support_screen.dart';
 import '../l10n/customer_strings.dart';
 import '../routing/app_routes.dart';
@@ -38,21 +39,40 @@ class AppShellTab {
 }
 
 /// Lets a page inside the shell set the title of the shell's app bar.
-/// Put `const ShellPageTitle(title: 'Language')` anywhere in the page's build.
+/// Put `const ShellPageTitle(title: 'Language')` anywhere in the page's build,
+/// or around the page's body as its [child].
 /// The title is cleared again when the page closes.
 class ShellPageTitle extends StatefulWidget {
-  const ShellPageTitle({required this.title, super.key});
+  const ShellPageTitle({
+    required this.title,
+    this.onRefresh,
+    this.child,
+    super.key,
+  });
 
   final String title;
+  final Widget? child;
+
+  /// The page's refresh, shown as the button in the shell's bar.
+  final Future<void> Function()? onRefresh;
 
   @override
   State<ShellPageTitle> createState() => _ShellPageTitleState();
 }
 
 class _ShellPageTitleState extends State<ShellPageTitle> {
+  /// The page whose name is in the bar: only it may clear the name, so a page
+  /// that closes a moment after the next one opened leaves the new name.
+  static _ShellPageTitleState? _shown;
+
   void _publish() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) AppShell.pageTitle.value = widget.title;
+      if (!mounted) return;
+      _shown = this;
+      AppShell.pageRefresh = widget.onRefresh == null
+          ? null
+          : () => mounted ? widget.onRefresh!() : Future<void>.value();
+      AppShell.pageTitle.value = widget.title;
     });
   }
 
@@ -71,13 +91,16 @@ class _ShellPageTitleState extends State<ShellPageTitle> {
   @override
   void dispose() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_shown != this) return;
+      _shown = null;
+      AppShell.pageRefresh = null;
       AppShell.pageTitle.value = null;
     });
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
+  Widget build(BuildContext context) => widget.child ?? const SizedBox.shrink();
 }
 
 /// Frame of the app: the four main sections, as a bottom bar below 840 px
@@ -99,6 +122,9 @@ class AppShell extends ConsumerWidget {
   /// Title set by the page that is open ([ShellPageTitle]); null shows the
   /// section name.
   static final ValueNotifier<String?> pageTitle = ValueNotifier<String?>(null);
+
+  /// The refresh of the page that set [pageTitle], if it has one.
+  static Future<void> Function()? pageRefresh;
 
   /// Pages that hide the bottom bar on phones, matched by the start of the
   /// path. Edit this list to the booking and payment routes of the app.
@@ -141,10 +167,9 @@ class AppShell extends ConsumerWidget {
     initialLocation: index == navigationShell.currentIndex,
   );
 
-  static String _trim(String path) =>
-      path.length > 1 && path.endsWith('/')
-          ? path.substring(0, path.length - 1)
-          : path;
+  static String _trim(String path) => path.length > 1 && path.endsWith('/')
+      ? path.substring(0, path.length - 1)
+      : path;
 
   /// Back one page; with no history, to the section's first screen.
   void _goBack(BuildContext context, int current) {
@@ -187,7 +212,9 @@ class AppShell extends ConsumerWidget {
                     final l10n = AbraLocalizations.of(context);
                     return PushPermissionBanner(
                       center: center,
-                      blockedMessage: l10n.text(CustomerStrings.pushBlockedMessage),
+                      blockedMessage: l10n.text(
+                        CustomerStrings.pushBlockedMessage,
+                      ),
                       askMessage: l10n.text(CustomerStrings.pushAskMessage),
                       turnOnLabel: l10n.text(CustomerStrings.pushTurnOn),
                     );
@@ -244,6 +271,7 @@ class AppShell extends ConsumerWidget {
             onPressed: () => _goBack(context, current),
           ),
           actions: sharedActions,
+          onRefresh: pageTitleText == null ? null : pageRefresh,
         );
       }
       if (current == 0) {
@@ -394,7 +422,7 @@ void _openRoute(BuildContext context, String? route) {
 /// shows a toast when one arrives while the app is open, and opens the screen
 /// of a push the person tapped. Stopping at sign-out is done where the person
 /// signs out, while the session is still valid.
-class _NotificationLifecycle extends StatefulWidget {
+class _NotificationLifecycle extends ConsumerStatefulWidget {
   const _NotificationLifecycle({
     required this.center,
     required this.accessToken,
@@ -406,10 +434,12 @@ class _NotificationLifecycle extends StatefulWidget {
   final Widget child;
 
   @override
-  State<_NotificationLifecycle> createState() => _NotificationLifecycleState();
+  ConsumerState<_NotificationLifecycle> createState() =>
+      _NotificationLifecycleState();
 }
 
-class _NotificationLifecycleState extends State<_NotificationLifecycle> {
+class _NotificationLifecycleState
+    extends ConsumerState<_NotificationLifecycle> {
   StreamSubscription<NotificationItem>? _toasts;
   StreamSubscription<String>? _taps;
 
@@ -419,7 +449,11 @@ class _NotificationLifecycleState extends State<_NotificationLifecycle> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(widget.center.start(widget.accessToken));
-      _toasts = widget.center.arrivals.listen(_toast);
+      _toasts = widget.center.arrivals.listen((item) {
+        // An answer to a ticket: its status and messages are new.
+        if (mounted) ref.invalidate(supportTicketsProvider);
+        _toast(item);
+      });
       _taps = widget.center.routeOpens.listen((route) {
         if (mounted) _openRoute(context, route);
       });
@@ -428,19 +462,35 @@ class _NotificationLifecycleState extends State<_NotificationLifecycle> {
 
   void _toast(NotificationItem item) {
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text(
-          '${item.title}: ${item.body}',
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-        ),
-        duration: const Duration(seconds: 6),
-        action: SnackBarAction(
-          label: 'Open',
-          onPressed: () => CustomerNotificationOpener.open(context, item),
-        ),
+    final l10n = AbraLocalizations.of(context);
+    final spec = AbraPushNoticeSpec.fromNotification(
+      type: item.type,
+      title: item.title,
+      body: item.body,
+      data: item.data,
+      primaryLabel: l10n.text(AbraStrings.commonOpen),
+      timeLabel: l10n.text(AbraStrings.pushNoticeJustNow),
+      fallbackTitle: l10n.text(AbraStrings.pushNoticeFallbackTitle),
+    );
+    final duration = spec.kind == AbraPushNoticeKind.error
+        ? const Duration(seconds: 7)
+        : AbraPushNotice.durationOf(spec.kind);
+    AbraPushNotice.show(
+      context,
+      spec: spec,
+      duration: duration,
+      markReadLabel: l10n.text(AbraStrings.pushNoticeMarkRead),
+      closeLabel: l10n.text(AbraStrings.commonClose),
+      moreLabel: (count) => l10n.text(
+        AbraStrings.pushNoticeMore,
+        <String, Object?>{'count': count},
       ),
+      onOpen: () => CustomerNotificationOpener.open(context, item),
+      onMarkRead: () => unawaited(widget.center.markRead(item)),
+      onOpenNotificationsPanel: () {
+        if (!mounted) return;
+        unawaited(context.push(AppRoutes.notifications));
+      },
     );
   }
 

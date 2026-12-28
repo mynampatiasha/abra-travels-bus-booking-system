@@ -115,6 +115,51 @@ describe('sending the approval message', () => {
     expect(sent).toHaveLength(1);
   });
 
+  it('sends only View Details for KYC once the view template is approved', async () => {
+    const { service, sent } = sender({
+      approvedTemplateKeys: ['abra_kyc_approval', 'abra_kyc_review'],
+      templateLanguages: { abra_kyc_review: 'en' },
+      // No buttons to check, so the app secret is not needed
+      appSecret: undefined,
+    });
+    expect(await service.sendKyc(who, kyc())).toBe(true);
+    expect(sent[0]).toMatchObject({
+      templateName: 'abra_kyc_review',
+      languageCode: 'en',
+      bodyParameters: ['Asha', 'Blue Bus', 'company documents'],
+      urlButtonParameter: `reviews/${'a'.repeat(24)}`,
+      urlButtonIndex: 0,
+    });
+    expect(sent[0]!.quickReplyPayloads).toBeUndefined();
+    // The same event again does not send twice
+    expect(await service.sendKyc(who, kyc())).toBe(true);
+    expect(sent).toHaveLength(1);
+  });
+
+  it.each([
+    ['only View Details once its view template is approved', ['abra_bank_review'], 'abra_bank_review', 0],
+    ['Approve and Reject until then', ['abra_kyc_review'], 'abra_bank_approval', 2],
+  ])('sends the bank message with %s', async (_what, ticked, templateName, buttons) => {
+    const { service, sent } = sender({ approvedTemplateKeys: ['abra_bank_approval', ...ticked] });
+    const ok = await service.sendBank(who, {
+      eventId: 'e3',
+      operatorId: 'c'.repeat(24),
+      version: 'v1',
+      approverName: 'Asha',
+      company: 'Blue Bus',
+      holderName: 'Test Holder',
+      accountLast4: '0000',
+    });
+    expect(ok).toBe(true);
+    expect(sent[0]).toMatchObject({
+      templateName,
+      bodyParameters: ['Asha', 'Blue Bus', 'Test Holder', '0000'],
+      urlButtonParameter: `operators/${'c'.repeat(24)}?tab=payout`,
+      urlButtonIndex: buttons,
+    });
+    expect(sent[0]!.quickReplyPayloads ?? []).toHaveLength(buttons);
+  });
+
   it('sends SOS with one Acknowledge button and no empty values', async () => {
     const { service, sent } = sender();
     await service.sendSos(who, {
@@ -136,6 +181,32 @@ describe('sending the approval message', () => {
       'not available',
       'not available',
     ]);
+  });
+
+  it('sends only View Details for SOS once the view template is approved', async () => {
+    const { service, sent } = sender({
+      approvedTemplateKeys: ['abra_sos_alert', 'abra_sos_review'],
+      templateLanguages: { abra_sos_review: 'en' },
+      appSecret: undefined,
+    });
+    const ok = await service.sendSos(who, {
+      eventId: 'e4',
+      sosId: 'b'.repeat(24),
+      alertNumber: 'SOS-1',
+      raisedBy: 'Ravi',
+      bus: 'TS09AB1234',
+      route: 'Hyderabad to Bengaluru',
+      location: undefined,
+    });
+    expect(ok).toBe(true);
+    expect(sent[0]).toMatchObject({
+      templateName: 'abra_sos_review',
+      languageCode: 'en',
+      bodyParameters: ['SOS-1', 'Ravi', 'TS09AB1234', 'Hyderabad to Bengaluru', 'not available'],
+      urlButtonParameter: 'sos/SOS-1',
+      urlButtonIndex: 0,
+    });
+    expect(sent[0]!.quickReplyPayloads).toBeUndefined();
   });
 
   it.each([

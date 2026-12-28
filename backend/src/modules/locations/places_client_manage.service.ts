@@ -90,6 +90,9 @@ export class PlaceRequestsClientService {
     client: ClientRequestInfo,
   ): Promise<PlaceRequestView> {
     assertOperatorStaff(actor);
+    if ((input.latitude === undefined) !== (input.longitude === undefined)) {
+      throw new ApiException('VALIDATION_FAILED', 'latitude and longitude go together.');
+    }
     const operatorId = operatorForNewRecord(actor, input.operatorId);
     const [operator, city] = await Promise.all([
       this.connection
@@ -145,6 +148,9 @@ export class PlaceRequestsClientService {
               name: input.name,
               address: input.address,
               ...(input.landmark ? { landmark: input.landmark } : {}),
+              ...(input.latitude !== undefined && input.longitude !== undefined
+                ? { location: { type: 'Point' as const, coordinates: [input.longitude, input.latitude] } }
+                : {}),
               status: 'PENDING',
               requestedBy: new Types.ObjectId(actor.userId),
             },

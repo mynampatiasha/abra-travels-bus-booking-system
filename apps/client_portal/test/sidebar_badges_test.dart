@@ -42,13 +42,8 @@ void main() {
           severity: SidebarBadgeSeverity.orange,
         ),
       );
-      expect(
-        badges['bookings'],
-        const SidebarCountBadge(
-          count: 1,
-          severity: SidebarBadgeSeverity.orange,
-        ),
-      );
+      // Refunds are processed by Abra, not operator work: no badge on bookings.
+      expect(badges.containsKey('bookings'), isFalse);
       expect(badges.containsKey('buses'), isFalse);
       // KYC and crew have no count on the server: never a made-up number.
       expect(badges.containsKey('kycVerification'), isFalse);
@@ -56,7 +51,7 @@ void main() {
     });
 
     testWidgets(
-      'opening a page hides its number until the server counts more',
+      'opening a page keeps its number until the work is done on the server',
       (tester) async {
         var noDriver = 2;
         final backend = FakeBackend(Persona.owner);
@@ -68,15 +63,32 @@ void main() {
 
         await open(tester, PortalRoutes.trips);
         await settle(tester);
-        expect(badgesOf(tester).containsKey('trips'), isFalse);
-        // Other numbers stay.
+        // Opening the page no longer hides the badge.
+        expect(badgesOf(tester)['trips']?.count, 2);
         expect(badgesOf(tester)['driverReports']?.count, 3);
 
-        // One more trip without a driver: the number is back.
-        noDriver = 3;
+        // Once the work is done on the server, refreshing clears the badge.
+        noDriver = 0;
         containerOf(tester).invalidate(portalSidebarBadgesProvider);
         await settle(tester);
-        expect(badgesOf(tester)['trips']?.count, 3);
+        expect(badgesOf(tester).containsKey('trips'), isFalse);
+      },
+    );
+
+    testWidgets(
+      'expired bus papers combine with expiring papers using red urgency',
+      (tester) async {
+        final backend = FakeBackend(Persona.owner);
+        backend.overrides['GET client/dashboard'] = (_) => dashboard(
+          <String, int>{'expiredPapers': 1, 'papers': 2},
+        );
+        final app = TestPortal.signedIn(backend);
+        await app.pump(tester);
+
+        expect(
+          badgesOf(tester)['buses'],
+          const SidebarCountBadge(count: 3, severity: SidebarBadgeSeverity.red),
+        );
       },
     );
 

@@ -17,10 +17,22 @@ final driverDueReportsProvider = FutureProvider.autoDispose<List<Map<String, dyn
   return data is Map ? _maps(data['dueList']) : <Map<String, dynamic>>[];
 });
 
+/// All active report types for this driver's company: `GET /driver/reports/types`.
+final driverReportTypesProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
+  final res = await ref.watch(driverApiClientProvider).get('/driver/reports/types');
+  return _maps(res.data);
+});
+
 /// The "when it happens" reports (incident, bus problem, expense...): `GET /driver/reports/types`.
 final driverEventReportTypesProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
-  final res = await ref.watch(driverApiClientProvider).get('/driver/reports/types');
-  return _maps(res.data).where((t) => t['freq'] == 'EVENT').toList();
+  final all = await ref.watch(driverReportTypesProvider.future);
+  return all.where((t) => t['freq'] == 'EVENT').toList();
+});
+
+/// Periodic report types (Daily, Weekly, Monthly) active for this driver's company.
+final driverPeriodicReportTypesProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
+  final all = await ref.watch(driverReportTypesProvider.future);
+  return all.where((t) => const {'DAILY', 'WEEKLY', 'MONTHLY'}.contains(t['freq'])).toList();
 });
 
 /// The reports this driver has already started or sent: `GET /driver/reports`.
@@ -72,6 +84,31 @@ class _StateChip extends StatelessWidget {
   }
 }
 
+const _monthShort = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const _monthLong = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+DateTime _istToday() {
+  final ist = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+  return DateTime(ist.year, ist.month, ist.day);
+}
+
+DateTime _addMonthsClamped(DateTime date, int months) {
+  final totalMonths = date.year * 12 + (date.month - 1) + months;
+  final targetY = totalMonths ~/ 12;
+  final targetM = (totalMonths % 12) + 1;
+  final maxDay = DateTime(targetY, targetM + 1, 0).day;
+  return DateTime(targetY, targetM, date.day > maxDay ? maxDay : date.day);
+}
+
+DateTime _mondayOf(DateTime date) => date.subtract(Duration(days: date.weekday - 1));
+
+String _ymd(DateTime d) =>
+    '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+String _formatShortDate(DateTime d) => '${d.day} ${_monthShort[d.month - 1]} ${d.year}';
+
+String _formatMonthYear(DateTime d) => '${_monthLong[d.month - 1]} ${d.year}';
+
 // ===== Reports tab =====
 class DriverReportsScreen extends ConsumerWidget {
   const DriverReportsScreen({super.key});
@@ -82,6 +119,37 @@ class DriverReportsScreen extends ConsumerWidget {
     ));
     ref.invalidate(driverDueReportsProvider);
     ref.invalidate(driverReportsListProvider);
+  }
+
+  Future<void> _pickAndOpen(BuildContext context, WidgetRef ref) async {
+    final l10n = AbraLocalizations.of(context);
+    try {
+      final types = await ref.read(driverPeriodicReportTypesProvider.future);
+      if (!context.mounted) return;
+      if (types.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.text(DriverStrings.noReportTypes))));
+        return;
+      }
+      final picked = await showDialog<({Map<String, dynamic> type, String period})>(
+        context: context,
+        builder: (_) => _SendReportDialog(types: types),
+      );
+      if (picked == null || !context.mounted) return;
+      final existingList = await ref.read(driverReportsListProvider.future);
+      if (!context.mounted) return;
+      Map<String, dynamic>? existing;
+      for (final r in existingList) {
+        if ('${r['typeId']}' == '${picked.type['id']}' && '${r['period']}' == picked.period) {
+          existing = r;
+          break;
+        }
+      }
+      await _open(context, ref, picked.type, picked.period, existing);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(plainError(l10n, e))));
+      }
+    }
   }
 
   Widget _error(AbraLocalizations l10n, Object e, VoidCallback retry) => Padding(
@@ -102,7 +170,9 @@ class DriverReportsScreen extends ConsumerWidget {
     Future<void> refresh() => ref.refreshPage(context, [
       driverDueReportsProvider,
       driverReportsListProvider,
+      driverReportTypesProvider,
       driverEventReportTypesProvider,
+      driverPeriodicReportTypesProvider,
     ]);
     return Scaffold(
       appBar: AbraTopBar(
@@ -114,6 +184,14 @@ class DriverReportsScreen extends ConsumerWidget {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            FilledButton.icon(
+              key: const Key('send-a-report-btn'),
+              icon: const Icon(Icons.edit_calendar_outlined),
+              label: Text(l10n.text(DriverStrings.sendAReport)),
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+              onPressed: () => _pickAndOpen(context, ref),
+            ),
+            const SizedBox(height: 16),
             Text(l10n.text(DriverStrings.toSend), style: TextStyle(fontWeight: FontWeight.w800)),
           due.when(
             skipLoadingOnReload: true,
@@ -153,7 +231,7 @@ class DriverReportsScreen extends ConsumerWidget {
                     key: Key('event-${t['id']}'),
                     avatar: const Icon(Icons.add, size: 18),
                     label: Text('${t['name']}'),
-                    onPressed: () => _open(context, ref, t, DateTime.now().toIso8601String().substring(0, 10), null),
+                    onPressed: () => _open(context, ref, t, _ymd(_istToday()), null),
                   ),
               ],
             ),
@@ -411,6 +489,167 @@ class _ReportFormState extends ConsumerState<DriverReportFormScreen> {
                     ],
                   ],
                 ),
+    );
+  }
+}
+
+class _SendReportDialog extends StatefulWidget {
+  const _SendReportDialog({required this.types});
+  final List<Map<String, dynamic>> types;
+
+  @override
+  State<_SendReportDialog> createState() => _SendReportDialogState();
+}
+
+class _SendReportDialogState extends State<_SendReportDialog> {
+  late Map<String, dynamic> _selectedType;
+  late final DateTime _today;
+  late final DateTime _minDate;
+  late DateTime _selectedDate;
+  late DateTime _selectedMonth;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedType = widget.types.first;
+    _today = _istToday();
+    _minDate = _addMonthsClamped(_today, -3);
+    _selectedDate = _today;
+    _selectedMonth = DateTime(_today.year, _today.month, 1);
+  }
+
+  List<DateTime> get _allowedMonths {
+    final minM = DateTime(_minDate.year, _minDate.month, 1);
+    final months = <DateTime>[];
+    var cur = DateTime(_today.year, _today.month, 1);
+    while (!cur.isBefore(minM)) {
+      months.add(cur);
+      cur = DateTime(cur.year, cur.month - 1, 1);
+    }
+    return months;
+  }
+
+  String _freqLabel(AbraLocalizations l10n, String freq) => switch (freq) {
+        'DAILY' => l10n.text(DriverStrings.freqDaily),
+        'WEEKLY' => l10n.text(DriverStrings.freqWeekly),
+        'MONTHLY' => l10n.text(DriverStrings.freqMonthly),
+        _ => freq,
+      };
+
+  String get _currentPeriod {
+    final freq = '${_selectedType['freq']}';
+    if (freq == 'WEEKLY') return _ymd(_mondayOf(_selectedDate));
+    if (freq == 'MONTHLY') return _ymd(_selectedMonth);
+    return _ymd(_selectedDate);
+  }
+
+  String get _periodDisplay {
+    final freq = '${_selectedType['freq']}';
+    if (freq == 'WEEKLY') {
+      final mon = _mondayOf(_selectedDate);
+      final sun = mon.add(const Duration(days: 6));
+      return '${_formatShortDate(mon)} – ${_formatShortDate(sun)}';
+    }
+    if (freq == 'MONTHLY') return _formatMonthYear(_selectedMonth);
+    return _formatShortDate(_selectedDate);
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate.isAfter(_today)
+          ? _today
+          : (_selectedDate.isBefore(_minDate) ? _minDate : _selectedDate),
+      firstDate: _minDate,
+      lastDate: _today,
+    );
+    if (picked != null && mounted) {
+      setState(() => _selectedDate = DateTime(picked.year, picked.month, picked.day));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AbraLocalizations.of(context);
+    final freq = '${_selectedType['freq']}';
+    return AlertDialog(
+      title: Text(l10n.text(DriverStrings.sendAReport)),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(l10n.text(DriverStrings.chooseReportType), style: const TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final t in widget.types)
+                  ChoiceChip(
+                    key: Key('pick-type-${t['id']}'),
+                    label: Text('${t['name']} (${_freqLabel(l10n, '${t['freq']}')})'),
+                    selected: '${_selectedType['id']}' == '${t['id']}',
+                    onSelected: (_) => setState(() => _selectedType = t),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Text(
+              freq == 'WEEKLY'
+                  ? l10n.text(DriverStrings.chooseWeek)
+                  : freq == 'MONTHLY'
+                      ? l10n.text(DriverStrings.chooseMonth)
+                      : l10n.text(DriverStrings.chooseDate),
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 8),
+            if (freq == 'MONTHLY')
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final m in _allowedMonths)
+                    ChoiceChip(
+                      key: Key('pick-month-${_ymd(m)}'),
+                      label: Text(_formatMonthYear(m)),
+                      selected: _selectedMonth.year == m.year && _selectedMonth.month == m.month,
+                      onSelected: (_) => setState(() => _selectedMonth = m),
+                    ),
+                ],
+              )
+            else
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _periodDisplay,
+                      key: const Key('selected-period-label'),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    key: const Key('change-date-btn'),
+                    icon: const Icon(Icons.calendar_today, size: 16),
+                    label: Text(l10n.text(DriverStrings.changeDate)),
+                    onPressed: _pickDate,
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.text(AbraStrings.commonCancel)),
+        ),
+        FilledButton(
+          key: const Key('open-selected-report'),
+          onPressed: () => Navigator.of(context).pop((type: _selectedType, period: _currentPeriod)),
+          child: Text(l10n.text(DriverStrings.openReport)),
+        ),
+      ],
     );
   }
 }

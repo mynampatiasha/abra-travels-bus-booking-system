@@ -56,6 +56,10 @@ String _who(Map<String, dynamic> a) =>
 String _raisedBy(Map<String, dynamic> a) =>
     _first(a, ['raisedBy', 'reporterType'], 'CUSTOMER').toUpperCase() == 'DRIVER' ? 'Driver' : 'Passenger';
 
+/// The operator's staff member who said they are handling it, or null.
+String? _handledBy(Map<String, dynamic> a) =>
+    a['operatorHandling'] is Map ? '${(a['operatorHandling'] as Map)['byName'] ?? 'Operator staff'}' : null;
+
 String _statusLabel(String status) => switch (status) {
   'NEW' || 'TRIGGERED' => 'New',
   'ACKNOWLEDGED' => 'Acknowledged',
@@ -405,6 +409,14 @@ class _AdminSosPageState extends ConsumerState<AdminSosPage> {
                             .join(' · '),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
+                      if (_handledBy(a) case final String by)
+                        Text(
+                          'Operator is handling it: $by',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: AbraColors.tealDark,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -497,6 +509,7 @@ class _AdminSosPageState extends ConsumerState<AdminSosPage> {
             ],
           ),
           const Divider(height: AbraSpacing.xl),
+          _operatorResponse(a),
           _kv('Phone', _first(a, ['contactPhone', 'phone', 'customerPhone'], 'Not on record')),
           _kv('Raised', _when(a)),
           _kv('Problem', _first(a, ['reason', 'note'])),
@@ -547,6 +560,41 @@ class _AdminSosPageState extends ConsumerState<AdminSosPage> {
               label: const Text('Open in Google Maps'),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  /// What the operator did about it. Says so when they have not answered yet.
+  Widget _operatorResponse(Map<String, dynamic> a) {
+    final by = _handledBy(a);
+    final updates = a['operatorUpdates'] is List
+        ? (a['operatorUpdates'] as List).whereType<Map<dynamic, dynamic>>().toList()
+        : const <Map<dynamic, dynamic>>[];
+    if (by == null && updates.isEmpty && !_isOpen(a)) return const SizedBox.shrink();
+    String at(Object? raw) {
+      final time = DateTime.tryParse('$raw');
+      return time == null ? '-' : formatIndiaDayTime(time);
+    }
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: AbraSpacing.md),
+      padding: const EdgeInsets.all(AbraSpacing.md),
+      decoration: BoxDecoration(
+        borderRadius: AbraRadius.medium,
+        border: Border.all(color: Theme.of(context).dividerColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Operator response', style: TextStyle(fontWeight: FontWeight.w800)),
+          const SizedBox(height: 6),
+          if (by != null)
+            _kv('Handling', '$by, since ${at((a['operatorHandling'] as Map)['at'])}')
+          else
+            const Text('The operator has not said they are handling it yet.'),
+          for (final u in updates) _kv(at(u['createdAt']), '${u['authorName']}: ${u['note']}'),
         ],
       ),
     );

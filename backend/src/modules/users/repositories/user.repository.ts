@@ -1,7 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { type ClientSession, isValidObjectId, type Model, type Types } from 'mongoose';
-import { USER_MODEL, type User } from '../schemas/user.schema';
+import { type UserType } from '../../../common/request-context/request-actor';
+import {
+  identityHoldingStatusFilter,
+  USER_MODEL,
+  USER_TYPES,
+  type User,
+} from '../schemas/user.schema';
 
 export type StoredUser = User & { _id: Types.ObjectId };
 
@@ -24,14 +30,29 @@ export class UserRepository {
     return this.model.findById(id, null, { session: options.session }).lean<StoredUser>().exec();
   }
 
-  findByEmail(email: string): Promise<StoredUser | null> {
-    return this.model.findOne({ email }).lean<StoredUser>().exec();
-  }
-
-  findByPhone(phone: string, options: WriteOptions = {}): Promise<StoredUser | null> {
+  /**
+   * The accounts that hold this email or phone: never a deleted (DEACTIVATED) one, and only of
+   * the given kinds when `userTypes` is set. At most one per kind (unique index per userType).
+   */
+  findIdentityHolders(
+    field: 'email' | 'phone',
+    value: string,
+    userTypes: readonly UserType[] | undefined,
+    options: WriteOptions = {},
+  ): Promise<StoredUser[]> {
     return this.model
-      .findOne({ phone }, null, { session: options.session })
-      .lean<StoredUser>()
+      .find(
+        {
+          [field]: value,
+          ...identityHoldingStatusFilter(),
+          ...(userTypes ? { userType: { $in: [...userTypes] } } : {}),
+        },
+        null,
+        { session: options.session },
+      )
+      .sort({ _id: 1 })
+      .limit(USER_TYPES.length)
+      .lean<StoredUser[]>()
       .exec();
   }
 

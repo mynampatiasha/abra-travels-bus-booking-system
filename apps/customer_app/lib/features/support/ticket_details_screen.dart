@@ -266,8 +266,7 @@ class _TicketDetailsScreenState extends ConsumerState<TicketDetailsScreen> {
 
               // Bottom Reply Bar
               Container(
-                // The assistant button floats at the bottom right: keep Send clear of it
-                padding: const EdgeInsetsDirectional.fromSTEB(AbraSpacing.sm, AbraSpacing.sm, 72, AbraSpacing.sm),
+                padding: const EdgeInsets.all(AbraSpacing.sm),
                 decoration: const BoxDecoration(
                   color: AbraColors.white,
                   border: Border(top: BorderSide(color: AbraColors.divider)),

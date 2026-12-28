@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 import { EmailDeliveryError } from '../../../integrations/email/email.service';
 import { WhatsAppDeliveryError } from '../../../integrations/whatsapp/whatsapp-provider.interface';
+import { fillCustomerMessage } from '../../notification-templates/customer_message_templates';
 import { MessageSenderService, toMessageView } from '../messages_admin_manage.service';
 
 type Doc = Record<string, unknown> & { _id: Types.ObjectId; createdAt: Date };
@@ -196,6 +197,46 @@ describe('MessageSenderService', () => {
       bodyParameters: ['Priya', 'ABRK1234A'],
     });
     expect(sent.urlButtonParameter).toBeUndefined();
+  });
+
+  it.each([
+    [['booking_cancelled'], 'booking_cancelled', 'cancelled as requested'],
+    [
+      ['booking_cancelled', 'booking_cancelled_operator'],
+      'booking_cancelled_operator',
+      'The bus operator has cancelled',
+    ],
+  ])('operator cancel with %j approved: sends %s and logs the words really sent', async (approved, sentKey, words) => {
+    const { sender, model, whatsApp } = build({
+      whatsApp: { enabled: true, template: 'abra_update', approved },
+    });
+    const payload = {
+      contactName: 'Asha',
+      pnr: 'ABR1',
+      route: 'Chennai to Coimbatore',
+      departureText: 'Tue',
+      refundAmountText: 'Rs 1',
+    };
+    const filled = fillCustomerMessage('booking_cancelled_operator', payload);
+    const view = await sender.send({
+      ...emailInput,
+      kind: 'BOOKING_CANCELLED',
+      channel: 'WHATSAPP',
+      address: '+919876543210',
+      subject: filled.subject,
+      body: filled.text,
+      template: { key: filled.key, parameters: filled.whatsAppParameters },
+      variables: payload,
+    });
+    expect(view.status).toBe('SENT');
+    expect(
+      (whatsApp.sendTemplate.mock.calls[0] as unknown as [Record<string, unknown>])[0],
+    ).toMatchObject({
+      templateName: sentKey,
+      bodyParameters: ['Asha', 'ABR1', 'Chennai to Coimbatore', 'Tue', 'Rs 1'],
+    });
+    expect(model.docs[0]).toMatchObject({ templateKey: sentKey });
+    expect(model.docs[0]?.body).toContain(words);
   });
 
   it('sends the ticket PDF as the header of booking_confirmed, and does not send it without one', async () => {

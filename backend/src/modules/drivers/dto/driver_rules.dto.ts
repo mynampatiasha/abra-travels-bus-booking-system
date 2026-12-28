@@ -35,7 +35,7 @@ export class ReorderItemsDto extends createZodDto(ReorderItemsSchema) {}
 
 export const CreateReportTypeSchema = z.object({
   name: z.string().min(1, 'Report name is required'),
-  freq: z.enum(['DAILY', 'WEEKLY', 'EVENT']).default('EVENT'),
+  freq: z.enum(['DAILY', 'WEEKLY', 'MONTHLY', 'EVENT']).default('EVENT'),
   dueTime: z.string().optional().default(''),
   dueDay: z.string().optional().default(''),
   active: z.boolean().optional().default(true),
@@ -44,7 +44,7 @@ export class CreateReportTypeDto extends createZodDto(CreateReportTypeSchema) {}
 
 export const UpdateReportTypeSchema = z.object({
   name: z.string().min(1).optional(),
-  freq: z.enum(['DAILY', 'WEEKLY', 'EVENT']).optional(),
+  freq: z.enum(['DAILY', 'WEEKLY', 'MONTHLY', 'EVENT']).optional(),
   dueTime: z.string().optional(),
   dueDay: z.string().optional(),
   active: z.boolean().optional(),
@@ -66,6 +66,8 @@ export class ReorderQuestionsDto extends createZodDto(ReorderQuestionsSchema) {}
 
 export const SubmitChecklistSchema = z.object({
   odometer: z.number().optional(),
+  /** End of trip only: the captain says the lower end reading is right and the start reading was wrong. */
+  odometerConfirmed: z.boolean().optional(),
   items: z.array(
     z.object({
       id: z.string(),

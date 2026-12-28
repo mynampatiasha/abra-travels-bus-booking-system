@@ -437,6 +437,84 @@ void main() {
     );
   });
 
+  group('a push while the app is open', () {
+    Future<List<(bool, bool, bool)>> sentOn(String platform) async {
+      final sent = <(bool, bool, bool)>[];
+      await useOwnCardWhileOpen(
+        platform: platform,
+        set: ({bool alert = true, bool badge = true, bool sound = true}) async {
+          sent.add((alert, badge, sound));
+        },
+      );
+      return sent;
+    }
+
+    test('iPhone shows nothing itself: the app shows its own card', () async {
+      expect(await sentOn('IOS'), <(bool, bool, bool)>[(false, false, false)]);
+    });
+
+    test('Android and the web are left alone', () async {
+      expect(await sentOn('ANDROID'), isEmpty);
+      expect(await sentOn('WEB'), isEmpty);
+    });
+
+    test('a refused setting does not stop push', () async {
+      await useOwnCardWhileOpen(
+        platform: 'IOS',
+        set: ({bool alert = true, bool badge = true, bool sound = true}) =>
+            throw StateError('no Firebase'),
+      );
+    });
+
+    test('one notification gives one card, live and fetched again', () async {
+      final repository = _FakeRepository();
+      final live = _FakeLive();
+      final notifications = NotificationCenter(
+        repository: repository,
+        live: live,
+        push: _FakePush(),
+        fallbackInterval: null,
+      );
+      addTearDown(notifications.dispose);
+      final cards = <String>[];
+      notifications.arrivals.listen((item) => cards.add(item.id));
+      await notifications.start(() async => 'token');
+      final item = _item('3');
+      repository.stored.insert(0, item);
+      live.controller
+        ..add(item)
+        ..add(item);
+      await Future<void>.delayed(Duration.zero);
+      await notifications.catchUp();
+      await Future<void>.delayed(Duration.zero);
+      expect(cards, <String>['3']);
+      await notifications.stop();
+    });
+  });
+
+  test('a tap that opened a closed app waits for the screen', () async {
+    final push = _FakePush();
+    final center = NotificationCenter(
+      repository: _FakeRepository(),
+      live: _FakeLive(),
+      push: push,
+      fallbackInterval: null,
+    );
+    addTearDown(center.dispose);
+    await center.start(() async => 'token');
+    push.taps.add('/trips/t1');
+    await Future<void>.delayed(Duration.zero);
+
+    final opened = <String>[];
+    center.routeOpens.listen(opened.add);
+    await Future<void>.delayed(Duration.zero);
+    expect(opened, <String>['/trips/t1']);
+    push.taps.add('/alerts');
+    await Future<void>.delayed(Duration.zero);
+    expect(opened, <String>['/trips/t1', '/alerts']);
+    await center.stop();
+  });
+
   test('timeAgo speaks in words', () {
     final now = DateTime(2026, 10, 7, 12);
     expect(

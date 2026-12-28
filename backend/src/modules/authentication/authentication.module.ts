@@ -6,6 +6,7 @@ import {
   FirebaseGoogleVerifier,
 } from './google_sign_in';
 import { FleetBridge, PortalController, PortalSignInService } from './portal_sign_in';
+import { CommonModulesController, CommonModulesService } from './portal_common_modules';
 import { USER_MODEL, userSchema } from '../users/schemas/user.schema';
 import { OPERATOR_MODEL, operatorSchema } from '../operators/schemas/operator.schema';
 import { ROLE_MODEL, roleSchema } from '../rbac/schemas/role.schema';
@@ -73,6 +74,7 @@ import { TokenRefreshService } from './services/token-refresh.service';
     ClientPhoneSignInController,
     ClientLoginMethodsController,
     PortalController,
+    CommonModulesController,
   ],
   providers: [
     GoogleSignInService,
@@ -88,6 +90,7 @@ import { TokenRefreshService } from './services/token-refresh.service';
     PasswordLoginService,
     FleetBridge,
     PortalSignInService,
+    CommonModulesService,
     OtpLoginService,
     PasswordManagementService,
     TokenRefreshService,

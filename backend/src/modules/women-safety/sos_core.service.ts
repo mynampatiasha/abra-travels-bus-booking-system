@@ -21,7 +21,7 @@ import {
   type SosStatus,
 } from './schemas/sos.schema';
 
-import { withSosDetails, type SosDetails } from './sos_details';
+import { bookingMobile, missingCustomerPhones, withSosDetails, type SosDetails } from './sos_details';
 
 export interface RaiseCustomerSosInput {
   bookingId?: string;
@@ -67,6 +67,17 @@ export function sosLaterLevels(acknowledgeMinutes: number, escalateMinutes: numb
     { level: 2, kind: 'sosL2', minutes: acknowledgeMinutes },
     { level: 3, kind: 'sosL3', minutes: escalateMinutes },
   ] as const;
+}
+
+/** How old a position is, in words: "under 1 min old", "5 min old", "3 hours old". */
+function ageInWords(recordedAt: Date, now: Date): string {
+  const minutes = Math.floor((now.getTime() - recordedAt.getTime()) / 60_000);
+  if (minutes < 1) return 'under 1 min old';
+  if (minutes < 60) return `${minutes} min old`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} ${hours === 1 ? 'hour' : 'hours'} old`;
+  const days = Math.floor(hours / 24);
+  return `${days} ${days === 1 ? 'day' : 'days'} old`;
 }
 
 @Injectable()
@@ -115,6 +126,25 @@ export class SosCoreService {
     }
   }
 
+  /** Null when there is no such booking; undefined when it could not be read, which never holds back an SOS. */
+  private async readBooking<T>(read: () => Promise<T | null>): Promise<T | null | undefined> {
+    try {
+      return await read();
+    } catch (error) {
+      this.logger.warn(`Could not read the SOS booking: ${error instanceof Error ? error.message : 'error'}`);
+      return undefined;
+    }
+  }
+
+  /** Alerts as staff see them: a customer's missing phone is filled in, not saved. */
+  async withCustomerPhones(alerts: SosAlert[]): Promise<SosAlert[]> {
+    const phones = await missingCustomerPhones(this.trips.db, alerts);
+    return alerts.map((alert) => {
+      const phone = phones.get(String(alert._id));
+      return phone ? { ...alert, contactPhone: phone } : alert;
+    });
+  }
+
   /** The board's list, with route, operator, driver and bus position. */
   async listWithDetails(filters?: { status?: SosStatus | string; severity?: SosSeverity; search?: string }): Promise<(SosAlert & SosDetails)[]> {
     return withSosDetails(this.trips.db, await this.listSos(filters));
@@ -160,34 +190,49 @@ export class SosCoreService {
     let pnr: string | undefined;
     let operatorId: Types.ObjectId | undefined;
     let busReg: string | undefined;
+    // The number typed for this trip's booking, for a customer with no phone on the profile
+    let bookingPhone = '';
 
     if (input.bookingId && Types.ObjectId.isValid(input.bookingId)) {
       bookingObjectId = new Types.ObjectId(input.bookingId);
-      const booking = await this.bookings.findById(bookingObjectId).lean<BookingRow>().exec();
-      if (!booking) {
+      const booking = await this.readBooking(() =>
+        this.bookings.findById(bookingObjectId).lean<BookingRow>().exec(),
+      );
+      if (booking === null) {
         throw new ApiException('RESOURCE_NOT_FOUND', 'Booking not found.');
       }
-      if (actor.userType !== 'STAFF' && booking.customerId.toHexString() !== actor.userId) {
-        throw new ApiException('PERMISSION_DENIED', 'This booking does not belong to you.');
+      if (booking) {
+        if (actor.userType !== 'STAFF' && booking.customerId.toHexString() !== actor.userId) {
+          throw new ApiException('PERMISSION_DENIED', 'This booking does not belong to you.');
+        }
+        tripObjectId = booking.tripId;
+        pnr = booking.pnr;
+        bookingPhone = bookingMobile(booking);
+      } else {
+        // Not checked to be this customer's booking, so it is not put on the alert
+        bookingObjectId = undefined;
       }
-      tripObjectId = booking.tripId;
-      pnr = booking.pnr;
     }
 
     if (!tripObjectId && input.tripId && Types.ObjectId.isValid(input.tripId)) {
       tripObjectId = new Types.ObjectId(input.tripId);
       if (actor.userType !== 'STAFF') {
-        const customerBooking = await this.bookings
-          .findOne({
-            customerId,
-            tripId: tripObjectId,
-            status: { $in: ['CONFIRMED', 'PARTIALLY_CANCELLED'] },
-          })
-          .lean<BookingRow & { _id: Types.ObjectId }>()
-          .exec();
+        const customerBooking = await this.readBooking(() =>
+          this.bookings
+            .findOne({
+              customerId,
+              tripId: tripObjectId,
+              status: { $in: ['CONFIRMED', 'PARTIALLY_CANCELLED'] },
+            })
+            .lean<BookingRow & { _id: Types.ObjectId }>()
+            .exec(),
+        );
         if (customerBooking) {
           bookingObjectId = customerBooking._id;
           pnr = customerBooking.pnr;
+          bookingPhone = bookingMobile(customerBooking);
+        } else if (customerBooking === undefined) {
+          tripObjectId = undefined;
         } else {
           throw new ApiException('PERMISSION_DENIED', 'You do not have an active booking on this trip.');
         }
@@ -202,6 +247,7 @@ export class SosCoreService {
       }
     }
 
+    const raiser = await this.raiserOf(customerId, 'Customer');
     const alertNumber = this.generateAlertNumber();
     const alert = await this.sosAlerts.create({
       alertNumber,
@@ -212,7 +258,8 @@ export class SosCoreService {
       busRegistration: busReg,
       raisedBy: 'CUSTOMER',
       raisedById: customerId,
-      ...(await this.raiserOf(customerId, 'Customer')),
+      raisedByName: raiser.raisedByName,
+      contactPhone: raiser.contactPhone.trim() || bookingPhone,
       latitude: input.latitude,
       longitude: input.longitude,
       address: input.address,
@@ -996,6 +1043,27 @@ export class SosCoreService {
     return { success: true };
   }
 
+  /**
+   * The bus's last position on this trip, for an alert whose phone reported none. Always says that
+   * it is the bus and how old it is, so nobody takes it for where the person is now.
+   */
+  private async busLocation(tripId: Types.ObjectId | undefined, now = new Date()): Promise<string | undefined> {
+    if (!tripId) return undefined;
+    try {
+      const position = await this.trips.db
+        .collection<{ tripId: Types.ObjectId; latitude?: number; longitude?: number; recordedAt?: Date }>('live_tracking')
+        .findOne({ tripId }, { projection: { latitude: 1, longitude: 1, recordedAt: 1 } });
+      if (!position || !Number.isFinite(position.latitude) || !Number.isFinite(position.longitude)) return undefined;
+      const recordedAt = position.recordedAt ? new Date(position.recordedAt) : undefined;
+      if (!recordedAt || Number.isNaN(recordedAt.getTime())) return undefined;
+      const link = `https://maps.google.com/?q=${position.latitude},${position.longitude}`;
+      return `${link} (bus location, ${ageInWords(recordedAt, now)})`;
+    } catch (error) {
+      this.logger.warn(`Could not read the bus position: ${error instanceof Error ? error.message : 'error'}`);
+      return undefined;
+    }
+  }
+
   /** What the notification rules read. Never fails: an SOS is told even with parts missing. */
   private async eventDetails(alert: SosAlert & { _id?: Types.ObjectId }): Promise<Record<string, unknown>> {
     let route = '';
@@ -1022,13 +1090,14 @@ export class SosCoreService {
       operatorId: alert.operatorId?.toString(),
       ...driver,
       tripId: alert.tripId?.toString(),
+      ...(alert.pnr ? { pnr: alert.pnr } : {}),
       route,
       busRegistration: alert.busRegistration ?? '',
       note: alert.reason ?? '',
-      // The place the phone reported; no link is made up when it reported none
+      // The place the phone reported, else where the bus last was; never a made-up place
       trackingUrl: located
         ? `https://maps.google.com/?q=${alert.latitude},${alert.longitude}`
-        : 'not available',
+        : ((await this.busLocation(alert.tripId)) ?? 'not available'),
     };
   }
 
@@ -1064,8 +1133,12 @@ export class SosCoreService {
       RESOLVED: 'resolved',
       FALSE_ALARM: 'closed as a false alarm',
     };
+    // An older alert may be saved without the customer's phone
+    const phones = await missingCustomerPhones(this.trips.db, [alert]);
+    const phone = phones.get(String(alert._id));
     this.routeDomainEvent('sos.updated', {
       ...(await this.eventDetails(alert)),
+      ...(phone ? { contactPhone: phone } : {}),
       status,
       statusLabel: labels[status] ?? status.toLowerCase(),
     });

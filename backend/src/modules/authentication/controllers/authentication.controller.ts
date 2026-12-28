@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, HttpCode, Optional, Post, Req, Res } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { type Request, type Response } from 'express';
 import { PublicEndpoint } from '../../../common/decorators/public-endpoint.decorator';
@@ -17,6 +17,7 @@ import {
   ResetPasswordDto,
   VerifyOtpDto,
 } from '../dto/authentication.dto';
+import { CommonModulesService } from '../portal_common_modules';
 import {
   clearRefreshTokenCookie,
   deliverRefreshToken,
@@ -32,6 +33,7 @@ import { type OtpRequestResult } from '../services/otp.service';
 import { PasswordLoginService } from '../services/password-login.service';
 import { PasswordManagementService } from '../services/password-management.service';
 import { TokenRefreshService } from '../services/token-refresh.service';
+import { signInAppOf } from '../sign-in-app';
 
 const TOKENS_DESCRIPTION =
   'Access token (Bearer, short-lived) and refresh token. With device.clientType = WEB the ' +
@@ -52,6 +54,7 @@ export class AuthenticationController {
     private readonly tokenRefresh: TokenRefreshService,
     private readonly sessions: SessionsService,
     private readonly config: AppConfigService,
+    @Optional() private readonly commonModules?: CommonModulesService,
   ) {}
 
   @Post('otp/send')
@@ -73,7 +76,12 @@ export class AuthenticationController {
   @ApiResponse({ status: 429, description: 'RATE_LIMITED (details.retryAfterSeconds)' })
   @ApiResponse({ status: 503, description: 'SERVICE_UNAVAILABLE (no channel could deliver)' })
   sendOtp(@Body() body: RequestOtpDto, @Req() request: Request): Promise<OtpRequestResult> {
-    return this.otpLogin.requestCode(body.phone, body.purpose, clientRequestInfo(request));
+    return this.otpLogin.requestCode(
+      body.phone,
+      body.purpose,
+      clientRequestInfo(request),
+      signInAppOf(request),
+    );
   }
 
   @Post('otp/verify')
@@ -82,8 +90,9 @@ export class AuthenticationController {
   @ApiOperation({
     summary: 'Sign in with a verification code',
     description:
-      'Public. Signs in the owner of the phone number; creates the customer account on first ' +
-      `use. ${TOKENS_DESCRIPTION} Returns { mfaRequired, mfaToken } for accounts with two-step ` +
+      'Public. Signs in the owner of the phone number to the account of the calling app ' +
+      '(X-Abra-App: customer → customer account, created on first use; driver → driver ' +
+      `account). ${TOKENS_DESCRIPTION} Returns { mfaRequired, mfaToken } for accounts with two-step ` +
       'verification. A wrong, expired, used or replaced code answers OTP_INVALID.',
   })
   @ApiResponse({ status: 200, description: 'Tokens, or an MFA challenge' })
@@ -93,7 +102,11 @@ export class AuthenticationController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<AuthenticationResult | MfaRequiredResult> {
-    const result = await this.otpLogin.signIn(body, body.device, clientRequestInfo(request));
+    const result = await this.otpLogin.signIn(
+      { phone: body.phone, code: body.code, app: signInAppOf(request) },
+      body.device,
+      clientRequestInfo(request),
+    );
     return this.deliver(response, result, body.device.clientType);
   }
 
@@ -139,7 +152,9 @@ export class AuthenticationController {
   @ApiOperation({
     summary: 'Sign in with email or phone and password',
     description:
-      `Public. ${TOKENS_DESCRIPTION} Returns { mfaRequired, mfaToken } when the account uses ` +
+      'Public. Signs in to the account of the calling app (X-Abra-App: admin → staff, ' +
+      'operator → operator staff, driver → driver, customer → customer). ' +
+      `${TOKENS_DESCRIPTION} Returns { mfaRequired, mfaToken } when the account uses ` +
       'two-step verification. Unknown identifier and wrong password both answer ' +
       'INVALID_CREDENTIALS. Repeated failures lock the identifier temporarily (ACCOUNT_LOCKED).',
   })
@@ -151,7 +166,11 @@ export class AuthenticationController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<AuthenticationResult | MfaRequiredResult> {
-    const result = await this.passwordLogin.login(body, body.device, clientRequestInfo(request));
+    const result = await this.passwordLogin.login(
+      { identifier: body.identifier, password: body.password, app: signInAppOf(request) },
+      body.device,
+      clientRequestInfo(request),
+    );
     return this.deliver(response, result, body.device.clientType);
   }
 
@@ -232,7 +251,9 @@ export class AuthenticationController {
   ): Promise<{ signedOut: true }> {
     // Same rule as /auth/refresh: the cookie counts only with the X-Abra-Client header (CSRF)
     const token = refreshTokenFrom(request, body.refreshToken);
-    await this.sessions.revokeByRefreshToken(token);
+    const endedSession = await this.sessions.revokeByRefreshToken(token);
+    // Not waited for: signing out never depends on the Fleet system
+    void this.commonModules?.endSession(endedSession);
     clearRefreshTokenCookie(response, this.config);
     return { signedOut: true };
   }
@@ -248,8 +269,11 @@ export class AuthenticationController {
   })
   @ApiResponse({ status: 200, description: 'Password changed' })
   @ApiResponse({ status: 401, description: 'OTP_INVALID' })
-  async resetPassword(@Body() body: ResetPasswordDto): Promise<{ passwordReset: true }> {
-    await this.passwords.resetWithOtp(body);
+  async resetPassword(
+    @Body() body: ResetPasswordDto,
+    @Req() request: Request,
+  ): Promise<{ passwordReset: true }> {
+    await this.passwords.resetWithOtp({ ...body, app: signInAppOf(request) });
     return { passwordReset: true };
   }
 

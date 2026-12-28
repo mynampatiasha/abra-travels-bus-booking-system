@@ -525,8 +525,9 @@ export class RefundsCoreService {
     const tripCancelled = input.cancelledBy === 'TRIP_CANCELLED';
     // The operator cancelling one booking gives everything back, like a cancelled trip (owner decision)
     const fullRefund = tripCancelled || input.cancelledBy === 'OPERATOR';
+    const operatorBeforeStart = input.cancelledBy === 'OPERATOR' && trip?.status === 'SCHEDULED';
     if (!tripCancelled) {
-      if (!departure || departure <= now) {
+      if (!operatorBeforeStart && (!departure || departure <= now)) {
         throw new ApiException(
           'INVALID_STATE_TRANSITION',
           'The bus has already left, so this booking cannot be cancelled.',
@@ -828,6 +829,7 @@ export class RefundsCoreService {
           refundAmountText: rupeesText(refund.amountPaise),
           seatsText: refund.seatIds.join(', '),
           reference: refund.reference ?? '',
+          paidManually: refund.paidManually === true,
           ...(refund.rejected ? { reason: refund.rejected.reason } : {}),
         },
       },

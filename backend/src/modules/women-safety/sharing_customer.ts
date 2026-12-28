@@ -73,4 +73,12 @@ export class SharingPublicController {
     const ip = req.ip || req.socket.remoteAddress || '127.0.0.1';
     return this.sharingService.getShareByToken(token, ip);
   }
+
+  @Post(':token/opened')
+  @PublicEndpoint()
+  @ApiOperation({ summary: 'Record that the family opened the shared link' })
+  async recordOpened(@Param('token') token: string, @Req() req: Request) {
+    const ip = req.ip || req.socket.remoteAddress || '127.0.0.1';
+    return this.sharingService.recordOpened(token, ip);
+  }
 }

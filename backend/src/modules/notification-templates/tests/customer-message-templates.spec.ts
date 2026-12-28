@@ -89,6 +89,27 @@ describe('customer message templates: filling in', () => {
     expect(filled.sms).toBe('');
   });
 
+  it('uses the new Rate us WhatsApp text, token button parameter, and plain email link when the switch is ON', () => {
+    const filled = fillCustomerMessage(
+      'trip_completed_feedback',
+      {
+        contactName: 'Asha',
+        route: 'Hyderabad to Bengaluru',
+        rateToken: 'tok_abc123',
+        rateUrl: 'https://booking.abra-travels.com/rate/tok_abc123',
+      },
+      { rateLinkEnabled: true },
+    );
+    expect(filled.whatsAppParameters).toEqual(['Asha', 'Hyderabad to Bengaluru']);
+    expect(filled.whatsAppButtonParameter).toBe('tok_abc123');
+    expect(filled.text).toContain("🎉 *You've arrived, Asha!*");
+    expect(filled.text).toContain('Tap *Rate us* below.');
+    expect(filled.emailText).toBeDefined();
+    expect(filled.emailText).toContain('https://booking.abra-travels.com/rate/tok_abc123');
+    expect(filled.emailText).not.toContain('Tap');
+    expect(filled.emailText).not.toContain('*');
+  });
+
   it('writes the emergency-contact alert calmly, with no emojis, on WhatsApp and SMS', () => {
     const filled = fillCustomerMessage('sos_emergency_contact', { customerName: 'Asha' });
     expect(filled.text.startsWith('Urgent: Asha has raised an SOS alert')).toBe(true);

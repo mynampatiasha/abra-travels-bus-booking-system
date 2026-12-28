@@ -156,6 +156,24 @@ describe('Routes Management e2e (abra_supply_test)', () => {
     expect(res.status).toBe(400);
   });
 
+  it('C2: refuses the same stop twice, and a route without a stop in its From or To city', async () => {
+    const start = { placeId: 'PL1', name: 'Majestic', city: 'Bengaluru', offset: 0, type: 'BOARDING' };
+    const middle = { placeId: 'PL2', name: 'Anantapur', city: 'Anantapur', offset: 240, type: 'BOTH' };
+    const end = { placeId: 'PL3', name: 'MGBS', city: 'Hyderabad', offset: 600, type: 'DROPPING' };
+    const send = (stops: object[]) =>
+      call(operatorA).post('/client/routes', { from: 'Bengaluru', to: 'Hyderabad', km: 570, hours: 10, stops });
+    const cases: Array<[object[], string]> = [
+      [[start, middle, { ...middle, offset: 300 }, end], 'twice'],
+      [[middle, end], 'boarding stop in Bengaluru'],
+      [[start, middle], 'dropping stop in Hyderabad'],
+    ];
+    for (const [stops, words] of cases) {
+      const res = await send(stops);
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(res.body)).toContain(words);
+    }
+  });
+
   it('D: lists routes including operator routes and shared routes', async () => {
     // Insert a shared Abra route
     await context.connection.collection('routes').insertOne({

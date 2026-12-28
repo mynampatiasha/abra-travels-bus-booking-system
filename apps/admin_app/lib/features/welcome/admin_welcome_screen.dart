@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
-import 'package:shared_ui/shared_ui.dart';
 
-import '../../routing/admin_routes.dart';
+import 'nexa_auth_html_view.dart';
 
 /// Welcome + tour for the Admin app, shown from admin_welcome.html.
 /// "Sign in" and "Skip" both lead to sign-in.
@@ -13,16 +11,6 @@ class AdminWelcomeScreen extends StatelessWidget {
   final String? from;
 
   @override
-  Widget build(BuildContext context) {
-    final signIn = from == null
-        ? AdminRoutes.signIn
-        : Uri(
-            path: AdminRoutes.signIn,
-            queryParameters: <String, String>{AdminRoutes.fromParameter: from!},
-          ).toString();
-    return AbraHtmlWelcome(
-      asset: 'assets/images/admin_welcome.html',
-      onSignIn: () => context.go(signIn),
-    );
-  }
+  Widget build(BuildContext context) =>
+      NexaAuthHtmlView(initialView: 'welcome', from: from);
 }

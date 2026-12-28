@@ -20,6 +20,12 @@ import {
 import { MessageSenderService } from '../messages/messages_admin_manage.service';
 import { RoleRepository } from '../rbac/repositories/role.repository';
 import { AuditedChangeRunner } from '../rbac/services/audited-change.service';
+import {
+  bookingScope,
+  type DashboardScope,
+  indiaDayRange,
+  paidBookings,
+} from '../reports/dashboard_scope';
 import { UsersService } from '../users/services/users.service';
 import { FieldEncryptionService } from '../../common/crypto/field-encryption.service';
 import { LivePublisher } from '../realtime/live_updates_channel.service';
@@ -175,12 +181,23 @@ export class OperatorsAdminService {
     return this.connection.model<T>(name);
   }
 
+  /** The operators the dashboard's "Active operators" card counted. */
+  private async operatorsWithBookings(scope: DashboardScope): Promise<Types.ObjectId[]> {
+    const ids: unknown[] = await this.connection.collection('bookings').distinct('operatorId', {
+      ...paidBookings(),
+      createdAt: indiaDayRange(scope),
+      ...(await bookingScope(this.connection, scope)),
+    });
+    return ids.filter((id): id is Types.ObjectId => id instanceof Types.ObjectId);
+  }
+
   async list(query: AdminOperatorListQueryDto): Promise<PaginatedResult<AdminOperatorRow>> {
     assertStaffRequest();
     const search = query.query ? new RegExp(escapeRegExp(query.query), 'i') : undefined;
     const match = {
       ...(query.status ? { status: query.status } : {}),
       ...(search ? { $or: [{ companyName: search }, { displayName: search }] } : {}),
+      ...(query.dashboardCard ? { _id: { $in: await this.operatorsWithBookings(query) } } : {}),
     };
     const operators = this.model<Operator>(OPERATOR_MODEL);
     const [items, total] = await Promise.all([

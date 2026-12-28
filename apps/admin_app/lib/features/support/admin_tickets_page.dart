@@ -43,7 +43,8 @@ const _categories = <String, String>{
   'TRIP': 'Trip',
   'SAFETY': 'Safety',
   'ACCOUNT': 'Account',
-  'OTHER': 'Other',
+  // What the customer app calls "General app query".
+  'OTHER': 'General app query',
 };
 const _priorities = <String, String>{
   '': 'All priorities',
@@ -702,6 +703,10 @@ class _TicketDetailState extends ConsumerState<_TicketDetail> {
               AbraStatusBadge(label: '${_label(_priorities, t['priority'])} priority', tone: AbraStatusTone.neutral),
             ],
           ),
+          if ('${t['subject'] ?? ''}'.isNotEmpty) ...[
+            const SizedBox(height: AbraSpacing.md),
+            SelectableText('${t['subject']}', style: theme.textTheme.titleMedium),
+          ],
           const SizedBox(height: AbraSpacing.md),
           Text('From ${t['customerName']}${'${t['bookingRef']}'.isEmpty ? '' : ' - booking ${t['bookingRef']}'}'),
           Text('Raised ${_date(t['createdAt'])}', style: theme.textTheme.bodySmall),

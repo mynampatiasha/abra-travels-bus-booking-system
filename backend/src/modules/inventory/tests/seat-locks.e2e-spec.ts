@@ -202,6 +202,18 @@ describe('Seat map and seat hold e2e (abra_supply_test)', () => {
         .set(...auth(anna))
         .send({ seatIds: ['1'], boardingPointId: boarding, droppingPointId: dropping })
         .expect(201);
+      // Getting off at the moment of getting on is refused
+      const start = new Date(Date.now() + 5 * 86_400_000);
+      await trips().updateOne(
+        { _id: withPoints },
+        { $set: { 'boardingPoints.0.time': start, 'droppingPoints.0.time': start } },
+      );
+      const refused = await client(context)
+        .post(`${API}/trips/${withPoints.toHexString()}/seat-locks`)
+        .set(...auth(anna))
+        .send({ seatIds: ['2'], boardingPointId: boarding, droppingPointId: dropping })
+        .expect(400);
+      expect(JSON.stringify(refused.body)).toContain('after your boarding point');
     } finally {
       await seats().deleteMany({ tripId: withPoints });
       await trips().deleteOne({ _id: withPoints });

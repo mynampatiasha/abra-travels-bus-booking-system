@@ -7,7 +7,7 @@ import { normalizePhoneNumber } from '../../common/validation/contact-identifier
 import { ApiException } from '../../common/errors/api-exception';
 import { type AuthenticatedUserActor } from '../../common/request-context/request-actor';
 import { TransactionRunner } from '../../database/transaction-runner.service';
-import { USER_MODEL } from '../users/schemas/user.schema';
+import { identityHoldingStatusFilter, USER_MODEL } from '../users/schemas/user.schema';
 import { OutboxService } from '../../events/outbox.service';
 import { displayNameOf, type IncomingFile } from '../files/services/files.service';
 import { detectMimeType } from '../files/storage/file-signature';
@@ -716,9 +716,18 @@ export class CrewDocumentsClientManageService {
     if (phone.startsWith('+91')) {
       candidates.push(phone.slice(3));
     }
-    const user =
-      (await this.users.findOne({ phone: { $in: candidates }, userType: 'DRIVER' }).select('_id').lean().exec()) ??
-      (await this.users.findOne({ phone: { $in: candidates } }).select('_id').lean().exec());
+    // Only the driver login of this operator: the same phone may also belong to a customer or
+    // operator account of the same person, which must never be linked to the crew record
+    const user = await this.users
+      .findOne({
+        phone: { $in: candidates },
+        userType: 'DRIVER',
+        operatorId: person.operatorId,
+        ...identityHoldingStatusFilter(),
+      })
+      .select('_id')
+      .lean()
+      .exec();
     if (user) {
       const id = String((user as { _id: Types.ObjectId })._id);
       await this.crew.updateOne({ _id: person._id }, { $set: { userId: (user as { _id: Types.ObjectId })._id } }).catch(() => undefined);

@@ -1,16 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_localization/shared_localization.dart';
+import 'package:shared_notifications/shared_notifications.dart';
 import 'package:shared_theme/shared_theme.dart';
+import 'package:shared_ui/shared_ui.dart';
 import '../app/providers.dart';
 import '../core/l10n/driver_strings.dart';
 import '../features/assistant/assistant_driver_screen.dart';
 import '../features/driver_core/driver_core_driver_screen.dart';
+import '../features/notifications/driver_notification_opener.dart';
 import '../features/sos/sos_driver_screen.dart';
 import '../routing/driver_routes.dart';
 
-class DriverShell extends ConsumerWidget {
+class DriverShell extends ConsumerStatefulWidget {
   const DriverShell({
     required this.currentPath,
     required this.child,
@@ -19,6 +24,71 @@ class DriverShell extends ConsumerWidget {
 
   final String currentPath;
   final Widget child;
+
+  @override
+  ConsumerState<DriverShell> createState() => _DriverShellState();
+}
+
+class _DriverShellState extends ConsumerState<DriverShell> {
+  StreamSubscription<NotificationItem>? _toasts;
+  StreamSubscription<String>? _taps;
+  late final NotificationCenter _center;
+
+  @override
+  void initState() {
+    super.initState();
+    _center = ref.read(driverNotificationCenterProvider);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _toasts = _center.arrivals.listen(_toast);
+      _taps = _center.routeOpens.listen((route) {
+        if (mounted) {
+          unawaited(DriverNotificationOpener.openRoute(context, route));
+        }
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_toasts?.cancel());
+    unawaited(_taps?.cancel());
+    super.dispose();
+  }
+
+  void _toast(NotificationItem item) {
+    if (!mounted) return;
+    final l10n = AbraLocalizations.of(context);
+    final spec = AbraPushNoticeSpec.fromNotification(
+      type: item.type,
+      title: item.title,
+      body: item.body,
+      data: item.data,
+      primaryLabel: l10n.text(AbraStrings.commonOpen),
+      timeLabel: l10n.text(AbraStrings.pushNoticeJustNow),
+      fallbackTitle: l10n.text(AbraStrings.pushNoticeFallbackTitle),
+    );
+    final duration = spec.kind == AbraPushNoticeKind.error
+        ? const Duration(seconds: 7)
+        : AbraPushNotice.durationOf(spec.kind);
+    AbraPushNotice.show(
+      context,
+      spec: spec,
+      duration: duration,
+      markReadLabel: l10n.text(AbraStrings.pushNoticeMarkRead),
+      closeLabel: l10n.text(AbraStrings.commonClose),
+      moreLabel: (count) => l10n.text(
+        AbraStrings.pushNoticeMore,
+        <String, Object?>{'count': count},
+      ),
+      onOpen: () => DriverNotificationOpener.open(context, item),
+      onMarkRead: () => unawaited(_center.markRead(item).catchError((_) {})),
+      onOpenNotificationsPanel: () {
+        if (!mounted) return;
+        context.go(DriverRoutes.alerts);
+      },
+    );
+  }
 
   int _currentIndex(String path) {
     if (path.startsWith(DriverRoutes.trip)) return 1;
@@ -29,7 +99,7 @@ class DriverShell extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final l10n = AbraLocalizations.of(context);
     // Live: the badge changes as soon as a notification is created.
     final center = ref.watch(driverNotificationCenterProvider);
@@ -38,17 +108,34 @@ class DriverShell extends ConsumerWidget {
         currentTrip != null &&
         ['BOARDING', 'IN_TRANSIT', 'DELAYED'].contains(currentTrip['status']);
 
-    final index = _currentIndex(currentPath);
+    final index = _currentIndex(widget.currentPath);
 
     return ListenableBuilder(
       listenable: center,
       builder: (context, _) {
         final unreadNotifs = center.unreadCount;
         return Scaffold(
-          body: child,
+          body: widget.child,
           bottomNavigationBar: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              // Home and Alerts only, until the driver has answered once
+              if ((index == 0 || index == 3) &&
+                  center.pushPermission == PushPermission.notAsked)
+                Material(
+                  color: AbraColors.lightBlue,
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: TextButton.icon(
+                      key: const Key('driver-push-turn-on'),
+                      onPressed: () => unawaited(center.enablePush()),
+                      icon: const Icon(Icons.notifications_active_outlined),
+                      label: Text(
+                        l10n.text(DriverStrings.shareTurnOnNotifications),
+                      ),
+                    ),
+                  ),
+                ),
               // The assistant (left) and SOS (right) have a row of their own, so
               // they never cover a button on the page.
               Container(

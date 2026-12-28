@@ -14,6 +14,7 @@ import '../../core/browser_files.dart';
 import '../../core/failure_text.dart';
 import '../catalogue/catalogue_repository.dart' show optionsProvider;
 import '../catalogue/widgets/catalogue_common.dart' show operatorNameOf;
+import '../dashboard/dashboard_scope.dart';
 import 'admin_refunds_page.dart' show pickRefundProof, refundsApiProvider;
 import '../../shell/admin_refresh_provider.dart';
 import 'sales_api.dart';
@@ -34,10 +35,13 @@ const _bookingStatuses = <String>[
 /// Admin Bookings: every booking, filtered and paged, one booking in full, and the ticket
 /// message sent again. The list and the file both come from the server.
 class AdminBookingsPage extends ConsumerStatefulWidget {
-  const AdminBookingsPage({this.initialBookingId, this.initialSearch, super.key});
+  const AdminBookingsPage({this.initialBookingId, this.initialSearch, this.scope, super.key});
 
   final String? initialBookingId;
   final String? initialSearch;
+
+  /// The dashboard's filters, when a dashboard card opened the page.
+  final DashboardScope? scope;
 
   @override
   ConsumerState<AdminBookingsPage> createState() => _AdminBookingsPageState();
@@ -54,7 +58,14 @@ class _AdminBookingsPageState extends ConsumerState<AdminBookingsPage> {
     _openId = widget.initialBookingId;
     final search = widget.initialSearch ?? '';
     _search = TextEditingController(text: search);
-    _query = SalesQuery(search: search);
+    final scope = widget.scope;
+    _query = SalesQuery(
+      search: search,
+      from: scope?.from ?? '',
+      to: scope?.to ?? '',
+      operatorId: scope?.operatorId ?? '',
+      extra: scope?.extraFilters ?? const <String, String>{},
+    );
   }
 
   @override
@@ -139,11 +150,13 @@ class _AdminBookingsPageState extends ConsumerState<AdminBookingsPage> {
                 AbraBarButton.export(key: const Key('bookingsExportExcel'), onPressed: _export),
               ],
               chips: <AbraFilterChipData>[
+                if (_query.extra.isNotEmpty) ...?widget.scope?.chips(showDays: false, showOperator: false),
                 if (_query.search.trim().isNotEmpty) AbraFilterChipData('Search', _query.search.trim()),
                 if (_query.from.isNotEmpty) AbraFilterChipData('Booked from', salesDay(_query.from)),
                 if (_query.to.isNotEmpty) AbraFilterChipData('Booked to', salesDay(_query.to)),
                 if (_query.operatorId.isNotEmpty)
-                  AbraFilterChipData('Operator', operators[_query.operatorId] ?? _query.operatorId),
+                  AbraFilterChipData('Operator', operators[_query.operatorId] ??
+                      (widget.scope?.operatorId == _query.operatorId ? widget.scope!.operatorName : _query.operatorId)),
                 if (_query.status.isNotEmpty) AbraFilterChipData('Status', readable(_query.status)),
               ],
             ),

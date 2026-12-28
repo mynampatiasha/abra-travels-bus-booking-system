@@ -417,6 +417,11 @@ class _EtaCard extends ConsumerWidget {
             'from': snapshot.etaMinutes < 5 ? 0 : snapshot.etaMinutes - 5,
             'to': snapshot.etaMinutes + 5,
           })
+        : snapshot.etaMinutes >= 60
+        ? l10n.text(CustomerStrings.tripDuration, <String, Object?>{
+            'hours': snapshot.etaMinutes ~/ 60,
+            'minutes': snapshot.etaMinutes % 60,
+          })
         : l10n.text(CustomerStrings.trackEtaMinutes, <String, Object?>{
             'minutes': snapshot.etaMinutes,
           });

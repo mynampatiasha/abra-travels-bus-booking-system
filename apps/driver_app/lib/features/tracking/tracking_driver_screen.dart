@@ -132,7 +132,9 @@ class _TrackingDriverWidgetState extends ConsumerState<TrackingDriverWidget> {
             if (nextStop != null) Text(l10n.text(DriverStrings.shareNextStop, {'stop': nextStop})),
             if (eta != null)
               Text(
-                eta > 0
+                eta >= 60
+                    ? l10n.text(DriverStrings.shareEtaHours, {'hours': eta ~/ 60, 'minutes': eta % 60})
+                    : eta > 0
                     ? l10n.text(DriverStrings.shareEta, {'minutes': eta})
                     : l10n.text(DriverStrings.shareEtaPassed),
               ),

@@ -89,6 +89,7 @@ class _Details extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final ticket = booking.ticket;
     final done = booking.status == BookingStatus.completed;
+    final cancelled = booking.status == BookingStatus.cancelled;
     final onBrand = textTheme.bodySmall?.copyWith(color: AbraColors.white);
     final time = textTheme.headlineSmall?.copyWith(
       color: AbraColors.white,
@@ -122,40 +123,51 @@ class _Details extends StatelessWidget {
         subtitle: l10n.text(CustomerStrings.tdTicketIssuedLine),
         state: TimelineState.done,
       ),
-      TimelineStep(
-        title: l10n.text(CustomerStrings.tdBoarding, <String, Object?>{
-          'point': ticket.boarding.name,
-        }),
-        subtitle: l10n.text(CustomerStrings.tdBoardingLine, <String, Object?>{
-          'date': dateOf(ticket.boarding.time),
-          'time': text.time(ticket.boarding.time, ticket.timezone),
-          'reach': text.time(reachBy, ticket.timezone),
-        }),
-        state: done || booking.hasDeparted ? TimelineState.done : TimelineState.current,
-      ),
-      TimelineStep(
-        title: l10n.text(CustomerStrings.tdArrival, <String, Object?>{
-          'point': ticket.dropping.name,
-        }),
-        // The real arrival is labelled as such, since the header shows the
-        // timetable; a trip closed before its departure says so.
-        subtitle: l10n.text(
-          ticket.arrivedAt == null
-              ? CustomerStrings.tdArrivalLine
-              : ticket.arrivedAt!.isBefore(ticket.departureAt)
-              ? CustomerStrings.tdArrivedEarlyLine
-              : CustomerStrings.tdArrivedLine,
-          <String, Object?>{
-            'date': dateOf(arrival),
-            'time': text.time(arrival, ticket.timezone),
-          },
+      // A cancelled booking ends here: no boarding and no arrival
+      if (cancelled)
+        TimelineStep(
+          title: l10n.text(CustomerStrings.tdCancelled),
+          subtitle: l10n.text(CustomerStrings.tdCancelledLine, <String, Object?>{
+            'seats': ticket.passengers.map((p) => p.seatId).join(', '),
+          }),
+          state: TimelineState.done,
+        )
+      else ...<TimelineStep>[
+        TimelineStep(
+          title: l10n.text(CustomerStrings.tdBoarding, <String, Object?>{
+            'point': ticket.boarding.name,
+          }),
+          subtitle: l10n.text(CustomerStrings.tdBoardingLine, <String, Object?>{
+            'date': dateOf(ticket.boarding.time),
+            'time': text.time(ticket.boarding.time, ticket.timezone),
+            'reach': text.time(reachBy, ticket.timezone),
+          }),
+          state: done || booking.hasDeparted ? TimelineState.done : TimelineState.current,
         ),
-        state: done
-            ? TimelineState.done
-            : booking.hasDeparted
-            ? TimelineState.current
-            : TimelineState.upcoming,
-      ),
+        TimelineStep(
+          title: l10n.text(CustomerStrings.tdArrival, <String, Object?>{
+            'point': ticket.dropping.name,
+          }),
+          // The real arrival is labelled as such, since the header shows the
+          // timetable; a trip closed before its departure says so.
+          subtitle: l10n.text(
+            ticket.arrivedAt == null
+                ? CustomerStrings.tdArrivalLine
+                : ticket.arrivedAt!.isBefore(ticket.departureAt)
+                ? CustomerStrings.tdArrivedEarlyLine
+                : CustomerStrings.tdArrivedLine,
+            <String, Object?>{
+              'date': dateOf(arrival),
+              'time': text.time(arrival, ticket.timezone),
+            },
+          ),
+          state: done
+              ? TimelineState.done
+              : booking.hasDeparted
+              ? TimelineState.current
+              : TimelineState.upcoming,
+        ),
+      ],
     ];
 
     final cancelButton = AbraButton(
@@ -281,53 +293,55 @@ class _Details extends StatelessWidget {
               ),
             ),
             const SizedBox(height: AbraSpacing.md),
-            AbraCard(
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: AbraSpacing.md,
-                runSpacing: AbraSpacing.sm,
-                children: <Widget>[
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 360),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          l10n.text(CustomerStrings.tdEticket),
-                          style: textTheme.titleSmall,
-                        ),
-                        Text(
-                          l10n.text(
-                            CustomerStrings.tdEticketLine,
-                            <String, Object?>{
-                              'seats': l10n.text(
-                                CustomerStrings.tripsCardSeats,
-                                <String, Object?>{
-                                  'count': passengers.length,
-                                  'seats': passengers
-                                      .map((p) => p.seatId)
-                                      .join(', '),
-                                },
-                              ),
-                              'names': passengers
-                                  .map((p) => p.name)
-                                  .where((n) => n.isNotEmpty)
-                                  .join(', '),
-                            },
+            // Nothing left to board with once every seat is cancelled
+            if (!cancelled)
+              AbraCard(
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: AbraSpacing.md,
+                  runSpacing: AbraSpacing.sm,
+                  children: <Widget>[
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 360),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            l10n.text(CustomerStrings.tdEticket),
+                            style: textTheme.titleSmall,
                           ),
-                          style: textTheme.bodySmall,
-                        ),
-                      ],
+                          Text(
+                            l10n.text(
+                              CustomerStrings.tdEticketLine,
+                              <String, Object?>{
+                                'seats': l10n.text(
+                                  CustomerStrings.tripsCardSeats,
+                                  <String, Object?>{
+                                    'count': passengers.length,
+                                    'seats': passengers
+                                        .map((p) => p.seatId)
+                                        .join(', '),
+                                  },
+                                ),
+                                'names': passengers
+                                    .map((p) => p.name)
+                                    .where((n) => n.isNotEmpty)
+                                    .join(', '),
+                              },
+                            ),
+                            style: textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  TonalButton(
-                    label: l10n.text(CustomerStrings.ticketViewTicket),
-                    onPressed: () => context.push(AppRoutes.ticket(booking.id)),
-                  ),
-                ],
+                    TonalButton(
+                      label: l10n.text(CustomerStrings.ticketViewTicket),
+                      onPressed: () => context.push(AppRoutes.ticket(booking.id)),
+                    ),
+                  ],
+                ),
               ),
-            ),
             if (booking.refund != null) ...<Widget>[
               const SizedBox(height: AbraSpacing.sm),
               TextButton(
